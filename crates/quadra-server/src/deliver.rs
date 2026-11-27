@@ -41,6 +41,8 @@ pub struct Plan {
     /// attempts made before this one
     pub attempts: u64,
     pub created_at: String,
+    /// its fields, as the outbox keeps them (for the reactions to its outcome)
+    pub fields: J,
     pub send: Send,
 }
 
@@ -188,6 +190,7 @@ pub fn plan(
         connection: connection.to_string(),
         attempts: due.attempts,
         created_at: due.created_at.clone(),
+        fields: due.fields.clone(),
         send,
     };
     let value = |name: &str| -> Result<String, String> {
