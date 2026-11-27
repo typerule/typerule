@@ -40,7 +40,9 @@ pub fn instant(local: NaiveDateTime, tz: Tz) -> NaiveDateTime {
             let mut probe = local;
             for _ in 0..(24 * 4) {
                 probe -= Duration::minutes(15);
-                if let LocalResult::Single(t) | LocalResult::Ambiguous(t, _) = tz.from_local_datetime(&probe) {
+                if let LocalResult::Single(t) | LocalResult::Ambiguous(t, _) =
+                    tz.from_local_datetime(&probe)
+                {
                     let before = t.offset().fix().local_minus_utc() as i64;
                     return local - Duration::seconds(before);
                 }
@@ -73,19 +75,33 @@ pub fn parse_instant(text: &str, tz: Tz) -> Option<NaiveDateTime> {
     if let Ok(d) = chrono::DateTime::parse_from_rfc3339(t) {
         return Some(d.naive_utc());
     }
-    for f in ["%Y-%m-%dT%H:%M%:z", "%Y-%m-%d %H:%M:%S%:z", "%Y-%m-%d %H:%M%:z"] {
+    for f in [
+        "%Y-%m-%dT%H:%M%:z",
+        "%Y-%m-%d %H:%M:%S%:z",
+        "%Y-%m-%d %H:%M%:z",
+    ] {
         if let Ok(d) = chrono::DateTime::parse_from_str(t, f) {
             return Some(d.naive_utc());
         }
     }
     if let Some(z) = t.strip_suffix('Z').or_else(|| t.strip_suffix('z')) {
-        for f in ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M:%S"] {
+        for f in [
+            "%Y-%m-%dT%H:%M",
+            "%Y-%m-%dT%H:%M:%S%.f",
+            "%Y-%m-%d %H:%M:%S",
+        ] {
             if let Ok(d) = NaiveDateTime::parse_from_str(z, f) {
                 return Some(d);
             }
         }
     }
-    for f in ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S%.f", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"] {
+    for f in [
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d %H:%M:%S",
+    ] {
         if let Ok(d) = NaiveDateTime::parse_from_str(t, f) {
             return Some(instant(d, tz));
         }
