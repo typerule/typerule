@@ -146,6 +146,23 @@ pub fn plain(j: &J) -> J {
     J::Object(o.iter().map(|(k, v)| (k.clone(), plain(v))).collect())
 }
 
+/// The fields of an event (name → value, as the outbox keeps them) as plain JSON, each value
+/// by [`plain`]: the names are the event's own, never read as the marks of a kind of value.
+pub fn plain_fields(fields: &J) -> J {
+    match fields {
+        J::Object(o) => J::Object(o.iter().map(|(k, v)| (k.clone(), plain(v))).collect()),
+        other => plain(other),
+    }
+}
+
+/// `quadra-<commit>-<id>`: the same on every attempt of an event, and different for an event
+/// that reuses the number of another after the database was restored to an earlier point (its
+/// commit is not the same).
+pub fn idempotency_key(due: &Due) -> String {
+    let commit = due.commit.get(..16).unwrap_or(&due.commit);
+    format!("quadra-{commit}-{}", due.id)
+}
+
 /// The text of a field of an event, as the outbox keeps it.
 fn text_field(fields: &J, name: &str) -> Option<String> {
     match plain(fields.get(name)?) {
@@ -206,7 +223,7 @@ pub fn plan(
                     "event": due.event,
                     "tx": due.tx,
                     "created_at": due.created_at,
-                    "data": plain(&due.fields),
+                    "data": plain_fields(&due.fields),
                 })
                 .to_string();
                 let mut headers = vec![
@@ -214,7 +231,7 @@ pub fn plan(
                     ("User-Agent".to_string(), "Quadra".to_string()),
                     ("Quadra-Event".to_string(), due.event.clone()),
                     ("Quadra-Delivery".to_string(), due.id.to_string()),
-                    ("Idempotency-Key".to_string(), format!("quadra-{}", due.id)),
+                    ("Idempotency-Key".to_string(), idempotency_key(&due)),
                 ];
                 match auth {
                     HttpAuth::None => {}
