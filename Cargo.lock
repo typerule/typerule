@@ -7381,7 +7381,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "typerule-analysis"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "sha2 0.10.9",
  "typerule-ir",
@@ -7393,7 +7393,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-api"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chrono",
  "rust_decimal",
@@ -7405,7 +7405,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-blobs"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "bytes",
  "getrandom 0.4.3",
@@ -7419,7 +7419,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-cli"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "calamine",
  "chrono",
@@ -7451,7 +7451,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-ir"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chrono",
  "rowan",
@@ -7465,7 +7465,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-label"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "miniz_oxide 0.8.9",
  "pdf-writer",
@@ -7476,7 +7476,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-lsp"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "rowan",
  "serde_json",
@@ -7491,7 +7491,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-print"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "sha2 0.10.9",
  "typst",
@@ -7502,7 +7502,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-runtime"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -7524,7 +7524,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-sema"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chrono-tz",
  "rowan",
@@ -7534,7 +7534,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-server"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "async-imap",
  "aws-lc-rs",
@@ -7588,7 +7588,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-sign"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base64 0.22.1",
  "cbc 0.1.2",
@@ -7612,7 +7612,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-store"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -7635,14 +7635,14 @@ dependencies = [
 
 [[package]]
 name = "typerule-syntax"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "rowan",
 ]
 
 [[package]]
 name = "typerule-tri"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "serde_json",
  "typerule-ir",
@@ -7653,7 +7653,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-types"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "chrono",
  "typerule-ir",
@@ -7663,7 +7663,7 @@ dependencies = [
 
 [[package]]
 name = "typerule-wasm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "rust_decimal",
  "serde_json",
