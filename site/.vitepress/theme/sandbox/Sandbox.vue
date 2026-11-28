@@ -1031,7 +1031,7 @@ typerule db init
 .sb-btn.ghost.on { color: #fff; border-color: rgba(253, 224, 71, 0.6); background: rgba(253, 224, 71, 0.18); }
 .sb-vsplit { width: 7px; margin: 0 -3px; cursor: col-resize; position: relative; z-index: 2; }
 .sb-vsplit:hover { background: rgba(253, 224, 71, 0.5); }
-.sb-app { flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: #fff; }
+.sb-app { flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: #fff; background-clip: padding-box; }
 .sb-app-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 11.5px; }
 .sb-app-title { font-weight: 700; color: #fff; letter-spacing: 0.02em; }
 .sb-app-stale { color: #fbbf24; }
