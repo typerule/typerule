@@ -9,8 +9,8 @@
 //! beforehand and bound as parameters: SQL text is never built from values.
 
 use crate::value::{Id, V};
-use typerule_ir::{Expr, ExprKind, FPart, Model};
 use std::collections::HashMap;
+use typerule_ir::{Expr, ExprKind, FPart, Model};
 
 /// How a condition refers to the row it is about.
 #[derive(Clone, Debug, PartialEq)]

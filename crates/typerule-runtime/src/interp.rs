@@ -5,11 +5,11 @@ use crate::store::{Cause, LedgerRow, Record, Store};
 use crate::time;
 use crate::value::{list, text, Closure, Id, V};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike};
-use typerule_ir::*;
 use rust_decimal::prelude::*;
 use rust_decimal::Decimal;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use typerule_ir::*;
 
 use typerule_analysis::deps;
 mod incr;

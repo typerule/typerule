@@ -5,12 +5,12 @@
 //! text in a note of the cell (Excel cannot compute it).
 
 use super::sheets::{parse_a1, Out};
-use typerule_runtime::{Interp, V};
 use rust_xlsxwriter::{
     Color, Format, FormatAlign, FormatBorder, FormatPattern, FormatUnderline, Note, Workbook,
 };
 use serde_json::Value as J;
 use std::collections::BTreeMap;
+use typerule_runtime::{Interp, V};
 
 /// An Excel sheet name: at most 31 characters, none of `[]:*?/\`, unique.
 fn sheet_name(name: &str, taken: &mut Vec<String>) -> String {

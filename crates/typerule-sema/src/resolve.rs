@@ -2,8 +2,8 @@
 //! variants, and checks on every reference that phase 2 can verify without types.
 
 use crate::{Diagnostic, FileId, FileKind, Project, Severity};
-use typerule_syntax::{ast, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange};
 use std::collections::{HashMap, HashSet};
+use typerule_syntax::{ast, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DeclId(pub u32);

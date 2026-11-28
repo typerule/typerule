@@ -11,8 +11,8 @@ use super::{fail, ty_names, ty_names_inner, Interp, R};
 use crate::store::{Erasure, TrashEntry};
 use crate::value::{Id, V};
 use chrono::NaiveDateTime;
-use typerule_ir::*;
 use std::rc::Rc;
+use typerule_ir::*;
 
 thread_local! {
     /// `typerule test --cold`: a record is closed whatever its term says (its state and what

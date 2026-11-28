@@ -12,7 +12,7 @@ mod parser;
 mod syntax_kind;
 
 pub use rowan::{TextRange, TextSize};
-pub use syntax_kind::{TypeRuleLanguage, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+pub use syntax_kind::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, TypeRuleLanguage};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxError {

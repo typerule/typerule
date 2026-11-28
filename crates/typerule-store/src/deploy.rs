@@ -26,11 +26,6 @@ use crate::ops::MigrateReport;
 use crate::schema::{self, Column, Index, Schema, Source as TableSource, Table};
 use crate::source::{head, DbSource};
 use chrono::NaiveDateTime;
-use typerule_ir::{
-    BinOp, Block, EntityKind, Expr, ExprKind, FieldKind, Lit, Model, StmtKind, Ty, UnOp,
-};
-use typerule_runtime::{Cause, Commit, Flow, Id, Interp, RuleSel, SharedSource, Store, V};
-use typerule_types::Report;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as J};
 use sha2::{Digest, Sha256};
@@ -38,6 +33,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
+use typerule_ir::{
+    BinOp, Block, EntityKind, Expr, ExprKind, FieldKind, Lit, Model, StmtKind, Ty, UnOp,
+};
+use typerule_runtime::{Cause, Commit, Flow, Id, Interp, RuleSel, SharedSource, Store, V};
+use typerule_types::Report;
 
 /// The version of the catalog's format: another version is deployed by rebuilding.
 pub const CATALOG_VERSION: u32 = 1;
@@ -1051,7 +1051,9 @@ fn subst(e: &Expr, param: &str, field: &str) -> Option<Expr> {
                 .iter()
                 .map(|p| match p {
                     typerule_ir::FPart::Text(t) => Some(typerule_ir::FPart::Text(t.clone())),
-                    typerule_ir::FPart::Expr(x, f) => Some(typerule_ir::FPart::Expr(s(x)?, f.clone())),
+                    typerule_ir::FPart::Expr(x, f) => {
+                        Some(typerule_ir::FPart::Expr(s(x)?, f.clone()))
+                    }
                 })
                 .collect::<Option<Vec<_>>>()?,
         ),

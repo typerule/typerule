@@ -4,10 +4,10 @@
 //! has a `key` (its id where it was exported) and the `parent` folder's key: the tree moves
 //! with them.
 
-use typerule_store::conn::Conn;
-use typerule_store::views::{self as store, Share, ViewRow};
 use serde_json::{json, Value as J};
 use std::collections::HashMap;
+use typerule_store::conn::Conn;
+use typerule_store::views::{self as store, Share, ViewRow};
 
 /// The table of `User` in the database's schema.
 fn users_table(schema: &typerule_store::schema::Schema) -> Result<String, String> {

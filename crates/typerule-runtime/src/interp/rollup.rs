@@ -38,7 +38,8 @@ pub(super) struct Inc<'m> {
     /// the rollups recognized among them
     rollups: HashMap<(String, String), Option<Rc<Rollup<'m>>>>,
     /// the sums of a ledger's rows posted to the record recognized among them
-    ledger_rollups: HashMap<(String, String), Option<Rc<typerule_analysis::deps::LedgerRollup<'m>>>>,
+    ledger_rollups:
+        HashMap<(String, String), Option<Rc<typerule_analysis::deps::LedgerRollup<'m>>>>,
     /// stale sets by key: the records whose value (or contribution) may have changed
     stale: HashMap<String, Stale>,
     /// records reached back along a path from a written record, in this generation of writes

@@ -11,14 +11,14 @@ use crate::codec::{cause_from_json, cause_to_json, date_text, dec_text, from_jso
 use crate::conn::{Conn, Dialect, Pooled, Sql};
 use crate::schema::{self, ColType, Column, FieldMap, Part, Schema, Source, Table};
 use crate::source::renamed;
-use typerule_ir::Model;
-use typerule_runtime::store::{LedgerRow, ReadSet, Record, Store};
-use typerule_runtime::{Commit, CommitError, CommitSink, Conflict, V};
-use typerule_types::Report;
 use serde_json::{json, Value as J};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use typerule_ir::Model;
+use typerule_runtime::store::{LedgerRow, ReadSet, Record, Store};
+use typerule_runtime::{Commit, CommitError, CommitSink, Conflict, V};
+use typerule_types::Report;
 
 const SYSTEM_DDL: &[&str] = &[
     "CREATE TABLE \"_typerule_meta\" (\"key\" TEXT PRIMARY KEY, \"value\" TEXT NOT NULL)",
@@ -93,7 +93,11 @@ pub const SYSTEM_INDEXES: &[(&str, &str, &[&str])] = &[
         "_typerule_inbox",
         &["inbound", "key"],
     ),
-    ("qx__typerule_inbox_state", "_typerule_inbox", &["state", "id"]),
+    (
+        "qx__typerule_inbox_state",
+        "_typerule_inbox",
+        &["state", "id"],
+    ),
     // the log of a message (crate::deliveries)
     (
         "qx__typerule_exchanges_message",
@@ -1537,7 +1541,12 @@ impl Database {
         };
         let kinds = kinds_of(&self.schema, rec);
         let row = Self::meta_row(rec, last_tx, version_tx, kinds, &|t| t);
-        self.insert_rows("_typerule_records", &Self::meta_cols(), &[row], Some(&["id"]))
+        self.insert_rows(
+            "_typerule_records",
+            &Self::meta_cols(),
+            &[row],
+            Some(&["id"]),
+        )
     }
 
     fn meta_cols() -> Vec<(String, ColType)> {
@@ -1748,7 +1757,12 @@ impl Database {
                 ));
             }
         }
-        self.insert_rows("_typerule_records", &Self::meta_cols(), &metas, Some(&["id"]))?;
+        self.insert_rows(
+            "_typerule_records",
+            &Self::meta_cols(),
+            &metas,
+            Some(&["id"]),
+        )?;
         // projections: the rows of the records touched, the formula columns of the records
         // whose materialized formulas changed (compared with the database's values)
         let mut changed_formulas: std::collections::BTreeMap<u64, Vec<String>> = Default::default();

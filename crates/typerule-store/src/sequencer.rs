@@ -15,11 +15,11 @@
 
 use crate::conn::{Conn, Dialect, Sql};
 use crate::db::CommitHasher;
-use typerule_runtime::store::ReadSet;
-use typerule_runtime::{CommitError, Conflict};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
+use typerule_runtime::store::ReadSet;
+use typerule_runtime::{CommitError, Conflict};
 
 /// What a transaction writes, as the window keeps it: enough to tell whether a later
 /// transaction read any of it, and to say what.
@@ -1669,7 +1669,8 @@ impl State {
     /// written back and emptied, and the space given back, as soon as nothing is pending.
     fn note_erasures(&mut self, statements: &[(String, Vec<Sql>)]) {
         if statements.iter().any(|(sql, _)| {
-            sql.starts_with(crate::db::ERASE) || sql.starts_with("INSERT INTO \"_typerule_erasures\"")
+            sql.starts_with(crate::db::ERASE)
+                || sql.starts_with("INSERT INTO \"_typerule_erasures\"")
         }) {
             self.reclaim_due = Some(Instant::now());
         }

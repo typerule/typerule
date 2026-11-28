@@ -17,11 +17,11 @@
 use crate::conn::Sql;
 use crate::db::Database;
 use chrono::NaiveDateTime;
-use typerule_ir::Model;
-use typerule_types::Report;
 use serde_json::{json, Value as J};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
+use typerule_ir::Model;
+use typerule_types::Report;
 
 /// A checkpoint: the transaction that committed it, the last transaction archived, the archive
 /// (its key in the store of files), its SHA-256, the rows in it.

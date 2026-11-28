@@ -34,12 +34,12 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use typerule_store::auth::Principal;
 use serde_json::{json, Value as J};
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, oneshot};
+use typerule_store::auth::Principal;
 
 /// The tenants a host serves, found by the address a request was sent to.
 ///
@@ -2246,7 +2246,10 @@ async fn invite(
             login: send["login"].as_str().unwrap_or("").into(),
         };
         if let Err(e) = sign_in.send(&t.id, &host_of(&headers), mail).await {
-            eprintln!("typerule: the invitation of {} could not be sent: {e}", t.id);
+            eprintln!(
+                "typerule: the invitation of {} could not be sent: {e}",
+                t.id
+            );
             return fail(
                 503,
                 "the invitation could not be sent: try again in a moment",

@@ -2,10 +2,10 @@
 
 use crate::interp::{Ctx, Flow, Interp, R};
 use crate::value::V;
-use typerule_ir::*;
-use typerule_sema::{Diagnostic, Project, Severity};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use typerule_ir::*;
+use typerule_sema::{Diagnostic, Project, Severity};
 
 #[derive(Debug, Clone)]
 pub struct TestResult {

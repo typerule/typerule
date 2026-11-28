@@ -21,15 +21,15 @@
 
 use crate::conn::{Dialect, Sql};
 use crate::schema::{ColType, Part, Schema, Source as TS};
+use rust_decimal::prelude::*;
+use rust_decimal::Decimal;
+use std::collections::{BTreeSet, HashMap};
 use typerule_ir::{Arg, BinOp, EntityKind, Expr, ExprKind, Model, Ty, UnOp};
 use typerule_runtime::query::{
     After, AggFn, AggOf, Answer, Binder, Bucket, Frees, GroupKey, GroupOrder, Key, Perm, Request,
     RuleCond, TextSearch, What, IMPLICIT,
 };
 use typerule_runtime::V;
-use rust_decimal::prelude::*;
-use rust_decimal::Decimal;
-use std::collections::{BTreeSet, HashMap};
 
 /// Queries answered in SQL by this process (tests check that a query did go to SQL).
 pub static SELECTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

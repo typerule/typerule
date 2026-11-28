@@ -6,10 +6,10 @@
 
 use super::{fail, Ctx, Interp, R};
 use crate::value::{text, V};
+use std::rc::Rc;
 use typerule_ir::*;
 #[cfg(feature = "pdf")]
 use typerule_print::{Align, Block, Column, Doc, Style};
-use std::rc::Rc;
 
 impl<'m> Interp<'m> {
     /// Render the document `name` with its arguments: a PDF (`zpl`: a label's ZPL text).
@@ -656,7 +656,9 @@ impl<'m> Interp<'m> {
         };
         let m = self.m;
         let Some(sd) = m.manifest.signer(by) else {
-            return fail(format!("no signer `{by}` in typerule.toml ([signers.{by}])"));
+            return fail(format!(
+                "no signer `{by}` in typerule.toml ([signers.{by}])"
+            ));
         };
         let value = |var: &Option<String>| -> R<String> {
             let Some(v) = var else {

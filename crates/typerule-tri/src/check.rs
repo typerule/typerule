@@ -18,13 +18,13 @@
 
 use crate::ast::*;
 use crate::Diag;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use typerule_ir::{EntityKind, Model, Ty};
 use typerule_sema::{
     Analysis, Diagnostic, FileId, Project, Reference, Severity, Target as SemaTarget,
 };
 use typerule_syntax::{SyntaxKind as K, TextRange, TextSize};
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
 /// The interface files of a project, checked.
 pub struct Interfaces {

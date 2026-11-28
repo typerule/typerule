@@ -10,9 +10,9 @@
 //! count or an aggregate.
 
 use super::*;
+use std::collections::BTreeMap;
 use typerule_runtime::query::{AggOut, Bucket, GroupKey, GroupOrder, GroupOut, TextSearch};
 use typerule_runtime::KeyVal;
-use std::collections::BTreeMap;
 
 /// Columns of a pivot at most (the others are reported, not shown).
 pub const PIVOT_COLUMNS: usize = 50;
@@ -101,7 +101,8 @@ fn parse_key(
     });
     let kind = if target.is_some() {
         KeyKind::Ref
-    } else if matches!(base, Some(Ty::Enum(_))) || typerule_runtime::query::text_type(base.as_ref()) {
+    } else if matches!(base, Some(Ty::Enum(_))) || typerule_runtime::query::text_type(base.as_ref())
+    {
         KeyKind::Text
     } else if named("Int") {
         KeyKind::Int
@@ -602,7 +603,9 @@ pub fn group_rows(
         .iter()
         .filter(|a| !a.hidden)
         .map(|a| typerule_runtime::query::Agg {
-            of: typerule_runtime::query::AggOf::Path(a.path.split('.').map(str::to_string).collect()),
+            of: typerule_runtime::query::AggOf::Path(
+                a.path.split('.').map(str::to_string).collect(),
+            ),
             func: match a.func.as_str() {
                 "sum" | "avg" => typerule_runtime::query::AggFn::Sum,
                 "min" => typerule_runtime::query::AggFn::Min,

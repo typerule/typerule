@@ -487,7 +487,9 @@ pub(crate) fn database_url(root: &Path, args: &[String]) -> String {
 }
 
 /// Project, checked model and database url for the `db` and `change` commands.
-fn open_project(rest: &[String]) -> Result<(PathBuf, typerule_analysis::Checked, String), ExitCode> {
+fn open_project(
+    rest: &[String],
+) -> Result<(PathBuf, typerule_analysis::Checked, String), ExitCode> {
     let path = positional(rest, VALUE_FLAGS);
     let (root, project) = load(&path)?;
     let checked = typerule_analysis::check(&project);
@@ -1692,7 +1694,10 @@ fn diagnostic_json(
 
 /// Apply the suggested names of the diagnostics of interface files (a name renamed by a
 /// migration, a close one): the number of edits.
-fn apply_fixes(project: &typerule_sema::Project, diagnostics: &[typerule_sema::Diagnostic]) -> usize {
+fn apply_fixes(
+    project: &typerule_sema::Project,
+    diagnostics: &[typerule_sema::Diagnostic],
+) -> usize {
     let mut by_file: std::collections::HashMap<typerule_sema::FileId, Vec<(usize, usize, String)>> =
         Default::default();
     for d in diagnostics {

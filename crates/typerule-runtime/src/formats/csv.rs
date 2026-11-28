@@ -19,9 +19,9 @@
 
 use super::{encodable, field_value, new_record, options, read_scalar, record, write_scalar};
 use crate::value::V;
+use std::rc::Rc;
 use typerule_ir::formats::{columns, fields, kind, Column, Kind};
 use typerule_ir::Model;
-use std::rc::Rc;
 
 /// The characters that make a spreadsheet read a cell as a formula.
 const FORMULA: &[char] = &['=', '+', '-', '@', '\t', '\r'];

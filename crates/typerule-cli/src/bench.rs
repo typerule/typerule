@@ -11,13 +11,13 @@
 //! `POST /v1/query`, `GET /v1/records`, `POST /v1/tx`) and as `typerule dev` (`ops::deploy`).
 
 use crate::stress;
-use typerule_store::conn::{Conn, Dialect, Sql};
 use serde_json::{json, Value as J};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use typerule_store::conn::{Conn, Dialect, Sql};
 
 /// (name, what it measures). In the order they run: reads before writes, schema changes
 /// last (each builds on the previous one: the database ends on a changed schema).

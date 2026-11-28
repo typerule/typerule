@@ -25,13 +25,13 @@ use crate::db::{encode, history_entry, materialized_formulas, same, CommitHasher
 use crate::schema::{Source as TableSource, Table};
 use crate::source::{head, load_renames, DbSource};
 use chrono::NaiveDateTime;
-use typerule_ir::Model;
-use typerule_runtime::{Id, Interp, SharedSource, Store, V};
-use typerule_types::Report;
 use serde_json::json;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
+use typerule_ir::Model;
+use typerule_runtime::{Id, Interp, SharedSource, Store, V};
+use typerule_types::Report;
 
 /// Rows of a table read and checked together.
 pub static PAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1_000);

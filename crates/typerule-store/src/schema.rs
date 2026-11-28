@@ -11,11 +11,11 @@
 //! value + unit: the table alone is self-explanatory.
 
 use crate::conn::Dialect;
-use typerule_ir::{inline_enum, BinOp, EntityKind, Expr, ExprKind, Field, FieldKind, Model, Ty};
-use typerule_types::{Num, Report, T};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use typerule_ir::{inline_enum, BinOp, EntityKind, Expr, ExprKind, Field, FieldKind, Model, Ty};
+use typerule_types::{Num, Report, T};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ColType {

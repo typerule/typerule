@@ -2,6 +2,13 @@
 //! database connection; the HTTP handlers send it jobs and await the reply. Commits are
 //! serialized here, and by the database lock across processes.
 
+use serde_json::{json, Value as J};
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc;
+use tokio::sync::oneshot;
 use typerule_analysis::Checked;
 use typerule_api::json::{cell, describe};
 use typerule_ir::{EntityKind, Model};
@@ -11,13 +18,6 @@ use typerule_store::auth::{self, Principal};
 use typerule_store::conn::{Idle, Pooled};
 use typerule_store::source::{head, load_renames, renamed, Cache, DbSource, Renames};
 use typerule_store::{materialized_formulas, Conn, Database, Sink};
-use serde_json::{json, Value as J};
-use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
-use std::rc::Rc;
-use std::sync::mpsc;
-use tokio::sync::oneshot;
 
 mod apps;
 mod complete;
@@ -1765,7 +1765,17 @@ impl Engine {
             text.clone(),
         );
         let id = match self.side(move |cn| {
-            typerule_store::deliveries::receive(cn, &n, &c, &k, &h, &b, &t, None, &Default::default())
+            typerule_store::deliveries::receive(
+                cn,
+                &n,
+                &c,
+                &k,
+                &h,
+                &b,
+                &t,
+                None,
+                &Default::default(),
+            )
         }) {
             Ok(typerule_store::deliveries::Received::New(id)) => id,
             Ok(_) => {
@@ -2104,8 +2114,9 @@ impl Engine {
                 stamp(at),
                 stamp(at + chrono::Duration::seconds(wait as i64)),
             );
-            let _ =
-                s.side(move |c| typerule_store::deliveries::pulled(c, &n, &t, &nx, None, Some(&why)));
+            let _ = s.side(move |c| {
+                typerule_store::deliveries::pulled(c, &n, &t, &nx, None, Some(&why))
+            });
             0
         };
         // what came, each with its origin on the other side, as bytes; and what was settled
@@ -2444,10 +2455,11 @@ impl Engine {
             // `retry for`: tried again later, while the time lasts
             let mut result = result;
             if let (Err(e), Some(i)) = (&result, inbound) {
-                let seconds = |e: &typerule_ir::Expr| match typerule_store::ops::eval_fixed(model, e) {
-                    Ok(typerule_runtime::V::Duration(s)) => Some(s.max(1) as u64),
-                    _ => None,
-                };
+                let seconds =
+                    |e: &typerule_ir::Expr| match typerule_store::ops::eval_fixed(model, e) {
+                        Ok(typerule_runtime::V::Duration(s)) => Some(s.max(1) as u64),
+                        _ => None,
+                    };
                 if let Some(for_s) = i.retry_for.as_ref().and_then(seconds) {
                     let came =
                         chrono::NaiveDateTime::parse_from_str(&m.received_at, "%Y-%m-%dT%H:%M:%S")
@@ -2645,8 +2657,8 @@ impl Engine {
                 event.to_string(),
                 at.format("%Y-%m-%dT%H:%M:%S").to_string(),
             );
-            let _ =
-                self.side(move |c| typerule_store::deliveries::log_reaction(c, id, &ev, &stamp, &e));
+            let _ = self
+                .side(move |c| typerule_store::deliveries::log_reaction(c, id, &ev, &stamp, &e));
         }
     }
 
@@ -2729,8 +2741,8 @@ impl Engine {
                 event.to_string(),
                 at.format("%Y-%m-%dT%H:%M:%S").to_string(),
             );
-            let _ =
-                self.side(move |c| typerule_store::deliveries::log_reaction(c, id, &ev, &stamp, &e));
+            let _ = self
+                .side(move |c| typerule_store::deliveries::log_reaction(c, id, &ev, &stamp, &e));
         }
         let r = typerule_store::ops::outcome_reactions(
             &self.url,
@@ -2756,8 +2768,8 @@ impl Engine {
                 event.to_string(),
                 at.format("%Y-%m-%dT%H:%M:%S").to_string(),
             );
-            let _ =
-                self.side(move |c| typerule_store::deliveries::log_reaction(c, id, &ev, &stamp, &e));
+            let _ = self
+                .side(move |c| typerule_store::deliveries::log_reaction(c, id, &ev, &stamp, &e));
         }
     }
 
@@ -3254,8 +3266,8 @@ impl Engine {
                 }
                 Job::Defer { id, at, reply } => {
                     let at = at.format("%Y-%m-%dT%H:%M:%S").to_string();
-                    let _ =
-                        reply.send(self.side(move |c| typerule_store::deliveries::defer(c, id, &at)));
+                    let _ = reply
+                        .send(self.side(move |c| typerule_store::deliveries::defer(c, id, &at)));
                 }
                 Job::Delivered {
                     id,
@@ -3425,33 +3437,35 @@ impl Engine {
             conn.begin_read().map_err(e500)?;
         }
         // the caches catching up with commits: bookkeeping, neither limited nor counted
-        let (base, latest) = typerule_runtime::limits::uncounted(|| -> Result<(u64, u64), Fail> {
-            let latest = head(&mut conn).map_err(e500)?;
-            let base = base.unwrap_or(latest);
-            if base > latest {
-                return Err((
-                    400,
-                    format!("base {base} is ahead of the latest commit ({latest})"),
-                ));
-            }
-            let renamed = typerule_runtime::limits::without_row_cap(|| {
-                self.cache.borrow_mut().sync(&mut conn, base)
-            })
-            .map_err(e500)?;
-            if renamed || self.renames.is_none() {
-                self.renames = Some(load_renames(&mut conn).map_err(e500)?);
-                self.units = None;
-            }
-            // units, currencies and the company: kept while none of those records is written
-            if let (true, Some((_, _, at))) = (base == latest, &self.units) {
-                let changed =
-                    conn.query("SELECT '1' FROM \"_typerule_records\" WHERE \"last_tx\" > ?bigint AND \"entity\" IN ('Uom', 'Currency', 'Company') LIMIT 1", &[typerule_store::conn::Sql::Int(*at as i64)]).map_err(e500)?;
-                if !changed.is_empty() {
+        let (base, latest) = typerule_runtime::limits::uncounted(
+            || -> Result<(u64, u64), Fail> {
+                let latest = head(&mut conn).map_err(e500)?;
+                let base = base.unwrap_or(latest);
+                if base > latest {
+                    return Err((
+                        400,
+                        format!("base {base} is ahead of the latest commit ({latest})"),
+                    ));
+                }
+                let renamed = typerule_runtime::limits::without_row_cap(|| {
+                    self.cache.borrow_mut().sync(&mut conn, base)
+                })
+                .map_err(e500)?;
+                if renamed || self.renames.is_none() {
+                    self.renames = Some(load_renames(&mut conn).map_err(e500)?);
                     self.units = None;
                 }
-            }
-            Ok((base, latest))
-        })?;
+                // units, currencies and the company: kept while none of those records is written
+                if let (true, Some((_, _, at))) = (base == latest, &self.units) {
+                    let changed =
+                    conn.query("SELECT '1' FROM \"_typerule_records\" WHERE \"last_tx\" > ?bigint AND \"entity\" IN ('Uom', 'Currency', 'Company') LIMIT 1", &[typerule_store::conn::Sql::Int(*at as i64)]).map_err(e500)?;
+                    if !changed.is_empty() {
+                        self.units = None;
+                    }
+                }
+                Ok((base, latest))
+            },
+        )?;
         let current = base == latest;
         let renames = self.renames.clone().unwrap_or_default();
         let mut src = DbSource::with_renames(

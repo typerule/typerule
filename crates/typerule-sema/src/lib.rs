@@ -8,9 +8,9 @@ pub mod ide;
 pub mod manifest;
 mod resolve;
 
-use typerule_syntax::{Parse, TextRange};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use typerule_syntax::{Parse, TextRange};
 
 pub use resolve::{
     Analysis, Decl, DeclId, DeclKind, Member, MemberKind, Reference, Target,

@@ -1,7 +1,7 @@
 //! Conversion between byte offsets and LSP positions (line, UTF-16 column).
 
-use typerule_syntax::{TextRange, TextSize};
 use tower_lsp::lsp_types::{Position, Range};
+use typerule_syntax::{TextRange, TextSize};
 
 pub struct LineIndex<'a> {
     text: &'a str,

@@ -206,7 +206,8 @@ pub fn views(
     kind: Option<&str>,
     entity: Option<&str>,
 ) -> Result<Vec<ViewRow>, String> {
-    let mut sql = format!("SELECT {VIEW_COLS} FROM \"_typerule_views\" WHERE \"deleted_at\" IS NULL");
+    let mut sql =
+        format!("SELECT {VIEW_COLS} FROM \"_typerule_views\" WHERE \"deleted_at\" IS NULL");
     let mut params = Vec::new();
     if let Some(k) = kind {
         sql.push_str(" AND \"kind\" = ?text");

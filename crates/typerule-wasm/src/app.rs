@@ -5,13 +5,13 @@
 //! on every change of the code and goes into the downloaded project.
 
 use super::*;
+use std::collections::HashMap;
+use std::rc::Rc;
 use typerule_api::json::{decode, describe};
 use typerule_api::{apply_ops, model_json, overlay_source, query_items, query_rows, record_json};
 use typerule_ir::{EntityKind, Model};
 use typerule_runtime::{Interp, V};
 use typerule_types::Report;
-use std::collections::HashMap;
-use std::rc::Rc;
 
 fn answer(status: u16, body: J) -> J {
     json!({ "status": status, "body": body })

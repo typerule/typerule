@@ -24,10 +24,10 @@
 
 use super::{Ask, Failed, Fetched, Item, Put, Resolved};
 use base64::Engine as _;
-use typerule_sema::manifest::{ConnectionKind, DbEngine};
 use serde_json::{Map, Value as J};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use typerule_sema::manifest::{ConnectionKind, DbEngine};
 
 /// At most so many rows sharing one value of the cursor are read together.
 pub const TIES_MAX: usize = 100_000;

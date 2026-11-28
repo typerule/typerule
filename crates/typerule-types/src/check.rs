@@ -1,9 +1,9 @@
 //! The checker proper. See lib.rs for what it proves.
 
 use crate::ty::{Fact, Num, Unit, T};
+use std::collections::{HashMap, HashSet};
 use typerule_ir::*;
 use typerule_sema::{Diagnostic, Severity};
-use std::collections::{HashMap, HashSet};
 
 mod documents;
 mod files;

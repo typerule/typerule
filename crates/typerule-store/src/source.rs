@@ -8,13 +8,13 @@
 use crate::codec::{cause_from_json, from_json};
 use crate::conn::{Conn, Dialect, Pooled, Sql};
 use crate::schema::{Decode, FieldMap, Part, Schema, SetMap, Source as TableSource, Table};
-use typerule_runtime::store::{LedgerRow, Record, Source};
-use typerule_runtime::{Id, V};
 use serde_json::Value as J;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use typerule_runtime::store::{LedgerRow, Record, Source};
+use typerule_runtime::{Id, V};
 
 fn num(s: &Option<String>) -> i64 {
     s.as_deref().and_then(|x| x.parse().ok()).unwrap_or(0)

@@ -25,9 +25,9 @@
 //! control connection whatever the server announces.
 
 use super::{Ask, Failed, Fetched, Item, Put, Resolved, Settle};
-use typerule_sema::manifest::{ConnectionKind, FileProtocol};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use typerule_sema::manifest::{ConnectionKind, FileProtocol};
 
 /// How long a file must be unmodified to be taken without looking at it twice.
 const STEADY_S: i64 = 60;

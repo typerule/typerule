@@ -16,10 +16,10 @@ pub use certify::{fingerprints, read_lock, verify_lock, write_lock, LockEntry};
 pub use format::format_source;
 pub use trace::trace;
 
+use std::collections::{HashMap, HashSet};
 use typerule_ir::{EntityKind, FieldKind, Model};
 use typerule_sema::{Diagnostic, Project, Severity};
 use typerule_types::{Node, Report};
-use std::collections::{HashMap, HashSet};
 
 /// Result of a full check: name analysis, type checking and analyses.
 pub struct Checked {

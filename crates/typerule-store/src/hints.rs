@@ -17,12 +17,12 @@
 
 use crate::conn::Dialect;
 use crate::schema::Schema;
+use std::collections::HashSet;
+use std::rc::Rc;
 use typerule_ir::{Arg, BinOp, EntityKind, Expr, ExprKind, Model, Stmt, StmtKind, Ty};
 use typerule_runtime::query::{Binder, Frees};
 use typerule_runtime::V;
 use typerule_sema::{Diagnostic, Severity};
-use std::collections::HashSet;
-use std::rc::Rc;
 
 /// The methods over a whole entity answered in SQL (`interp/query.rs`).
 const SQL_METHODS: &[&str] = &[
@@ -69,7 +69,8 @@ pub fn hints(checked: &typerule_analysis::Checked) -> Vec<Diagnostic> {
             {
                 w.expr(x);
             }
-            if let Some(typerule_ir::Where::Expr(x) | typerule_ir::Where::Compare(_, x)) = &f.where_ {
+            if let Some(typerule_ir::Where::Expr(x) | typerule_ir::Where::Compare(_, x)) = &f.where_
+            {
                 w.expr(x);
             }
         }

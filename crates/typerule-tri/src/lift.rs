@@ -7,9 +7,9 @@ use crate::ast::*;
 use crate::layout::{self, Cut};
 use crate::options::{self, Opt, Vt};
 use crate::text::{is_ident, is_path};
-use typerule_syntax::SyntaxKind as K;
 use serde_json::{Map, Value as J};
 use std::collections::{HashMap, HashSet};
+use typerule_syntax::SyntaxKind as K;
 
 pub fn lift(defs: &[J]) -> Result<(File, Vec<String>), String> {
     let mut warnings = Vec::new();

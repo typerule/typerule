@@ -207,7 +207,11 @@ pub trait Source {
         _words: Option<&crate::query::TextSearch>,
         _after: Option<&crate::query::After>,
         _limit: usize,
-        _perm: Option<(&typerule_ir::Model, &crate::query::Perm, &crate::query::Frees)>,
+        _perm: Option<(
+            &typerule_ir::Model,
+            &crate::query::Perm,
+            &crate::query::Frees,
+        )>,
     ) -> Result<crate::query::Searched, String> {
         Err("no SQL".into())
     }

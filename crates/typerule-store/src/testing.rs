@@ -5,13 +5,13 @@ use crate::conn::Conn;
 use crate::db::{materialized_formulas, Database, Sink};
 use crate::schema::Schema;
 use crate::source::{Cache, DbSource};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use typerule_ir::Model;
 use typerule_runtime::store::Store;
 use typerule_runtime::{Interp, TestBackend};
 use typerule_types::Report;
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Distinguishes backends running in the same process (parallel tests).
 static NEXT: AtomicUsize = AtomicUsize::new(0);

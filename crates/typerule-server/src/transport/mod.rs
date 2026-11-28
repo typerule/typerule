@@ -14,9 +14,9 @@ pub mod mail;
 pub mod printer;
 
 use base64::Engine as _;
-use typerule_sema::manifest::{Connection, ConnectionKind, Manifest};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use typerule_sema::manifest::{Connection, ConnectionKind, Manifest};
 
 /// A connection as a job carries it: its declaration, and the declarations of the variables it
 /// uses (`[vars]`), so that it can be read again where it runs.

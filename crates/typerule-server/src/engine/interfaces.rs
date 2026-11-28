@@ -18,10 +18,10 @@
 
 use super::views::{at_now, bad, Who};
 use super::*;
+use std::path::Path;
 use typerule_ir::StmtKind;
 use typerule_runtime::Ctx;
 use typerule_store::views::{self as store, FileItem, Share, ViewRow};
-use std::path::Path;
 
 /// The file of an app or a view of a file: `interfaces/sales/cockpit.tri`.
 pub fn file_label(v: &ViewRow) -> Option<String> {

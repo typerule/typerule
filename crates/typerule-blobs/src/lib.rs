@@ -18,12 +18,12 @@ mod s3;
 pub use local::{Grant, Local};
 
 use hmac::{Hmac, Mac};
-use typerule_sema::manifest::{Manifest, Setting};
 use sha2::Sha256;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use typerule_sema::manifest::{Manifest, Setting};
 
 pub type Result<T> = std::result::Result<T, String>;
 

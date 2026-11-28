@@ -11,10 +11,10 @@
 //! Uploads go after a day, used or not.
 
 use super::*;
+use std::sync::Arc;
 use typerule_blobs::{detect, Files};
 use typerule_ir::files::{accepts, show_size, FileSpec};
 use typerule_store::files as kept;
-use std::sync::Arc;
 
 /// The largest file of a field without `max`.
 pub(crate) const DEFAULT_MAX: u64 = 100 << 20;
@@ -50,7 +50,14 @@ fn file_field<'m>(
     model: &'m Model,
     entity: &str,
     field: &str,
-) -> Result<(&'m typerule_ir::Entity, &'m typerule_ir::Field, &'m FileSpec), Fail> {
+) -> Result<
+    (
+        &'m typerule_ir::Entity,
+        &'m typerule_ir::Field,
+        &'m FileSpec,
+    ),
+    Fail,
+> {
     let e = model
         .entity(entity)
         .filter(|e| e.kind == EntityKind::Entity && !e.temporary && !e.is_ledger)

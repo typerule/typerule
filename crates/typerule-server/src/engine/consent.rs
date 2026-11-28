@@ -10,10 +10,10 @@
 
 use super::{reply, Engine, Fail, Reply};
 use crate::oauth;
-use typerule_sema::manifest::Setting;
-use typerule_store::auth::Principal;
 use serde_json::{json, Value as J};
 use std::collections::HashMap;
+use typerule_sema::manifest::Setting;
+use typerule_store::auth::Principal;
 
 impl Engine {
     fn setting_value(&self, s: &Setting) -> Result<String, String> {

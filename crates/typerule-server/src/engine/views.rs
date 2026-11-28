@@ -32,9 +32,9 @@
 //!   folder moves what it holds to the folder it was in.
 
 use super::*;
+use std::collections::HashSet;
 use typerule_store::views::{self as store, Pref, Share, Stale, TeamRow, ViewChange, ViewRow};
 use typerule_types::T;
-use std::collections::HashSet;
 
 /// The kinds of objects stored with views: saved views, and apps (engine/apps.rs) with the
 /// same sharing and the same API.

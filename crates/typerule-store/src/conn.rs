@@ -5,8 +5,8 @@
 //! value is sent as text, so NULLs and decimals need no special handling; on SQLite they
 //! become `?` and values are sent natively. Reads always `CAST(... AS TEXT)`.
 
-use typerule_runtime::limits;
 use std::sync::atomic::{AtomicU64, Ordering};
+use typerule_runtime::limits;
 
 /// Statements sent to a database by this process (benchmarks report them per scenario).
 pub static STATEMENTS: AtomicU64 = AtomicU64::new(0);

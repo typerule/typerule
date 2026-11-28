@@ -1,9 +1,9 @@
 //! `typerule trace Entity.field`: everything that can change a value, and everything it feeds.
 
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use typerule_ir::{print, FieldKind, Model, Span};
 use typerule_sema::Project;
 use typerule_types::{Node, Report};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 fn location(project: &Project, span: Span) -> String {
     let f = project.file(span.file);

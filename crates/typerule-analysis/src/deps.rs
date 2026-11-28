@@ -8,8 +8,8 @@
 //! table scanned without a recognizable filter, an opaque call) makes the rule depend on
 //! every record of its entity: slower, never wrong.
 
-use typerule_ir::*;
 use std::collections::{BTreeSet, HashMap};
+use typerule_ir::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Step {

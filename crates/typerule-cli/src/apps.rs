@@ -10,11 +10,11 @@
 //!   do when they start (refused when they do not check).
 //! - `new "Name" [--entity E]`: a starting file to change.
 
-use typerule_store::conn::Conn;
-use typerule_store::views::{self as store, ViewChange, ViewRow};
 use serde_json::{json, Value as J};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use typerule_store::conn::Conn;
+use typerule_store::views::{self as store, ViewChange, ViewRow};
 
 const FLAGS: &[&str] = &["--url", "--to", "--entity"];
 

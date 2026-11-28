@@ -10,10 +10,10 @@ mod lower;
 pub mod print;
 
 pub use lower::lower;
-use typerule_sema::FileId;
-use typerule_syntax::TextRange;
 use serde::Serialize;
 use std::collections::HashMap;
+use typerule_sema::FileId;
+use typerule_syntax::TextRange;
 
 /// Source location of an IR element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]

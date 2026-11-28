@@ -2,8 +2,8 @@
 //! entities, the fields of the entity a block is about, the app's `@parameters`, the fields of
 //! a lambda's record (`Order.where(o => o.|`), and the methods of the language after a `.`.
 
-use typerule_tri::options;
 use std::collections::HashMap;
+use typerule_tri::options;
 
 /// A model as completion needs it: entity → (fields, actions).
 pub type Entities = HashMap<String, (Vec<String>, Vec<String>)>;

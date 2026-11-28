@@ -23,10 +23,10 @@ use super::ide::{byte_at, utf16};
 use super::params::Param;
 use super::sheets::{classify, rewrite, type_text, Addr, Book, Input, Sheets, MAX_ROWS};
 use super::*;
+use std::collections::HashSet;
 use typerule_sema::ide::METHODS;
 use typerule_syntax::{ast, SyntaxKind::*, SyntaxNode};
 use typerule_types::{Num, Unit, T};
-use std::collections::HashSet;
 
 /// The headers and docs of the model's declarations, kept per model version.
 pub struct Docs {
@@ -1649,7 +1649,10 @@ impl Engine {
                 );
             }
             for c in &model.consts {
-                let t = c.ty.as_ref().map(typerule_ir::print::ty).unwrap_or_default();
+                let t =
+                    c.ty.as_ref()
+                        .map(typerule_ir::print::ty)
+                        .unwrap_or_default();
                 items.push(
                     Item::new(c.name.clone(), "constant", t)
                         .doc(docs.decls.get(&c.name).and_then(|(_, d)| d.clone())),

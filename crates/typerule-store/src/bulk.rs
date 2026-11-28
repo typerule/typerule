@@ -23,10 +23,6 @@ use crate::conn::{Conn, Dialect, Pooled, Sql};
 use crate::db::{encode, materialized_formulas, CommitHasher, Database};
 use crate::schema::{self, Schema, Source as TableSource};
 use chrono::{NaiveDate, NaiveDateTime};
-use typerule_ir::{EntityKind, FieldKind, Model, Ty};
-use typerule_runtime::store::{LedgerRow, Record, Source};
-use typerule_runtime::{Cause, Ctx, Flow, Id, Interp, SharedSource, Store, V};
-use typerule_types::{Num, Report, Unit, T};
 use rust_decimal::Decimal;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -37,6 +33,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use typerule_ir::{EntityKind, FieldKind, Model, Ty};
+use typerule_runtime::store::{LedgerRow, Record, Source};
+use typerule_runtime::{Cause, Ctx, Flow, Id, Interp, SharedSource, Store, V};
+use typerule_types::{Num, Report, Unit, T};
 
 /// How the cells of a field are read.
 #[derive(Clone, Debug)]

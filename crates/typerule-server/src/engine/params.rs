@@ -27,8 +27,8 @@
 //! depend on the row are computed before the query, which stays one SQL query.
 
 use super::*;
-use typerule_ir::Ty;
 use std::collections::HashSet;
+use typerule_ir::Ty;
 
 /// A parameter as the workbook's function declares it.
 #[derive(Clone, Debug)]

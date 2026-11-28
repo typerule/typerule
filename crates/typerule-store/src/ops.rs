@@ -3,11 +3,11 @@
 use crate::db::{materialized_formulas, Database, Sink};
 use crate::schema;
 use chrono::NaiveDateTime;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 use typerule_ir::{Block, Model};
 use typerule_runtime::{ChangeDiff, Ctx, Flow, Interp, ScriptMeta, Store, V};
 use typerule_types::Report;
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::Path;
 
 fn flow(prefix: &str, e: Flow) -> String {
     match e {
@@ -2193,7 +2193,9 @@ pub fn attach_render(
             let doc = interp
                 .render_document(&a.document, vec![rec], false)
                 .and_then(|d| match &a.signer {
-                    Some(by) => interp.sign_call("sign", vec![d, typerule_runtime::value::text(by)]),
+                    Some(by) => {
+                        interp.sign_call("sign", vec![d, typerule_runtime::value::text(by)])
+                    }
                     None => Ok(d),
                 });
             match doc {

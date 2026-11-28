@@ -9,11 +9,11 @@
 //! replays the session, like a migration of the data: the records are always those the
 //! current model would produce from the same history.
 
+use serde_json::{json, Value as J};
+use std::path::Path;
 use typerule_runtime::{Interp, V};
 use typerule_sema::{FileKind, Project, Severity};
 use typerule_syntax::TextSize;
-use serde_json::{json, Value as J};
-use std::path::Path;
 use wasm_bindgen::prelude::*;
 
 const ROOT: &str = "/project";
@@ -219,11 +219,9 @@ pub fn session(files: &str, fixture: &str, statements: &str) -> String {
         let project = project(&J::Object(map).to_string())?;
         let result = typerule_runtime::run_session(&project, SESSION_TEST, |model, _, i, _| {
             let mut entities = Vec::new();
-            for e in model
-                .entities
-                .iter()
-                .filter(|e| e.kind == typerule_ir::EntityKind::Entity && !e.temporary && !e.is_ledger)
-            {
+            for e in model.entities.iter().filter(|e| {
+                e.kind == typerule_ir::EntityKind::Entity && !e.temporary && !e.is_ledger
+            }) {
                 let fields: Vec<String> = model
                     .all_fields(e)
                     .iter()

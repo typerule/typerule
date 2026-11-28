@@ -27,10 +27,10 @@
 //!   that error too.
 
 use super::*;
-use typerule_ir::{Expr, ExprKind, StmtKind};
-use typerule_runtime::Ctx;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{Hash, Hasher};
+use typerule_ir::{Expr, ExprKind, StmtKind};
+use typerule_runtime::Ctx;
 
 /// Rows of a spill shown in cells (the value is whole for `A1#`).
 pub const SPILL_ROWS: usize = 10_000;
@@ -1818,7 +1818,9 @@ fn expr_reads(e: &Expr, m: &Model, schema: &typerule_store::schema::Schema) -> V
             for f in m.all_fields(en) {
                 let mut t = f.ty.as_ref();
                 while let Some(
-                    typerule_ir::Ty::Optional(i) | typerule_ir::Ty::List(i) | typerule_ir::Ty::Set(i),
+                    typerule_ir::Ty::Optional(i)
+                    | typerule_ir::Ty::List(i)
+                    | typerule_ir::Ty::Set(i),
                 ) = t
                 {
                     t = Some(i);

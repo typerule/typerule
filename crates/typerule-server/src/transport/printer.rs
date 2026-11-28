@@ -16,9 +16,9 @@
 //! `lp` that fails: tried again. A url that is not a printer's: never.
 
 use super::{Failed, Put, Resolved};
-use typerule_sema::manifest::{printer_at, ConnectionKind, PrinterAt};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use typerule_sema::manifest::{printer_at, ConnectionKind, PrinterAt};
 
 /// How long the printer is given to close the connection once it has the job.
 const LINGER: Duration = Duration::from_secs(2);

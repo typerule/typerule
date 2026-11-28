@@ -9,8 +9,8 @@ use crate::ast::*;
 use crate::options::{self, Vt};
 use crate::text::{is_ident, string_value};
 use crate::Diag;
-use typerule_syntax::SyntaxKind as K;
 use serde_json::Value as J;
+use typerule_syntax::SyntaxKind as K;
 
 #[derive(Clone, Copy, Debug)]
 struct Tok {

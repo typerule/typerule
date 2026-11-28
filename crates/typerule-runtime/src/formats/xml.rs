@@ -25,12 +25,12 @@
 
 use super::{field_value, new_record, options, read_scalar, record, write_scalar};
 use crate::value::V;
-use typerule_ir::formats::{fields, kind, prefix, xml_path, Kind, Step};
-use typerule_ir::{Entity, Model};
 use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
 use quick_xml::NsReader;
 use std::rc::Rc;
+use typerule_ir::formats::{fields, kind, prefix, xml_path, Kind, Step};
+use typerule_ir::{Entity, Model};
 
 /// The longest document read: 10 MiB.
 pub const MAX_BYTES: usize = 10 << 20;

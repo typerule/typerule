@@ -29,10 +29,10 @@
 use super::{Ask, Failed, Fetched, Item, Resolved, Settle};
 use base64::Engine as _;
 use mail_parser::{MessageParser, MimeHeaders, PartType};
-use typerule_sema::manifest::ConnectionKind;
 use serde_json::{json, Value as J};
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
+use typerule_sema::manifest::ConnectionKind;
 
 /// A message larger than this is taken with its headers only.
 pub const MAX_MESSAGE: u32 = 32 << 20;

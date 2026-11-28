@@ -56,9 +56,9 @@ pub fn generate() -> (String, String) {
 fn parse(secret: &str) -> Result<SigningKey, String> {
     let s = secret.trim();
     let body = s.strip_prefix(PREFIX).unwrap_or(s);
-    let seed: [u8; 32] = unhex(body)
-        .and_then(|b| b.try_into().ok())
-        .ok_or("not a signing key: expected `ed25519:` and 64 hex digits (`typerule db key init`)")?;
+    let seed: [u8; 32] = unhex(body).and_then(|b| b.try_into().ok()).ok_or(
+        "not a signing key: expected `ed25519:` and 64 hex digits (`typerule db key init`)",
+    )?;
     Ok(SigningKey::from_bytes(&seed))
 }
 

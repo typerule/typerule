@@ -7,13 +7,13 @@ pub mod groups;
 pub mod json;
 
 use json::{cell, decode, decode_fields, describe, kind};
-use typerule_ir::{EntityKind, Model, Span, Ty};
-use typerule_runtime::{Flow, Interp, V};
-use typerule_types::Report;
 use serde_json::{json, Value as J};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use typerule_ir::{EntityKind, Model, Span, Ty};
+use typerule_runtime::{Flow, Interp, V};
+use typerule_types::Report;
 
 /// An answer that is not a success: (HTTP status, message).
 pub type Fail = (u16, String);
@@ -1973,7 +1973,11 @@ pub fn subject_json(i: &mut Interp, model: &Model, entity: &str, id: u64) -> Res
 }
 
 /// Whether a collection field is computed from the other side (`schema::is_inverse`).
-fn typerule_store_is_inverse(model: &Model, owner: &typerule_ir::Entity, f: &typerule_ir::Field) -> bool {
+fn typerule_store_is_inverse(
+    model: &Model,
+    owner: &typerule_ir::Entity,
+    f: &typerule_ir::Field,
+) -> bool {
     let Some(Ty::List(inner) | Ty::Set(inner)) = &f.ty else {
         return false;
     };

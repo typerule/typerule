@@ -81,7 +81,9 @@ pub fn upgrade_to(version: Option<&str>, force: bool) -> Result<String, String> 
     }
     let exe = install_path()?;
     if exe.components().any(|c| c.as_os_str() == "Cellar") {
-        return Err("this typerule was installed with Homebrew: run `brew upgrade typerule`".into());
+        return Err(
+            "this typerule was installed with Homebrew: run `brew upgrade typerule`".into(),
+        );
     }
     let name = format!("typerule-{TARGET}.gz");
     eprintln!("Downloading typerule {want} ({TARGET})…");

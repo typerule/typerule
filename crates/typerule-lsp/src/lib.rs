@@ -4,17 +4,17 @@
 //! file is an error in the `.tri` files that use it, at once, and renaming it renames it there.
 
 mod line_index;
-pub mod tri;
 mod semantic;
+pub mod tri;
 
 use line_index::LineIndex;
-use typerule_sema::{ide, Analysis, FileId, Project, Severity};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 use tower_lsp::{Client, LanguageServer, LspService, Server};
+use typerule_sema::{ide, Analysis, FileId, Project, Severity};
 
 /// More diagnostics of a checked project, from outside the language server (the hints of how
 /// the code meets the database: `typerule_store::hints`).

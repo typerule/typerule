@@ -2,12 +2,12 @@
 //! a regex cannot: entities, variants, stored fields, formulas, actions and units.
 
 use crate::line_index::LineIndex;
-use typerule_sema::{Analysis, DeclKind, FileId, MemberKind, Project, Target, BUILTIN_TYPE_NAMES};
-use typerule_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
 use std::collections::HashMap;
 use tower_lsp::lsp_types::{
     SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokensLegend,
 };
+use typerule_sema::{Analysis, DeclKind, FileId, MemberKind, Project, Target, BUILTIN_TYPE_NAMES};
+use typerule_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
 
 const TYPES: &[SemanticTokenType] = &[
     SemanticTokenType::KEYWORD,        // 0

@@ -4,8 +4,8 @@
 pub use typerule_runtime::codec::*;
 
 use crate::conn::Sql;
-use typerule_runtime::V;
 use rust_decimal::Decimal;
+use typerule_runtime::V;
 
 /// Text of a decimal for NUMERIC columns, with its scale (`7.50` stays `7.50`): a projection
 /// row reads back exactly as the history has the value.

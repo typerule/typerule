@@ -27,10 +27,10 @@
 use super::ebcdic;
 use super::{encodable, field_value, fixed_scale, new_record, options, read_scalar, record};
 use crate::value::V;
-use typerule_ir::formats::{fields, kind, range, Kind};
-use typerule_ir::{Field, Model};
 use rust_decimal::Decimal;
 use std::rc::Rc;
+use typerule_ir::formats::{fields, kind, range, Kind};
+use typerule_ir::{Field, Model};
 
 /// The fields of a record with their kind and their columns (from 0, the end excluded).
 type Layout<'m> = Vec<(&'m Field, Kind, usize, usize)>;

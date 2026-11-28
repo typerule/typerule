@@ -6,13 +6,13 @@
 //! Inputs are decoded against the field's type; amounts may be written as TypeRule literals
 //! (`"5.40 EUR"`, `"4 pcs"`, `"1.50 EUR/pcs"`, `"10%"`), which are parsed, never executed.
 
-use typerule_ir::{EntityKind, Model, Ty};
-use typerule_runtime::{Interp, V};
-use typerule_types::{Num, Unit, T};
 use rust_decimal::Decimal;
 use serde_json::{json, Value as J};
 use std::rc::Rc;
 use std::str::FromStr;
+use typerule_ir::{EntityKind, Model, Ty};
+use typerule_runtime::{Interp, V};
+use typerule_types::{Num, Unit, T};
 
 /// A value as the API sends it: the codec's JSON, with every instant marked as UTC
 /// (`{"dt": "2026-11-24T09:00:00Z"}`), so that a client never reads it in its own zone.

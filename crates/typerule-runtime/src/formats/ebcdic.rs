@@ -14,8 +14,8 @@
 //! digit a byte (`0xF1`), the sign in the first half of the last byte (`0xC5` is +5, `0xD5` is
 //! -5).
 
-use typerule_ir::formats::Encoding;
 use std::sync::OnceLock;
+use typerule_ir::formats::Encoding;
 
 /// The byte of `€` in the euro pages (1140 and after), and of `¤` in the others.
 const EURO_BYTE: u8 = 0x9F;

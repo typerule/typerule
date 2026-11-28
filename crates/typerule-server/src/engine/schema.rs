@@ -3,9 +3,9 @@
 // buffers included), and what changes against the model running.
 
 use super::*;
+use std::collections::BTreeMap;
 use typerule_ir::{EntityKind, FieldKind, Model, Span, StmtKind};
 use typerule_types::Report;
-use std::collections::BTreeMap;
 
 /// One side of the comparison.
 struct Side<'a> {
@@ -21,7 +21,11 @@ impl Side<'_> {
             .get(&(ent.to_string(), f.name.clone()))
         {
             Some(t) => t.to_string(),
-            None => f.ty.as_ref().map(typerule_ir::print::ty).unwrap_or_default(),
+            None => {
+                f.ty.as_ref()
+                    .map(typerule_ir::print::ty)
+                    .unwrap_or_default()
+            }
         }
     }
 

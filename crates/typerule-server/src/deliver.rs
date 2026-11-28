@@ -24,12 +24,12 @@
 //! resolves to a private, loopback, link-local or metadata address (`169.254.169.254`) is
 //! refused, checked after the resolution, and the address checked is the one connected to.
 
-use typerule_sema::manifest::{ConnectionKind, HttpAuth, Manifest, Setting, Signature};
-use typerule_store::deliveries::{Attempt, Due, Outcome};
 use serde_json::{json, Value as J};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
+use typerule_sema::manifest::{ConnectionKind, HttpAuth, Manifest, Setting, Signature};
+use typerule_store::deliveries::{Attempt, Due, Outcome};
 
 /// What to send for one event.
 #[derive(Clone, Debug)]

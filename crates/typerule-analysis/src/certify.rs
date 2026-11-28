@@ -4,11 +4,11 @@
 //! depends on, transitively, down to stored fields: their types, formulas, defaults,
 //! constraints. Formatting and comments do not change it; any change of meaning does.
 
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap};
 use typerule_ir::{print, Model};
 use typerule_sema::{Diagnostic, Project, Severity};
 use typerule_types::{Node, Report};
-use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap};
 
 pub const LOCK_FILE: &str = "metrics.lock";
 

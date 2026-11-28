@@ -34,11 +34,11 @@ mod xml;
 
 use crate::value::V;
 use chrono::{NaiveDate, NaiveDateTime};
-use typerule_ir::{Entity, Field, Model};
 use rust_decimal::Decimal;
 use serde_json::Value as J;
 use std::rc::Rc;
 use std::str::FromStr;
+use typerule_ir::{Entity, Field, Model};
 
 pub use typerule_ir::formats::{kind, place, Encoding, Kind, FORMATS};
 pub use xml::{MAX_BYTES as XML_MAX_BYTES, MAX_DEPTH as XML_MAX_DEPTH};
