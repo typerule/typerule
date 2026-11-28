@@ -156,7 +156,7 @@ onBeforeUnmount(() => { alive = false; io?.disconnect(); });
         <div class="q-live__appbar"><span class="q-live__url">127.0.0.1:8080</span><span class="q-live__live">TypeRule Studio</span></div>
         <div class="q-live__body">
           <nav class="q-live__nav">
-            <div class="q-live__brand"><svg viewBox="0 0 64 64" width="12" height="12"><rect x="4" y="4" width="26" height="26" rx="6" fill="#171717" /><rect x="34" y="4" width="26" height="26" rx="6" fill="#e5e5e5" /><rect x="4" y="34" width="26" height="26" rx="6" fill="#e5e5e5" /><rect x="34" y="34" width="26" height="26" rx="6" fill="#fde047" /></svg>TypeRule</div>
+            <div class="q-live__brand"><svg viewBox="8 10 64 64" width="12" height="12"><path d="M10 22V62A30 8.5 0 0 0 70 62V22Z" fill="#fde047" /> <path d="M56 29.2V69.2A30 8.5 0 0 0 70 62V22A30 8.5 0 0 1 56 29.2Z" fill="#facc15" /> <g stroke="#171717"> <path d="M40 30.5v16" stroke-width="3.6" /> <path d="M25 29.4v10M55 29.4v10" stroke-width="3.2" /> <path d="M14 26.25v16M66 26.25v16" stroke-width="2.1" /> </g> <ellipse cx="40" cy="22" rx="30" ry="8.5" fill="#facc15" /> <path d="M10 22A30 8.5 0 0 0 70 22" fill="none" stroke="#fef08a" stroke-width="1.3" /> <ellipse cx="40" cy="22" rx="8" ry="2.3" fill="#a16207" /></svg>TypeRule</div>
             <div class="q-live__find">Find…</div>
             <div class="q-live__group">ORDERS</div>
             <div class="q-live__item">Customer</div>
