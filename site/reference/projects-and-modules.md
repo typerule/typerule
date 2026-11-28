@@ -1,6 +1,6 @@
 # Projects and modules
 
-A Quadra project is a folder with a `quadra.toml` file. Every `.qd` file under it is a
+A TypeRule project is a folder with a `typerule.toml` file. Every `.tr` file under it is a
 module, and modules see each other only through explicit imports. Two folders are special:
 `tests/` and `migrations/` hold scripts, which see the whole project without imports.
 
@@ -8,30 +8,30 @@ module, and modules see each other only through explicit imports. Two folders ar
 
 ```text
 shop/
-├── quadra.toml            marks the project root
+├── typerule.toml            marks the project root
 ├── core/
-│   └── base.qd            module core.base
-├── partners.qd            module partners
-├── sales.qd               module sales
-├── metrics.lock           written by `quadra certify`
+│   └── base.tr            module core.base
+├── partners.tr            module partners
+├── sales.tr               module sales
+├── metrics.lock           written by `typerule certify`
 ├── customs.csv            data for a migration (`load from`)
 ├── migrations/
-│   └── 2026-12-01_customs.qd   script: migrations.2026-12-01_customs
+│   └── 2026-12-01_customs.tr   script: migrations.2026-12-01_customs
 ├── tests/
-│   ├── fixtures.qd        script: tests.fixtures
-│   └── sales.test.qd      script: tests.sales.test
-└── .quadra/
-    └── data.db            default SQLite database (created by `quadra db init`)
+│   ├── fixtures.tr        script: tests.fixtures
+│   └── sales.test.tr      script: tests.sales.test
+└── .typerule/
+    └── data.db            default SQLite database (created by `typerule db init`)
 ```
 
 | Rule | Detail |
 |---|---|
-| Project root | The nearest folder, from the given path upwards, that contains a `quadra.toml` file. Every command accepts a path inside the project. |
-| Source files | Every `*.qd` file below the root, at any depth. |
-| Skipped folders | Folders whose name starts with `.`, `target`, `node_modules`, and any sub-folder that has its own `quadra.toml` (a nested project). |
+| Project root | The nearest folder, from the given path upwards, that contains a `typerule.toml` file. Every command accepts a path inside the project. |
+| Source files | Every `*.tr` file below the root, at any depth. |
+| Skipped folders | Folders whose name starts with `.`, `target`, `node_modules`, and any sub-folder that has its own `typerule.toml` (a nested project). |
 | Encoding | UTF-8. See [Syntax](/reference/syntax). |
 
-## `quadra.toml`
+## `typerule.toml`
 
 ```toml
 [project]
@@ -45,20 +45,20 @@ url = "sqlite:data/shop.db"
 | Key | Used for |
 |---|---|
 | `[project] name` | The name of the project. The tools do not read it yet: the file's presence is what marks the root. |
-| `[project] edition` | The edition of the language the project is written in. Today there is one, `2026`, also the default when the key is missing. An edition this version of Quadra does not know stops every command with an error, rather than reading the code differently. |
-| `[database] url` | The database of the `quadra db`, `quadra change`, `quadra token` and `quadra serve` commands, when `--url` is not given. A relative `sqlite:` path is resolved from the project root. |
+| `[project] edition` | The edition of the language the project is written in. Today there is one, `2026`, also the default when the key is missing. An edition this version of TypeRule does not know stops every command with an error, rather than reading the code differently. |
+| `[database] url` | The database of the `typerule db`, `typerule change`, `typerule token` and `typerule serve` commands, when `--url` is not given. A relative `sqlite:` path is resolved from the project root. |
 | `[vars]` | The variables whose values depend on where the app runs, some of them secret: [Variables and connections](/reference/connections#variables). |
 | `[connections.<name>]` | The systems the app sends to (HTTP, SMTP): [Variables and connections](/reference/connections#connections). |
 | `[files]` | Where the files of `File` fields are kept: [Files](#files). |
 | `[data]` | How much the project keeps: `history` (the default of its entities: `full`, `none`, `"last 10"`, `"1 year"`), `inbox` and `outbox` (how long the messages received and the events sent are kept once closed: `"90 days"`, `"forever"`, `"30 days, then archive"`), `archive_after` (the history older than that moved to archives by the sweep, `"2 years"`): [Retention and erasure](/reference/retention#how-much-history-history). |
 
 When neither `--url` nor `[database] url` is given, the database is
-`sqlite:<root>/.quadra/data.db`. Database URLs are described in [Storage](/reference/storage#database-urls).
+`sqlite:<root>/.typerule/data.db`. Database URLs are described in [Storage](/reference/storage#database-urls).
 
 ### Files
 
 The bytes of the files of `File` fields ([Types](/reference/types#files)) are kept outside the
-database. Without a `[files]` section they are in the folder `.quadra/files` of the project,
+database. Without a `[files]` section they are in the folder `.typerule/files` of the project,
 and the server itself answers their signed URLs. In production they go to an S3 compatible
 bucket (AWS, Hetzner, Cloudflare R2, MinIO):
 
@@ -108,9 +108,9 @@ with `/` replaced by `.`:
 
 | File | Module |
 |---|---|
-| `sales.qd` | `sales` |
-| `core/base.qd` | `core.base` |
-| `tests/sales.test.qd` | `tests.sales.test` |
+| `sales.tr` | `sales` |
+| `core/base.tr` | `core.base` |
+| `tests/sales.test.tr` | `tests.sales.test` |
 
 A module contains top-level declarations: `entity`, `record`, `trait`, `extend`, `enum`,
 `ledger`, `fn`, `const`, `event`, `seed`, reactions (`on …`, `before …`), `role`,
@@ -120,12 +120,12 @@ A module contains top-level declarations: `entity`, `record`, `trait`, `extend`,
 Two declarations with the same name in one module are an error:
 
 ```text
-error: `Customer` is already declared at sales.qd:3
+error: `Customer` is already declared at sales.tr:3
 ```
 
 ## Imports
 
-```quadra
+```typerule
 from core.base import Address, Document
 from partners import Partner, PaymentTerm
 ```
@@ -147,8 +147,8 @@ Imports may not form cycles. Organize modules in layers (for example
 field that refers to a higher one, add it from the higher module with
 [`extend`](/reference/entities#extend):
 
-```quadra
-# invoicing.qd: sales.qd cannot import Invoice, so invoicing adds the link itself
+```typerule
+# invoicing.tr: sales.tr cannot import Invoice, so invoicing adds the link itself
 from sales import SalesOrder, SalesLine
 
 extend SalesOrder:
@@ -187,7 +187,7 @@ which units belong to the same category, from the `seed` blocks (see
 [Types](/reference/types#where-currencies-and-units-come-from)). To add a unit or a currency,
 add a seed:
 
-```quadra
+```typerule
 seed:
     let packs = UomCategory(name="Packs")
     Uom(code="box", name="Box", category=packs, factor=1, precision=1)
@@ -200,7 +200,7 @@ functions are part of the language itself, not of the standard library; see
 
 ## Scripts: `tests/` and `migrations/`
 
-A `.qd` file inside a top-level `tests/` or `migrations/` folder is a **script**. Scripts
+A `.tr` file inside a top-level `tests/` or `migrations/` folder is a **script**. Scripts
 differ from modules in two ways:
 
 | | Modules | Scripts |
@@ -211,10 +211,10 @@ differ from modules in two ways:
 
 Scripts usually contain `test`, `fixture`, `migration`, `change` and `temporary entity`
 declarations, but these can be written in any file: a small project can keep its tests next
-to its entities. A file directly in the root named `tests.qd` is an ordinary module.
+to its entities. A file directly in the root named `tests.tr` is an ordinary module.
 
-```quadra
-# tests/order_to_cash.test.qd
+```typerule
+# tests/order_to_cash.test.tr
 from tests.fixtures import italy
 
 test "an order is invoiced":

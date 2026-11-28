@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths: ["site/**", "crates/quadra-wasm/**", "editors/vscode/syntaxes/**", "examples/extended/**"]
+    paths: ["site/**", "crates/typerule-wasm/**", "editors/vscode/syntaxes/**", "examples/extended/**"]
 
 concurrency:
   group: site-${{ github.ref }}
@@ -13,9 +13,10 @@ concurrency:
 jobs:
   # The website (homepage, docs, sandbox): built on the runner with the caches of the previous
   # runs (the engine in WebAssembly, npm), then an image that only copies the files, published
-  # to GHCR on main and deployed by Quadra Cloud at quadra.run.
+  # to GHCR on main. typerule.com is deployed from a developer's machine instead, with the
+  # cloud's release (its scripts/release.sh builds the image from site/Dockerfile).
   #
-  # The demo under /app is the studio, private (github.com/adileo/quadra-studio): read with a
+  # The demo under /app is the studio, private (github.com/typerule/studio): read with a
   # deploy key (secret STUDIO_DEPLOY_KEY). Without it (pull requests from forks) the site is
   # built without the demo and nothing is published.
   site:
@@ -31,7 +32,7 @@ jobs:
       - uses: actions/checkout@v5
         if: env.STUDIO_KEY != ''
         with:
-          repository: adileo/quadra-studio
+          repository: typerule/studio
           ssh-key: ${{ secrets.STUDIO_DEPLOY_KEY }}
           path: studio
       - uses: dtolnay/rust-toolchain@stable
@@ -57,7 +58,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       - name: The image (published on main, with the demo)
         env:
-          IMAGE: ghcr.io/adileo/quadra-site
+          IMAGE: ghcr.io/typerule/site
         run: |
           push=""
           if [ "${{ github.event_name }}" = push ] && [ "${{ github.ref }}" = refs/heads/main ] && [ -n "$STUDIO_KEY" ]; then
@@ -66,17 +67,3 @@ jobs:
           fi
           docker buildx build --platform linux/amd64,linux/arm64 $push \
             -f site/Dockerfile.release -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:main" site
-      # Quadra Cloud serves the website: its compose is deployed again (only the site changes)
-      - name: Deploy on Dokploy (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.STUDIO_KEY != ''
-        env:
-          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
-          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
-        run: |
-          if [ -z "$DOKPLOY_URL" ] || [ -z "$DOKPLOY_API_KEY" ]; then echo "no Dokploy secrets: not deployed"; exit 0; fi
-          code=$(curl -sS -o /tmp/dokploy.json -w '%{http_code}' -X POST "${DOKPLOY_URL%/}/api/compose.deploy" \
-            -H "x-api-key: $DOKPLOY_API_KEY" -H 'content-type: application/json' \
-            -d '{"composeId":"xFL_CrVwYVpUFco-d-IuV","title":"CI site ${{ github.sha }}"}')
-          echo "Dokploy answered $code: $(head -c 200 /tmp/dokploy.json)"
-          # the panel's own page answers 200 to any path: only a JSON answer is a deploy
-          test "$code" = 200 && grep -q '^{' /tmp/dokploy.json

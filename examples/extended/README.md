@@ -1,31 +1,31 @@
-# Quadra — esempio esteso
+# TypeRule — esempio esteso
 
 *I conti quadrano.* Un ERP classico (anagrafiche, vendite, acquisti, magazzino, produzione,
-contabilità, fatturazione, pianificazione, permessi, metriche certificate) scritto in Quadra.
+contabilità, fatturazione, pianificazione, permessi, metriche certificate) scritto in TypeRule.
 È il **caso di test** del linguaggio: se regge questo, regge un ERP vero.
 
 ```bash
-quadra check examples/extended                 # nomi, tipi, cicli, flussi, metriche certificate
-quadra test examples/extended                  # esegue i 13 scenari in memoria
-quadra trace Invoice.due examples/extended     # da cosa dipende un valore e chi lo scrive
+typerule check examples/extended                 # nomi, tipi, cicli, flussi, metriche certificate
+typerule test examples/extended                  # esegue i 13 scenari in memoria
+typerule trace Invoice.due examples/extended     # da cosa dipende un valore e chi lo scrive
 ```
 
 ## File
 
 ```
-core/base.qd        paesi, indirizzi, estensioni di Company, trait Document, eventi
-partners.qd         partner con ruoli cliente/fornitore, termini di pagamento
-products.qd         prodotti (prezzi e costi per società), categorie, fornitori, listini
-accounting.qd       piano dei conti, registri, IVA, scritture, ledger GL, trait InvoiceableLine
-inventory.qd        magazzini, ubicazioni, lotti, movimenti, trasferimenti, ledger Stock
-sales.qd            offerte/ordini di vendita, consegne, vista, report
-purchasing.qd       ordini d'acquisto, approvazione, ricevimenti, costi accessori
-manufacturing.qd    centri di lavoro, distinte multilivello, cicli, ordini di produzione
-invoicing.qd        fatture attive/passive, note di credito, incassi, differenze cambio, fido
-planning.qd         punti di riordino e riordino automatico
-metrics.qd          metriche certificate e controlli di audit
-metrics.lock        impronte e approvazioni delle metriche (generato da `quadra certify`)
-security.qd         ruoli, permessi, separazione dei compiti
+core/base.tr        paesi, indirizzi, estensioni di Company, trait Document, eventi
+partners.tr         partner con ruoli cliente/fornitore, termini di pagamento
+products.tr         prodotti (prezzi e costi per società), categorie, fornitori, listini
+accounting.tr       piano dei conti, registri, IVA, scritture, ledger GL, trait InvoiceableLine
+inventory.tr        magazzini, ubicazioni, lotti, movimenti, trasferimenti, ledger Stock
+sales.tr            offerte/ordini di vendita, consegne, vista, report
+purchasing.tr       ordini d'acquisto, approvazione, ricevimenti, costi accessori
+manufacturing.tr    centri di lavoro, distinte multilivello, cicli, ordini di produzione
+invoicing.tr        fatture attive/passive, note di credito, incassi, differenze cambio, fido
+planning.tr         punti di riordino e riordino automatico
+metrics.tr          metriche certificate e controlli di audit
+metrics.lock        impronte e approvazioni delle metriche (generato da `typerule certify`)
+security.tr         ruoli, permessi, separazione dei compiti
 migrations/         migrazione di schema, modifica massiva, correzione di documenti registrati
 tests/              fixture, scenari order-to-cash e procure/make, output atteso delle analisi
 MAPPING.md          corrispondenze con SAP S/4HANA, Odoo, Business Central
@@ -229,6 +229,6 @@ provisional("00000000", reason=…, until=…)
 
 1. **Etichette e traduzioni** dei campi (`name: Text "Ragione sociale"`).
 2. **Vista unificata** di un'entità sparsa su più file con `extend`: l'hover dell'editor la
-   mostra già. Serve anche un comando (`quadra show Product`)?
+   mostra già. Serve anche un comando (`typerule show Product`)?
 3. **Permessi sui campi derivati**: se un ruolo non vede `Product.cost`, deve vedere
    `SalesLine.margin`, che ne deriva?

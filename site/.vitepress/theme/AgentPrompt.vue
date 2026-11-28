@@ -2,7 +2,7 @@
 // A line to paste into an AI agent: it points the agent at llms.txt, the docs written for it.
 import { ref } from "vue";
 
-const prompt = "Read https://quadra.run/llms.txt, then help me build my app with Quadra.";
+const prompt = "Read https://typerule.com/llms.txt, then help me build my app with TypeRule.";
 const copied = ref(false);
 
 async function copy() {

@@ -1,12 +1,12 @@
 # HTTP API
 
-`quadra serve` exposes one project and its database over HTTP. There is no code to write per
+`typerule serve` exposes one project and its database over HTTP. There is no code to write per
 entity: the model (entities, fields, actions, flows, permissions) defines the API. Everything
 is JSON, every request runs as an authenticated user with that user's permissions, and every
 write is one atomic, idempotent transaction.
 
 ```bash
-quadra serve examples/extended --url sqlite:/tmp/demo.db --port 8091 --dev-login
+typerule serve examples/extended --url sqlite:/tmp/demo.db --port 8091 --dev-login
 ```
 
 | Endpoint | Purpose |
@@ -35,8 +35,8 @@ quadra serve examples/extended --url sqlite:/tmp/demo.db --port 8091 --dev-login
 
 | Who | How |
 |---|---|
-| Programs | `Authorization: Bearer qd_t_…`, a token created with `quadra token create <login>` ([CLI](/reference/cli#api-tokens-quadra-token)). Tokens can be read-only and expire; only their SHA-256 hash is stored. |
-| Browsers | A session cookie `quadra_session` (`HttpOnly; SameSite=Strict`, `Secure` with `--secure-cookies`, 12 hours). Every request other than `GET` must send the session's CSRF token in `X-CSRF-Token`, also `POST /v1/query` (a read sent as `POST`), and requests whose `Origin` is another site are refused. Bearer tokens need no CSRF token. |
+| Programs | `Authorization: Bearer tr_t_…`, a token created with `typerule token create <login>` ([CLI](/reference/cli#api-tokens-typerule-token)). Tokens can be read-only and expire; only their SHA-256 hash is stored. |
+| Browsers | A session cookie `typerule_session` (`HttpOnly; SameSite=Strict`, `Secure` with `--secure-cookies`, 12 hours). Every request other than `GET` must send the session's CSRF token in `X-CSRF-Token`, also `POST /v1/query` (a read sent as `POST`), and requests whose `Origin` is another site are refused. Bearer tokens need no CSRF token. |
 | Development | With `--dev-login`, `POST /v1/auth/dev-login {"login": "giulia"}` opens a session for that user without a password and answers `{"user", "csrf"}`. Without the flag the endpoint answers `404`. |
 
 `POST /v1/auth/logout` ends the session.
@@ -90,8 +90,8 @@ The answer also has `base`, the latest transaction.
 |---|---|
 | `entity` | required; `404 unknown entity` if it does not exist or is not an entity |
 | `fields` | field paths to return (at most 100), following references with `.`; default: every non-collection field not hidden from the user |
-| `where` | a Quadra expression on the record, like a formula |
-| `columns` | computed columns: name (letters, digits, `_`, at most 40) → Quadra expression |
+| `where` | a TypeRule expression on the record, like a formula |
+| `columns` | computed columns: name (letters, digits, `_`, at most 40) → TypeRule expression |
 | `order_by` | up to 5 field paths, each ascending or `desc` |
 | `limit` | rows per page: at most 1000, 200 by default |
 | `after` | the `next` cursor of the previous page (opaque): the page that follows it |
@@ -278,7 +278,7 @@ Fields renamed by a migration appear under their current name; hidden fields are
 Needs `read history` (or `all`) on the entity: otherwise `403`. With `?limit=50`, the 50 newest
 entries (oldest first among them) and `before`: pass it as `?before=` for the older ones
 (`null` when there are none). Values erased come as `null`; values moved to an archive of the
-history ([Archives](/reference/retention#archives-quadra-db-archive)) come back with the last
+history ([Archives](/reference/retention#archives-typerule-db-archive)) come back with the last
 page, marked `"archived": true`.
 
 ### `GET /v1/records/{Entity}/{id}/files/{field}`
@@ -341,7 +341,7 @@ again ([Views and teams](#views-and-teams)).
 
 ```http
 POST /v1/tx
-Authorization: Bearer qd_t_…
+Authorization: Bearer tr_t_…
 Idempotency-Key: order-2026-11-21-0042
 Content-Type: application/json
 ```
@@ -379,7 +379,7 @@ Values in `values` and `args`:
 | a `record` value (an address) | an object of its fields: `{"street": "Via Roma 1", "city": "Milano", …}` |
 | lists and sets | JSON arrays of the element values |
 | a file (`File`) | `"upload:<id>"`, an upload of `POST /v1/uploads` ([Files](#files)), or the `"sha256:<hex>"` the field already has |
-| amounts, quantities, prices, percents, dates, durations | Quadra literals as text: `"5.40 EUR"`, `"4 pcs"`, `"1.50 EUR/pcs"`, `"10%"`, `"2026-11-21"`, instants with their zone `"2026-11-21T09:30:00+01:00"` or `"2026-11-21T08:30:00Z"` (without one, `"2026-11-21T09:30"` is a time of the project's clock: send the zone when the time comes from another system); durations as people write them: `"8 h"`, `"1h30"`, `"1:30"`, `"90 min"`, `"2 days"`, `"1 day 4 h"` (a number alone is refused: hours or days?) |
+| amounts, quantities, prices, percents, dates, durations | TypeRule literals as text: `"5.40 EUR"`, `"4 pcs"`, `"1.50 EUR/pcs"`, `"10%"`, `"2026-11-21"`, instants with their zone `"2026-11-21T09:30:00+01:00"` or `"2026-11-21T08:30:00Z"` (without one, `"2026-11-21T09:30"` is a time of the project's clock: send the zone when the time comes from another system); durations as people write them: `"8 h"`, `"1h30"`, `"1:30"`, `"90 min"`, `"2 days"`, `"1 day 4 h"` (a number alone is refused: hours or days?) |
 | enum values | the variant's name: `"Storable"` (otherwise `` `X` is not one of Storable, Consumable, Service ``) |
 | text, numbers, booleans, null | JSON values (text at most 10,000 characters) |
 
@@ -672,7 +672,7 @@ the model are left out (`warning`).
 Excel file, computed as the user (`404` when they may not open the app) with the filters as
 set (`scope`: `{params, bind}` as `/v1/eval` takes them). A spreadsheet: values typed (numbers,
 dates, amounts with their currency in the number format), styles, merges, widths, heights,
-frozen panes, sheet names; formulas as their values, their Quadra text in a note of the cell. A
+frozen panes, sheet names; formulas as their values, their TypeRule text in a note of the cell. A
 chart: its data as a table (labels and series, at most its `max_points`). A KPI: its value, its
 comparison (target, or the previous period) and its sparkline's points.
 
@@ -737,22 +737,22 @@ DELETE /v1/views/9?base=1
 200 {"deleted": 9, "version": 2, "moved": 1, "to": 4}
 ```
 
-`quadra db views export` writes folders with the apps and views (each with a `key`, its id
-there, and its `parent`'s key; `"quadra_views": 2`); `import` finds each folder again by name
+`typerule db views export` writes folders with the apps and views (each with a `key`, its id
+there, and its `parent`'s key; `"typerule_views": 2`); `import` finds each folder again by name
 in its place, makes those missing, and puts every app back in its folder.
 
 ### Apps and views of interface files
 
 An app or a saved view may come from an [interface file](/reference/interfaces) of the project
-(`interfaces/**/*.qdi`): its JSON then has `"origin": "file"`, `"file":
-"interfaces/sales/cockpit.qdi"` and, in production, `"read_only": true` (`can_edit: false`).
+(`interfaces/**/*.tri`): its JSON then has `"origin": "file"`, `"file":
+"interfaces/sales/cockpit.tri"` and, in production, `"read_only": true` (`can_edit: false`).
 `PUT`, `DELETE` and a change of its shares with roles or everyone answer `409 {"error":
-"defined in interfaces/sales/cockpit.qdi: change the file and deploy it, or duplicate it to
+"defined in interfaces/sales/cockpit.tri: change the file and deploy it, or duplicate it to
 make an app of your own"}`; its shares with users and teams are changed as for any app. Under
-`quadra dev` every change is accepted and written back to the file (a move to another folder
+`typerule dev` every change is accepted and written back to the file (a move to another folder
 moves the file to the folder's directory: `409` when a file of that name is there).
 
-`GET /v1/views/{id}/qdi` — any app or view as a file: `{"file": "sales-cockpit.qdi", "text",
+`GET /v1/views/{id}/tri` — any app or view as a file: `{"file": "sales-cockpit.tri", "text",
 "warnings", "defined_in"}` (warnings: what a file does not keep, such as shares with users).
 
 ### Custom forms
@@ -762,7 +762,7 @@ stored app** (never code sent by the client) as the caller, in one transaction, 
 their permissions:
 
 ```json
-{ "values": { "number": "QD-0001", "customer": 12, "product": 3, "qty": 3 },
+{ "values": { "number": "TR-0001", "customer": 12, "product": 3, "qty": 3 },
   "params": [{ "name": "region", "entity": "Order", "field": "customer.region", "widget": "multi", "value": [2] }],
   "idempotency_key": "f-4c1d…", "version": 7 }
 ```
@@ -781,14 +781,14 @@ opened on. Answers:
 
 ## The code of the project
 
-`quadra serve … --editors admin,marco` lets those users edit the project from the browser
+`typerule serve … --editors admin,marco` lets those users edit the project from the browser
 (the **Code** section of the web client). The project must be a git repository. Other users
-get ``403 editing the code is not allowed for this user (see `quadra serve --editors`)``.
+get ``403 editing the code is not allowed for this user (see `typerule serve --editors`)``.
 
 | Call | What it does |
 |---|---|
 | `GET /v1/dev/files` | the files of the working copy with their git status, and its folders (`dirs`) |
-| `GET /v1/dev/file?path=` · `PUT /v1/dev/file {path, text}` · `DELETE /v1/dev/file?path=` | read, save (at most 1 MB), delete; `.qd`, `.csv` and `.md` files inside the project only (`.toml`, `.lock` and `.expected` can be read) |
+| `GET /v1/dev/file?path=` · `PUT /v1/dev/file {path, text}` · `DELETE /v1/dev/file?path=` | read, save (at most 1 MB), delete; `.tr`, `.csv` and `.md` files inside the project only (`.toml`, `.lock` and `.expected` can be read) |
 | `POST /v1/dev/rename {from, to}` | moves a file or a folder; never onto something that exists (`409`) |
 | `POST /v1/dev/dir {path}` · `DELETE /v1/dev/dir?path=` | creates a folder; deletes one with its content, only if every file in it could be deleted one by one (otherwise `409`). Hidden folders (`.git`) are never touched. |
 | `POST /v1/dev/check {buffers}` | the diagnostics of the working copy with the unsaved `buffers` on top, with positions. A name declared in another module and not imported comes with `fix: {label, from, to, insert}`, the import to add. |

@@ -5,14 +5,14 @@ code). Some must not be kept longer than needed: the CV of a candidate who was n
 the sessions of a website. And a person may ask to be forgotten (GDPR, art. 17), unless the
 law says the data must stay.
 
-Quadra keeps the whole history of every value, chained by hashes ([Storage](/reference/storage#the-signed-commit-log)).
+TypeRule keeps the whole history of every value, chained by hashes ([Storage](/reference/storage#the-signed-commit-log)).
 Retention and erasure live with it: the chain covers the **digests** of the values, not the
 values. Erasing a value removes the value and keeps its digest, so the chain stays valid and
-`quadra db verify` still proves that nothing else changed.
+`typerule db verify` still proves that nothing else changed.
 
 ## `retain` and `expire`
 
-```quadra
+```typerule
 entity Invoice:
     retain 10 years after date              # the law's minimum: `erase` is refused before
     date: Date
@@ -67,7 +67,7 @@ A rule of retention that would break something is refused when the code is check
 
 ## When a retention ends
 
-The server's periodic sweep (`quadra db sweep`, every hour with `quadra serve`) erases what
+The server's periodic sweep (`typerule db sweep`, every hour with `typerule serve`) erases what
 has come due, each record in a transaction of its own, written by the system with its cause:
 
 ```text
@@ -80,7 +80,7 @@ expire: Candidate#12 (6 months after last_contact)
 - **A record whose entity expires** goes away, with its lines: its row leaves its table, it
   is no longer in `Candidate.all()`, in searches or in the lists of the web client, and the
   optional references to it become `none`. Its history keeps only digests. What is left is a
-  line in `_quadra_erased`: its entity, when it was created and erased, and why.
+  line in `_typerule_erased`: its entity, when it was created and erased, and why.
   `GET /v1/records/Candidate/12` answers `410` with that:
 
   ```json
@@ -93,7 +93,7 @@ waits for the next sweep after that.
 
 In tests, `clock` runs the same pass ([Testing](/reference/testing#clock)):
 
-```quadra
+```typerule
 test "a candidate expires six months after the last contact":
     clock 2026-01-10 09:00
     let k = Candidate(name="Bea", last_contact=today())
@@ -112,13 +112,13 @@ error: this version erases data at once:
 Deploy it with --allow-expire if that is what you want
 ```
 
-`quadra db migrate --allow-expire` deploys it, and the next sweep erases them. A term that
+`typerule db migrate --allow-expire` deploys it, and the next sweep erases them. A term that
 erases nothing at once comes into force by itself. Until a term is in force, the sweep does
 not apply it.
 
 ## `erase`
 
-```quadra
+```typerule
 entity Customer:
     name: Text? personal
     email: Email? personal
@@ -143,7 +143,7 @@ Customer#22 cannot be erased before 2036-11-27: Invoice#23 refers to it and is k
 
 Who may erase is a permission of its own ([Security](/reference/security#rules)):
 
-```quadra
+```typerule
 role Privacy:
     read Customer
     read history Customer
@@ -155,9 +155,9 @@ The same from outside the code:
 | From | How |
 |---|---|
 | the API | `POST /v1/records/Customer/22/erase {"reason": "…"}`, or the `erase` operation of `POST /v1/tx` ([HTTP API](/reference/http-api#retention-and-erasure)) |
-| the command line | `quadra erase Customer 22 --reason "she asked on 2026-11-27"` |
+| the command line | `typerule erase Customer 22 --reason "she asked on 2026-11-27"` |
 
-Every erasure is in the chain: the commit that made it, and a row of `_quadra_erasures` with
+Every erasure is in the chain: the commit that made it, and a row of `_typerule_erasures` with
 the record, the fields, the reason and who (`["e", …]` in the commit's hash).
 
 ### What erasure reaches
@@ -170,14 +170,14 @@ the record, the fields, the reason and who (`["e", …]` in the commit's hash).
 | a copy of an earlier moment rebuilt from the log | the erasures that came after are applied to it |
 | the archives of the history | the values taken out, within the hour |
 | the files of `File` fields | removed from the store once no value names them, within the hour |
-| backups made outside Quadra | they keep what they copied until they are themselves deleted: keep them for a bounded time (30 days is common), and a backup restored gets the erasures again from the log |
+| backups made outside TypeRule | they keep what they copied until they are themselves deleted: keep them for a bounded time (30 days is common), and a backup restored gets the erasures again from the log |
 
 ## Exporting a person's data
 
 Art. 15 and 20 of the GDPR give a person the right to a copy of their data:
 
 ```bash
-quadra subject export Customer 22 > anna.json
+typerule subject export Customer 22 > anna.json
 ```
 
 or `GET /v1/records/Customer/22/export`. The answer has the record and its lines as the API
@@ -206,8 +206,8 @@ value, `sha256(salt | value)`:
 hash = sha256(prev_hash | tx | at | user | cause | ["h", record, field, digest] … )
 ```
 
-An erased value loses its value and its salt; its digest stays in `_quadra_history.digest`.
-`quadra db verify` computes the digests of the values that are there and uses those kept for
+An erased value loses its value and its salt; its digest stays in `_typerule_history.digest`.
+`typerule db verify` computes the digests of the values that are there and uses those kept for
 the others:
 
 ```text
@@ -216,7 +216,7 @@ the others:
 ```
 
 Without the salt, the digest of an erased name would let anyone check a guess (`Mario
-Rossi`). The salt goes with the value. `quadra test` derives the salts from the position of
+Rossi`). The salt goes with the value. `typerule test` derives the salts from the position of
 each value instead, so that the same tests give the same chain on every run.
 
 ## Signed commits
@@ -226,31 +226,31 @@ compute it all again. With a signing key, every commit also carries an Ed25519 s
 its hash: without the key, a chain computed again has no valid signatures.
 
 ```bash
-quadra db key init
+typerule db key init
 ```
 
 ```text
 ✓ commit 2: the commits are signed by the key ade3018dc1865b17a7287e21ca84f39537bc287d9255e8ada5980b23e0078d73
-  private key in /srv/shop/.quadra/signing.key (keep it out of the repository and of the database's backups)
+  private key in /srv/shop/.typerule/signing.key (keep it out of the repository and of the database's backups)
 ```
 
-The private key is never in the database. It is read from `QUADRA_SIGNING_KEY` (the key as
-text, `ed25519:` and 64 hex digits), or the file `QUADRA_SIGNING_KEY_FILE`, or
-`.quadra/signing.key` of the project. A process that does not hold the key of a database
+The private key is never in the database. It is read from `TYPERULE_SIGNING_KEY` (the key as
+text, `ed25519:` and 64 hex digits), or the file `TYPERULE_SIGNING_KEY_FILE`, or
+`.typerule/signing.key` of the project. A process that does not hold the key of a database
 that signs its commits cannot commit to it:
 
 ```text
-this database signs its commits with the key ade3018dc186…, which this process does not hold: set QUADRA_SIGNING_KEY (or QUADRA_SIGNING_KEY_FILE) to its private key
+this database signs its commits with the key ade3018dc186…, which this process does not hold: set TYPERULE_SIGNING_KEY (or TYPERULE_SIGNING_KEY_FILE) to its private key
 ```
 
 | Command | |
 |---|---|
-| `quadra db key` | the public key, and where the private key is |
-| `quadra db key init` | the first key |
-| `quadra db key rotate` | a new key: a commit records it, signed by the old one; the old commits stay verifiable |
-| `quadra db verify --key <public>` | checks that the chain ends with that key |
+| `typerule db key` | the public key, and where the private key is |
+| `typerule db key init` | the first key |
+| `typerule db key rotate` | a new key: a commit records it, signed by the old one; the old commits stay verifiable |
+| `typerule db verify --key <public>` | checks that the chain ends with that key |
 
-`quadra db verify` checks every signature, and that the chain is signed by the key this
+`typerule db verify` checks every signature, and that the chain is signed by the key this
 process holds (or `--key`):
 
 ```text
@@ -261,8 +261,8 @@ process holds (or `--key`):
 The second is what someone who removed the signatures and computed the chain again would
 leave: keep the public key somewhere else, and give it to whoever checks a copy of the data.
 
-On Quadra Cloud, `quadra cloud env sign` makes the key of an environment: the platform keeps
-it, sealed like the other secret variables (`QUADRA_SIGNING_KEY`), and prints its public
+On TypeRule Cloud, `typerule cloud env sign` makes the key of an environment: the platform keeps
+it, sealed like the other secret variables (`TYPERULE_SIGNING_KEY`), and prints its public
 key. A preview or a fork that turns it on gets a key of its own.
 
 ## Databases that grow
@@ -275,7 +275,7 @@ replaced.
 The history keeps every version of every value, by default. An entity says how much of it
 it needs:
 
-```quadra
+```typerule
 entity Invoice:                 # (nothing said: every version, for ever)
     number: Code
 
@@ -308,7 +308,7 @@ write replaces; its record deleted, nothing of it is left. What it loses:
 - the frozen records that read it: an entity frozen records read keeps its history whole, and
   the checker refuses `history last` or `none` on it (they read the world as it was when they
   froze);
-- `quadra db verify` checks its commits, not its values.
+- `typerule db verify` checks its commits, not its values.
 
 A project of a website, where most data is not audited, says it once:
 
@@ -321,16 +321,16 @@ An entity that says `history …` keeps what it says (`history full` for the use
 orders); the entities of the standard library and those frozen records read keep their whole
 history.
 
-### Archives: `quadra db archive`
+### Archives: `typerule db archive`
 
 ```bash
-quadra db archive --before 2028-01-01
+typerule db archive --before 2028-01-01
 ```
 
 ```text
 ✓ commit 4512: 1820431 values replaced before 2028-01-01 moved to archive/history-00000000000000004498-6be431e30f2b.jsonl.gz
   sha256 6be431e30f2b…
-  `quadra db verify --full` reads it back and checks every commit
+  `typerule db verify --full` reads it back and checks every commit
 ```
 
 The values replaced before the date move to an archive in the project's store of files (its
@@ -341,8 +341,8 @@ frozen records had.
 
 | | |
 |---|---|
-| `quadra db verify` | checks the commits after the checkpoint as usual, and those before it by their links and signatures |
-| `quadra db verify --full` | reads the archives back (their rows must be the checkpoint's) and computes every commit |
+| `typerule db verify` | checks the commits after the checkpoint as usual, and those before it by their links and signatures |
+| `typerule db verify --full` | reads the archives back (their rows must be the checkpoint's) and computes every commit |
 | the history of a record | `GET /v1/records/{E}/{id}/history` reads the archived values back with its last page, marked `"archived": true` |
 
 A value erased after it was archived leaves the archive too: the archive is written again
@@ -359,14 +359,14 @@ archive_after = "2 years"
 ```
 
 The checkpoint is a commit like the others, through the server's sequencer and its log: on
-Quadra Cloud it runs this way, in the tenant's bucket.
+TypeRule Cloud it runs this way, in the tenant's bucket.
 
 ## Deleting records: `deletable`
 
 Records are not deleted unless their entity says so: an invoice is cancelled or credited, and
 stays. The records of an entity that says `deletable` can be:
 
-```quadra
+```typerule
 entity Page:
     deletable, trash 30 days        # to the trash first, for 30 days
     history last 10
@@ -443,7 +443,7 @@ closed go cold, to volumes beside the database, and are read on demand, more slo
 record is a slow record, not another one: `Invoice.all()`, queries, totals, searches,
 references and `unique` still find it, and writing to it brings it back.
 
-```quadra
+```typerule
 entity Invoice:
     archive 1 year after date
     …
@@ -475,15 +475,15 @@ an `archive` on a line or a ledger, and one that would come after the record's `
 Once a day the server moves the records closed since the last time to a new **volume**: a
 SQLite file with their rows (of their tables, their history, what they post), beside the
 database (`data.db.cold/`) and in the project's store of files (`cold/<volume>.db`, the
-tenant's bucket on Quadra Cloud). A volume never changes; a commit names it with its SHA-256,
-so `quadra db verify` checks the cold records with the others. With many volumes, the next one
+tenant's bucket on TypeRule Cloud). A volume never changes; a commit names it with its SHA-256,
+so `typerule db verify` checks the cold records with the others. With many volumes, the next one
 holds the records of the older ones too.
 
 | | |
 |---|---|
-| `quadra db cold [--at 2029-01-01]` | how many records are closed now (or on that day), about how much they hold, and why the others are not |
-| `quadra db cold --run` | moves them now |
-| `quadra db cold --fetch` | brings the volumes not beside the database from the store of files (a database rebuilt from its log, another machine); the server does it before it reads |
+| `typerule db cold [--at 2029-01-01]` | how many records are closed now (or on that day), about how much they hold, and why the others are not |
+| `typerule db cold --run` | moves them now |
+| `typerule db cold --fetch` | brings the volumes not beside the database from the store of files (a database rebuilt from its log, another machine); the server does it before it reads |
 
 **Writing** to a cold record (an action, an update, `erase`, `delete`, a retention that ends)
 brings it back into the database in use first, in the same commit. **A deploy** brings back
@@ -493,10 +493,10 @@ a deploy that rebuilds every table); the others stay cold.
 A database that uses volumes has no foreign keys into the entities that may go cold: a
 record in use may refer to a cold one, and the engine keeps the references.
 
-### The same results: `quadra test --cold`
+### The same results: `typerule test --cold`
 
 ```bash
-quadra test --db sqlite --cold
+typerule test --db sqlite --cold
 ```
 
 Before each statement of each test, every record that is closed goes cold, whatever its term

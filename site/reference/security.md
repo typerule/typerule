@@ -7,10 +7,10 @@ it, a user can do nothing.
 ::: tip Before the first role
 A model that declares no `role` at all does not model permissions yet: every user may do
 everything (top-level `deny` rules still apply). This is how a new project starts
-(`quadra init`). Declaring the first role turns the rules on.
+(`typerule init`). Declaring the first role turns the rules on.
 :::
 
-```quadra
+```typerule
 role Employee:
     read Product, Category, Partner, Warehouse
 
@@ -43,7 +43,7 @@ allow read Currency, Uom
 Users are records of the standard library's `User` entity; their `roles` field is a set of
 roles:
 
-```quadra
+```typerule
 User(login="giulia", roles={Salesperson, Buyer})
 User(login="marco",  roles={PurchaseApprover, SalesManager})
 ```
@@ -128,7 +128,7 @@ order 71):
 Lines need no rules of their own: whoever may edit an order may add, change and read its
 lines.
 
-```quadra
+```typerule
 role Sales:
     create, edit Order where o => o.salesperson == me
 
@@ -152,7 +152,7 @@ is not checked again: the action is the unit of permission. A user who may run
 `SalesOrder.confirm` confirms the order even if the action changes records they could not
 edit themselves.
 
-Code with no user (seeds, migrations, `quadra` commands, tests outside `as`) is not checked.
+Code with no user (seeds, migrations, `typerule` commands, tests outside `as`) is not checked.
 
 ## Hidden fields
 
@@ -166,7 +166,7 @@ that asks for a hidden field, or for a path through a record the user may not re
 roles hides it **and none of their roles shows it**. Roles are inherited, so `show` is how a
 role undoes the `hide` of the role it extends:
 
-```quadra
+```typerule
 role Salesperson is Employee:
     hide Product.standard_cost, Product.cost
 
@@ -180,7 +180,7 @@ A user who is both `Salesperson` and `Buyer` (with `show Product.cost`) sees the
 
 Tests run without a user, so nothing is refused, until a block runs `as` a user:
 
-```quadra
+```typerule
 test "only the salesperson edits the order":
     User(login="ann", roles={Sales})
     User(login="bob", roles={Sales})

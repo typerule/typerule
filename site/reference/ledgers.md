@@ -5,7 +5,7 @@ consumption. Rows are never edited: records **post** to the ledger, and when wha
 changes, the engine writes reversal rows and new rows. Balances and stock levels are sums over
 a ledger, not fields that someone updates.
 
-```quadra
+```typerule
 ledger Stock:
     key product: Product
     key location: Location
@@ -59,7 +59,7 @@ Types of measures may refer to keys: `measure amount: Money<company.currency>`,
 
 ## Posting: `post to`
 
-```quadra
+```typerule
 post to Ledger when condition:
     add(column=value, …)
 ```
@@ -67,7 +67,7 @@ post to Ledger when condition:
 A `post to` block in an entity describes the rows a record contributes to a ledger. The block
 is ordinary code (`let`, `for`, `if`) that calls `add(…)` once per row; `when` is optional.
 
-```quadra
+```typerule
 entity JournalEntry is Document:
     lines: [JournalLine]
     state: enum(Draft, Posted) default Draft
@@ -108,7 +108,7 @@ Rows are written only by `post to`: ledgers cannot be created or changed from th
 The ledger name is the collection of its rows; every
 [collection method](/reference/expressions#collection-methods) applies:
 
-```quadra
+```typerule
 balance = GL.where(g => g.account == self and g.company == company).sum(g => g.amount)
 
 stock_value: Money<company.currency> per company =
@@ -125,7 +125,7 @@ fixes it (`g.company == company`), see [Types](/reference/types#sums-over-record
 
 ## Per-group checks
 
-```quadra
+```typerule
 check per (company, source): g => g.sum(r => r.amount) == 0, "Double entry violated"
 check per (product, location, lot): g => g.sum(r => r.qty) >= 0 or g.key.location.allow_negative,
     "Negative stock"
@@ -139,7 +139,7 @@ database, only on the groups that received rows.
 
 When it fails, the transaction is undone, including the action that caused the posting:
 
-```quadra
+```typerule
 let big = Order(customer=anna, lines=[OrderLine(product=pen, qty=7 pcs)])
 big.confirm()
 expect_error "Not enough stock":
@@ -152,7 +152,7 @@ expect big.state is Confirmed          # the transaction was rolled back
 A plain `check` in a ledger is a rule on each row: its columns are names, as the fields of a
 record are in an entity's checks.
 
-```quadra
+```typerule
 ledger GL:
     key account: Account
     measure amount: Money<company.currency>

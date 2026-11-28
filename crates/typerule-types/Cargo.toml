@@ -1,0 +1,13 @@
+[package]
+name = "typerule-types"
+description = "Type checker for TypeRule: currencies, units, rounding, optionals, cardinality, purity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+typerule-syntax.workspace = true
+typerule-sema.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+typerule-ir.workspace = true

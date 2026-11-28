@@ -1,6 +1,6 @@
 # Installation
 
-Quadra is a single command-line program, `quadra`, written in Rust. It contains the compiler,
+TypeRule is a single command-line program, `typerule`, written in Rust. It contains the compiler,
 the test runner, the database tools, the HTTP server and the language server for your editor.
 The standard library (currencies, units, companies, users, numbering) is built into the binary.
 
@@ -14,87 +14,87 @@ compiler and the tests in your browser.
 On macOS and Linux:
 
 ```bash
-curl -fsSL https://quadra.run/install.sh | sh
+curl -fsSL https://typerule.com/install.sh | sh
 ```
 
 On Windows (PowerShell):
 
 ```powershell
-irm https://quadra.run/install.ps1 | iex
+irm https://typerule.com/install.ps1 | iex
 ```
 
 The installer picks the binary for your machine (macOS on Apple chips and Intel, Linux on x64
-and ARM, Windows x64), checks its SHA-256, puts it in `~/.quadra/bin` and adds that folder to
+and ARM, Windows x64), checks its SHA-256, puts it in `~/.typerule/bin` and adds that folder to
 your `PATH`. Open a new terminal and check:
 
 ```bash
-quadra --version
+typerule --version
 ```
 
-To update, run `quadra upgrade`. A specific version: `QUADRA_VERSION=0.5.0` before the command
-(`$env:QUADRA_VERSION = "0.5.0"` on Windows). To leave your shell's configuration alone, set
-`QUADRA_NO_MODIFY_PATH=1` and add `~/.quadra/bin` to the `PATH` yourself.
+To update, run `typerule upgrade`. A specific version: `TYPERULE_VERSION=0.5.0` before the command
+(`$env:TYPERULE_VERSION = "0.5.0"` on Windows). To leave your shell's configuration alone, set
+`TYPERULE_NO_MODIFY_PATH=1` and add `~/.typerule/bin` to the `PATH` yourself.
 
 ::: details What the installer changes
-It writes `~/.quadra/bin/quadra` and one line in the configuration of your shell:
-`~/.zshrc` (zsh), `~/.bashrc` and `~/.bash_profile` (bash), `~/.config/fish/conf.d/quadra.fish`
+It writes `~/.typerule/bin/typerule` and one line in the configuration of your shell:
+`~/.zshrc` (zsh), `~/.bashrc` and `~/.bash_profile` (bash), `~/.config/fish/conf.d/typerule.fish`
 (fish) or `~/.profile`. On Windows it adds the folder to your user `PATH`. To uninstall, remove
-`~/.quadra` and that line.
+`~/.typerule` and that line.
 :::
 
 ## Build from source
 
-Quadra is open source ([github.com/adileo/quadra](https://github.com/adileo/quadra), Apache
+TypeRule is open source ([github.com/typerule/typerule](https://github.com/typerule/typerule), Apache
 License 2.0). You need a recent stable Rust toolchain ([rustup.rs](https://rustup.rs)):
 
 ```bash
-git clone https://github.com/adileo/quadra.git
-cd quadra
-cargo build --release -p quadra-cli      # target/release/quadra
+git clone https://github.com/typerule/typerule.git
+cd typerule
+cargo build --release -p typerule-cli      # target/release/typerule
 ```
 
-A build from the sources has everything except **Quadra Studio**, the web interface of
-`quadra dev` and `quadra serve` (the spreadsheet-like app and the code editor): it is in the
+A build from the sources has everything except **TypeRule Studio**, the web interface of
+`typerule dev` and `typerule serve` (the spreadsheet-like app and the code editor): it is in the
 official binaries, under its own license (free to use, not to resell). Without it, the API
 answers as usual at `/v1`.
 
-Run `quadra` without arguments to see every command:
+Run `typerule` without arguments to see every command:
 
 ```text
 usage:
-  quadra init [path] [--name n] [--db sqlite|postgres://…] [--yes]   a new project
-  quadra dev [path] [--port 8080] [--fixture name] [--reset]   app + code editor, applying every saved change
-  quadra check [path]                  check a project (default: current directory)
-  quadra trace <Entity.field> [path]   what a value depends on and who writes it
-  quadra certify [name…] [path]        record metric fingerprints in metrics.lock
-  quadra fmt [--check] [path]          format sources
-  quadra test [path] [--filter text] [--db sqlite|postgres://…]   run the tests
-  quadra db init|status|migrate [--dry-run]|verify|provisional|sweep|fixture <name> [path] [--url URL]
-  quadra change list | preview <name> | apply <name> [--approved-by login] | revert <name> [--approved-by login]
-  quadra serve [path] [--url URL] [--port 8080] [--web dir] [--dev-login] [--cache-mb 256] [--prewarm-days N] [--sweep-every secs] [--editors login,…]
-  quadra token create <login> [--name n] [--read-only] [--days 90] | revoke <name> [path] [--url URL]
-  quadra parse <file>                  print the syntax tree of a file
-  quadra lsp                           start the language server
+  typerule init [path] [--name n] [--db sqlite|postgres://…] [--yes]   a new project
+  typerule dev [path] [--port 8080] [--fixture name] [--reset]   app + code editor, applying every saved change
+  typerule check [path]                  check a project (default: current directory)
+  typerule trace <Entity.field> [path]   what a value depends on and who writes it
+  typerule certify [name…] [path]        record metric fingerprints in metrics.lock
+  typerule fmt [--check] [path]          format sources
+  typerule test [path] [--filter text] [--db sqlite|postgres://…]   run the tests
+  typerule db init|status|migrate [--dry-run]|verify|provisional|sweep|fixture <name> [path] [--url URL]
+  typerule change list | preview <name> | apply <name> [--approved-by login] | revert <name> [--approved-by login]
+  typerule serve [path] [--url URL] [--port 8080] [--web dir] [--dev-login] [--cache-mb 256] [--prewarm-days N] [--sweep-every secs] [--editors login,…]
+  typerule token create <login> [--name n] [--read-only] [--days 90] | revoke <name> [path] [--url URL]
+  typerule parse <file>                  print the syntax tree of a file
+  typerule lsp                           start the language server
 ```
 
 ## The studio
 
 The studio (the app your users work in, and the code editor) is built into the official
-binary: `quadra dev` and `quadra serve` serve it on the same origin as the API, with nothing
+binary: `typerule dev` and `typerule serve` serve it on the same origin as the API, with nothing
 else to install. `--web dir` serves another build of it instead.
 
 ## Editor support: VS Code and Cursor
 
 The extension in `editors/vscode` gives you:
 
-- syntax highlighting for `.qd` files;
-- the language server (`quadra lsp`): errors while you type, go to definition, hover with
+- syntax highlighting for `.tr` files;
+- the language server (`typerule lsp`): errors while you type, go to definition, hover with
   types and units (and the unified view of an entity spread over several `extend`s), outline,
   semantic colouring of entities, stored fields, formulas, actions and units, and hints on
-  how queries, row rules and formulas run on the database ([`quadra lsp`](/reference/cli#quadra-lsp));
+  how queries, row rules and formulas run on the database ([`typerule lsp`](/reference/cli#typerule-lsp));
 - indentation after `:` and folding by indentation.
 
-Build and install it from the sources ([github.com/adileo/quadra](https://github.com/adileo/quadra)):
+Build and install it from the sources ([github.com/typerule/typerule](https://github.com/typerule/typerule)):
 
 ```bash
 cd editors/vscode
@@ -103,41 +103,41 @@ npx @vscode/vsce package --skip-license --allow-missing-repository
 ```
 
 ```bash
-code --install-extension quadra-*.vsix --force       # VS Code
-cursor --install-extension quadra-*.vsix --force     # Cursor
+code --install-extension typerule-*.vsix --force       # VS Code
+cursor --install-extension typerule-*.vsix --force     # Cursor
 ```
 
-The extension looks for the `quadra` binary in this order:
+The extension looks for the `typerule` binary in this order:
 
-1. the `quadra.serverPath` setting;
-2. `target/release/quadra` or `target/debug/quadra` in the open folder or up to three folders
+1. the `typerule.serverPath` setting;
+2. `target/release/typerule` or `target/debug/typerule` in the open folder or up to three folders
    above it;
-3. `quadra` on your `PATH`.
+3. `typerule` on your `PATH`.
 
-After rebuilding `quadra`, run **Developer: Reload Window** to restart the language server.
+After rebuilding `typerule`, run **Developer: Reload Window** to restart the language server.
 
 ## Project layout
 
-A Quadra project is a folder with a `quadra.toml` file. Every `.qd` file inside it is a
-**module**, named after its path: `catalog.qd` is `catalog`, `core/base.qd` is `core.base`.
+A TypeRule project is a folder with a `typerule.toml` file. Every `.tr` file inside it is a
+**module**, named after its path: `catalog.tr` is `catalog`, `core/base.tr` is `core.base`.
 
 ```text
 shop/
-├── quadra.toml             the project file
-├── customers.qd            modules: entities, formulas, rules, flows…
-├── catalog.qd
-├── orders.qd
-├── security.qd             roles and permissions
+├── typerule.toml             the project file
+├── customers.tr            modules: entities, formulas, rules, flows…
+├── catalog.tr
+├── orders.tr
+├── security.tr             roles and permissions
 ├── tests/
-│   ├── fixtures.qd         shared test data (`fixture` blocks)
-│   └── orders.test.qd      `test` blocks
+│   ├── fixtures.tr         shared test data (`fixture` blocks)
+│   └── orders.test.tr      `test` blocks
 ├── migrations/
-│   ├── 2026-12-01_sku.qd   `migration` blocks that go with a schema change
+│   ├── 2026-12-01_sku.tr   `migration` blocks that go with a schema change
 │   └── origins.csv         data a migration loads
-└── .quadra/data.db         the development database (created by `quadra db init`)
+└── .typerule/data.db         the development database (created by `typerule db init`)
 ```
 
-The smallest `quadra.toml`:
+The smallest `typerule.toml`:
 
 ```toml
 [project]
@@ -153,16 +153,16 @@ name = "shop"
 timezone = "Europe/Rome"
 ```
 
-By default the database is SQLite in `.quadra/data.db`. To use another one, pass `--url` to
-the `db`, `serve` and `token` commands, or set it in `quadra.toml`:
+By default the database is SQLite in `.typerule/data.db`. To use another one, pass `--url` to
+the `db`, `serve` and `token` commands, or set it in `typerule.toml`:
 
 ```toml
 [database]
-url = "postgres://quadra@localhost:5432/shop"
+url = "postgres://typerule@localhost:5432/shop"
 ```
 
 URLs look like `sqlite:path/to/file.db` or `postgres://user@host:port/db` (add
-`#schema=name` to use a PostgreSQL schema). A relative SQLite path in `quadra.toml` is
+`#schema=name` to use a PostgreSQL schema). A relative SQLite path in `typerule.toml` is
 relative to the project folder.
 
 ### Modules and imports
@@ -170,7 +170,7 @@ relative to the project folder.
 A module sees the standard library (`EUR`, `kg`, `Currency`, `Uom`, `Company`, `User`…) and
 what it imports:
 
-```quadra
+```typerule
 from customers import Customer, Address
 from catalog import Product, Category
 ```
@@ -179,12 +179,12 @@ Imports cannot form a cycle. When a lower module needs a field that belongs to a
 (customers do not know about orders, but a customer has orders), the higher module adds it
 with `extend`:
 
-```quadra
+```typerule
 extend Customer:
     orders: [Order]
 ```
 
-Test files (`*.test.qd` and the other files in `tests/`) and `migrations/` see every module of
+Test files (`*.test.tr` and the other files in `tests/`) and `migrations/` see every module of
 the project without imports; tests import only the fixtures they use.
 
 ## Next

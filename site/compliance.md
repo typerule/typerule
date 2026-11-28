@@ -1,7 +1,7 @@
 ---
 layout: home
 title: Compliance
-description: The evidence auditors ask for, built into the platform. How Quadra supports internal controls, tax record rules, sustainability reporting and traceability, and what is coming next.
+description: The evidence auditors ask for, built into the platform. How TypeRule supports internal controls, tax record rules, sustainability reporting and traceability, and what is coming next.
 pageClass: q-v2 q-safe-page
 ---
 
@@ -11,9 +11,9 @@ pageClass: q-v2 q-safe-page
 
 # Built for the audit
 
-<p class="q-lead">Audits ask the same questions everywhere: who changed this, when, why, and who approved it? Can the records be altered? Does everyone compute this number the same way? In Quadra the answers are not a report someone builds later. They are how the platform stores and checks everything.</p>
+<p class="q-lead">Audits ask the same questions everywhere: who changed this, when, why, and who approved it? Can the records be altered? Does everyone compute this number the same way? In TypeRule the answers are not a report someone builds later. They are how the platform stores and checks everything.</p>
 
-<p class="q-note">No software is compliant on its own: companies are certified, and in some fields so are the applications they use. Quadra gives you the controls and the evidence those certifications ask for. Requirements differ by country and by sector, so check them with your auditor.</p>
+<p class="q-note">No software is compliant on its own: companies are certified, and in some fields so are the applications they use. TypeRule gives you the controls and the evidence those certifications ask for. Requirements differ by country and by sector, so check them with your auditor.</p>
 
 </div>
 
@@ -25,17 +25,17 @@ pageClass: q-v2 q-safe-page
 
 <div class="q-table">
 
-| Requirement | In Quadra | |
+| Requirement | In TypeRule | |
 |---|---|---|
 | Audit trail: who, when, what, why | Every value ever written is kept with its user, time and cause. `why()` and the history API explain any record. | <span class="q-avail">Available</span> |
-| Records that can't be altered | The history is append-only and chained by SHA-256 hashes. `quadra db verify` detects any change to the past. | <span class="q-avail">Available</span> |
+| Records that can't be altered | The history is append-only and chained by SHA-256 hashes. `typerule db verify` detects any change to the past. | <span class="q-avail">Available</span> |
 | Final documents stay final | `frozen when` makes a confirmed document read-only. Corrections go through actions, and leave a trace. | <span class="q-avail">Available</span> |
 | Segregation of duties | `role` and `deny` rules, for example: whoever creates an order can't approve it. Bulk changes can require the approval of another user. | <span class="q-avail">Available</span> |
 | Access control | Permissions on records and fields, applied in the app, the API and every action. API tokens can be read-only and expire. | <span class="q-avail">Available</span> |
-| Change management | Code in git, checked by `quadra check`, tested, previewed on the real data and deployed. Migrations run in one transaction or not at all. | <span class="q-avail">Available</span> |
+| Change management | Code in git, checked by `typerule check`, tested, previewed on the real data and deployed. Migrations run in one transaction or not at all. | <span class="q-avail">Available</span> |
 | Consistent KPI definitions | Certified metrics: a change of meaning, anywhere in the model, stops the build until it is approved. | <span class="q-avail">Available</span> |
 | Traceability of goods | Append-only ledgers keyed by product, location and lot: one step back, one step forward. | <span class="q-avail">Available</span> |
-| Proof of who wrote the history | Every commit signed with an Ed25519 key kept outside the database; `quadra db verify` checks every signature. | <span class="q-avail">Available</span> |
+| Proof of who wrote the history | Every commit signed with an Ed25519 key kept outside the database; `typerule db verify` checks every signature. | <span class="q-avail">Available</span> |
 | Trusted timestamps | The head of the chain sealed by an external timestamp authority. | <span class="q-soon">Coming soon</span> |
 | Right to erasure (GDPR) | `erase` empties a person's data everywhere (tables, history, log, archives, files), while the history stays verifiable. Data the law requires you to keep is protected by `retain`. | <span class="q-avail">Available</span> |
 | Data retention | `retain` and `expire` on entities and fields: kept as long as the law asks, erased when it's no longer needed. A person's data can be exported (GDPR art. 15 and 20). | <span class="q-avail">Available</span> |
@@ -60,7 +60,7 @@ pageClass: q-v2 q-safe-page
   <div class="q-card">
     <h4>Tax records</h4>
     <p class="q-std">Verifactu · NF525 · GoBD</p>
-    <p>Rules that require chained, unalterable invoice and accounting records. That is how Quadra stores everything; the formats and submissions of each country are built as an app on top.</p>
+    <p>Rules that require chained, unalterable invoice and accounting records. That is how TypeRule stores everything; the formats and submissions of each country are built as an app on top.</p>
   </div>
   <div class="q-card">
     <h4>Sustainability reporting</h4>

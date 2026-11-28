@@ -1,6 +1,6 @@
 # Views and boards
 
-A Quadra project has two layers. **Code** — the `.qd` files: entities, rules, flows, roles,
+A TypeRule project has two layers. **Code** — the `.tr` files: entities, rules, flows, roles,
 metrics — is versioned in git, tested and deployed. **Data** is what people create while they
 work. Saved views and boards are data: people make them in the web client, keep them private
 or share them, and change them every day, without a deploy.
@@ -8,8 +8,8 @@ or share them, and change them every day, without a deploy.
 ## Saved views
 
 Every sheet of the web client can be saved as a view: its columns (and their widths and
-order), the filter (`where`, a Quadra expression), the full-text search, the sort, personal
-columns (`★`, Quadra expressions), color rules, groups or a pivot, and a board. A view is of
+order), the filter (`where`, a TypeRule expression), the full-text search, the sort, personal
+columns (`★`, TypeRule expressions), color rules, groups or a pivot, and a board. A view is of
 one of three types:
 
 | Type | Shows |
@@ -133,21 +133,21 @@ Views are not code, so a deploy never deletes them; they follow the model:
   what no longer exists** drops those parts; fix the rest and **Save view**.
 
 Views are checked against the new model when the server starts and after each deploy from the
-browser or `quadra dev`.
+browser or `typerule dev`.
 
 ## Where views are kept
 
 Views, teams, favourites and defaults are kept in system tables of the database
-(`_quadra_views`, `_quadra_view_shares`, `_quadra_view_prefs`, `_quadra_teams`,
-`_quadra_team_members`), not in the model: they never appear among the entities. Every change
-is one transaction recorded in `_quadra_view_log` (who, when, what changed, the state after it:
+(`_typerule_views`, `_typerule_view_shares`, `_typerule_view_prefs`, `_typerule_teams`,
+`_typerule_team_members`), not in the model: they never appear among the entities. Every change
+is one transaction recorded in `_typerule_view_log` (who, when, what changed, the state after it:
 **History** in the view's menu). Two people changing a view at the same time do not overwrite
 each other: the second save is refused (`409`) with the first one's change, and can be saved as
 a new view instead. A deleted view is marked deleted, with its history.
 
-`quadra db views export views.json` writes the views and teams of a database to a file, users
-by login and teams by name; `quadra db views import views.json` loads them into another
-database ([CLI](/reference/cli#quadra-db-views)). The HTTP API is
+`typerule db views export views.json` writes the views and teams of a database to a file, users
+by login and teams by name; `typerule db views import views.json` loads them into another
+database ([CLI](/reference/cli#typerule-db-views)). The HTTP API is
 [`/v1/views` and `/v1/teams`](/reference/http-api#views-and-teams).
 
 Sheets changed in a browser before views were kept by the server are copied, the first time

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// A picture of the app Quadra builds from the orders model of the home (orders.qd): the sidebar of
+// A picture of the app TypeRule builds from the orders model of the home (orders.tr): the sidebar of
 // entities, the Orders grid, the formulas' columns (grey, italic), the actions of the flow.
 // Drawn in the style of the web client (web/src: slate and indigo); the values are those of the
 // `demo` fixture of the page's test project. `compact` is the hero's version: only what the hero's code declares (no state, no flow,
@@ -20,15 +20,15 @@ const lines = [
 </script>
 
 <template>
-  <div class="q-app" :class="{ 'q-app--compact': compact }" role="img" aria-label="The orders app Quadra builds from the model">
+  <div class="q-app" :class="{ 'q-app--compact': compact }" role="img" aria-label="The orders app TypeRule builds from the model">
     <div class="q-app__bar">
       <span class="dot" /><span class="dot" /><span class="dot" />
       <span class="q-app__url">Orders</span>
-      <span v-if="!compact" class="q-app__auto">built from orders.qd</span>
+      <span v-if="!compact" class="q-app__auto">built from orders.tr</span>
     </div>
     <div class="q-app__body">
       <nav class="q-app__nav">
-        <div class="q-app__brand">Quadra</div>
+        <div class="q-app__brand">TypeRule</div>
         <div class="q-app__group">Data</div>
         <div v-if="!compact" class="q-app__item">Customer</div>
         <div class="q-app__item q-app__item--on">Order</div>

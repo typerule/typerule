@@ -5,7 +5,7 @@ heroCode: ops
 pageClass: q-v2
 
 hero:
-  name: Quadra
+  name: TypeRule
   text: Programming language for finance and operations
   tagline: '<strong>As easy as a spreadsheet. More solid than an ERP.</strong><br>Replace the spreadsheets your team can’t trust with one reliable system.'
   actions:
@@ -62,9 +62,9 @@ hero:
     <div class="q-gap__icons" aria-hidden="true">
       <svg class="q-logo" viewBox="0 0 64 64"><rect x="4" y="4" width="26" height="26" rx="6"/><rect x="34" y="4" width="26" height="26" rx="6"/><rect x="4" y="34" width="26" height="26" rx="6"/><rect x="34" y="34" width="26" height="26" rx="6"/></svg>
     </div>
-    <div class="q-gap__kind">Quadra</div>
+    <div class="q-gap__kind">TypeRule</div>
     <h4>Quick like a sheet, solid by design</h4>
-    <p>Write a few files of Quadra code. Quadra does the rest: the database, the screens, and a check on every entry.</p>
+    <p>Write a few files of TypeRule code. TypeRule does the rest: the database, the screens, and a check on every entry.</p>
   </div>
 </div>
 
@@ -119,7 +119,7 @@ Nothing stops a wrong value, and the mistakes surface weeks later, in the margin
 
 <div class="q-proof">
 <div class="q-proof__text">
-<div class="q-proof__n">Quadra</div>
+<div class="q-proof__n">TypeRule</div>
 
 ### Write only the rules. The app builds itself as you save.
 
@@ -130,7 +130,7 @@ Write your data structure, your rules and your automations, all in one simple la
 
 <Fold>
 
-```quadra
+```typerule
 entity Customer:
     name: Text
     orders: [Order] via customer
@@ -174,10 +174,10 @@ entity OrderLine:
 
 </Fold>
 
-<pre class="q-term"><span class="c">$ quadra dev</span>
+<pre class="q-term"><span class="c">$ typerule dev</span>
 <span class="d">the app on http://127.0.0.1:8080</span></pre>
 
-<div class="q-label">What Quadra builds from it</div>
+<div class="q-label">What TypeRule builds from it</div>
 
 <AppMock />
 
@@ -204,9 +204,9 @@ Drag key figures, boards, buttons and forms onto a grid, in the app. Every drop 
 <div class="q-proof__text">
 <div class="q-proof__n">Safe by Design</div>
 
-### Every field you rename, every row you migrate, every mess you make: Quadra keeps it straight
+### Every field you rename, every row you migrate, every mess you make: TypeRule keeps it straight
 
-Rename a field, change a type, migrate years of data: Quadra checks the whole system first. A change that would break something never goes live, a migration that fails changes nothing, and every change can be previewed and undone. So you can experiment without fear.
+Rename a field, change a type, migrate years of data: TypeRule checks the whole system first. A change that would break something never goes live, a migration that fails changes nothing, and every change can be previewed and undone. So you can experiment without fear.
 
 <a class="q-more" href="/safe-by-design">Discover why it’s safe <span aria-hidden="true">→</span></a>
 
@@ -215,7 +215,7 @@ Rename a field, change a type, migrate years of data: Quadra checks the whole sy
 
 <div class="q-safe">
   <div class="q-safe__err">
-    <div class="q-safe__file">interfaces/sales/desk.qdi</div>
+    <div class="q-safe__file">interfaces/sales/desk.tri</div>
     <div class="q-safe__code"><span class="q-safe__ln">14</span>cards: customer, revenue, <span class="q-safe__bad">margin</span></div>
     <div class="q-safe__msg"><span class="q-safe__x">✗</span><span><code>Order</code> has no field <code>margin</code>. Did you mean <code>gross_margin</code>?</span></div>
   </div>
@@ -223,7 +223,7 @@ Rename a field, change a type, migrate years of data: Quadra checks the whole sy
   <ol class="q-safe__steps">
     <li><b>As you type</b><span>in the editor</span></li>
     <li><b>On every save</b><span>the last working version keeps running</span></li>
-    <li><b>In the terminal</b><span><code>quadra check</code>, also in CI</span></li>
+    <li><b>In the terminal</b><span><code>typerule check</code>, also in CI</span></li>
     <li><b>Before a deploy</b><span>a dry run on the live data</span></li>
   </ol>
 </div>
@@ -242,7 +242,7 @@ Roles, rules and hidden fields live in the model, next to the data. They apply e
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 role Sales:
     read Customer, Product
     read, edit Order where o => o.created_by == me
@@ -289,7 +289,7 @@ Every value ever written is kept, with who changed it, when and why. The history
   <div class="q-hist__row"><span class="q-hist__v">1.00 EUR</span><span class="q-hist__who">mario<small>2026-11-21 16:32</small></span><span class="q-hist__why">revert of raise_prices, approved by lucia</span></div>
 </div>
 
-<pre class="q-term"><span class="c">$ quadra db verify</span>
+<pre class="q-term"><span class="c">$ typerule db verify</span>
 <span class="ok">✓ hash chain intact, tables match the history (26 records)</span></pre>
 
 <ol class="q-safe__steps q-safe__steps--3">
@@ -307,14 +307,14 @@ Every value ever written is kept, with who changed it, when and why. The history
 
 ### One definition of margin, for the whole company
 
-Ask three departments for the margin and you get three numbers: one counts drafts, one forgets returns, one uses last year’s costs. In Quadra a metric is defined once, with an owner and a definition in plain words, and every report uses the same one.
+Ask three departments for the margin and you get three numbers: one counts drafts, one forgets returns, one uses last year’s costs. In TypeRule a metric is defined once, with an owner and a definition in plain words, and every report uses the same one.
 
-It is certified: if a change anywhere in the model alters what it means, even a default far away, `quadra check` stops until it is approved again.
+It is certified: if a change anywhere in the model alters what it means, even a default far away, `typerule check` stops until it is approved again.
 
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 metric gross_margin(period: DateRange) -> Money<EUR>:
     label: "Gross margin"
     owner: "Finance"
@@ -324,7 +324,7 @@ metric gross_margin(period: DateRange) -> Money<EUR>:
         .sum(o => o.margin)
 ```
 
-<pre class="q-term"><span class="c">$ quadra certify gross_margin --approved-by "m.bianchi (CFO)"</span>
+<pre class="q-term"><span class="c">$ typerule certify gross_margin --approved-by "m.bianchi (CFO)"</span>
 <span class="ok">certified gross_margin: sha256:a1c018754ce6c703 (9 dependencies)</span></pre>
 
 <ol class="q-safe__steps q-safe__steps--3">
@@ -348,9 +348,9 @@ Every branch gets its own environment, with sample data or a copy of production.
 <div class="q-proof__code">
 
 <div class="q-envs">
-  <div class="q-env q-env--prod"><span class="q-env__dot"></span><div class="q-env__name"><b>production</b><span>orders.quadra.run</span></div><em>live</em></div>
-  <div class="q-env"><span class="q-env__dot"></span><div class="q-env__name"><b>new-pricing</b><span>new-pricing--orders.quadra.run</span></div><em>fork · production data</em></div>
-  <div class="q-env"><span class="q-env__dot"></span><div class="q-env__name"><b>fix-vat</b><span>fix-vat--orders.quadra.run</span></div><em>preview · sample data</em></div>
+  <div class="q-env q-env--prod"><span class="q-env__dot"></span><div class="q-env__name"><b>production</b><span>orders.typerule.app</span></div><em>live</em></div>
+  <div class="q-env"><span class="q-env__dot"></span><div class="q-env__name"><b>new-pricing</b><span>new-pricing--orders.typerule.app</span></div><em>fork · production data</em></div>
+  <div class="q-env"><span class="q-env__dot"></span><div class="q-env__name"><b>fix-vat</b><span>fix-vat--orders.typerule.app</span></div><em>preview · sample data</em></div>
 </div>
 
 <ol class="q-safe__steps q-safe__steps--3">
@@ -369,11 +369,11 @@ Every branch gets its own environment, with sample data or a copy of production.
 
 <div class="q-eyebrow">Batteries included</div>
 
-## Quadra handles all of this for you
+## TypeRule handles all of this for you
 
 <div class="q-incl">
   <div class="q-incl__col q-incl__col--engine">
-    <div class="q-incl__head"><b>Quadra Engine</b><span class="q-incl__tag">Open source</span></div>
+    <div class="q-incl__head"><b>TypeRule Engine</b><span class="q-incl__tag">Open source</span></div>
     <p class="q-incl__sub">The code: your rules, your data, everything underneath.</p>
     <div class="q-incl__groups">
       <div class="q-incl__group">
@@ -435,7 +435,7 @@ Every branch gets its own environment, with sample data or a copy of production.
     </div>
   </div>
   <div class="q-incl__col">
-    <div class="q-incl__head"><b>Quadra Studio</b><span class="q-incl__tag">Free to use</span></div>
+    <div class="q-incl__head"><b>TypeRule Studio</b><span class="q-incl__tag">Free to use</span></div>
     <p class="q-incl__sub">Use it as it is, or build your own frontend on the API.</p>
     <div class="q-incl__gname">Interfaces</div>
     <ul class="q-incl__list">
@@ -470,7 +470,7 @@ Every branch gets its own environment, with sample data or a copy of production.
     </div>
     <div class="q-berg__arrows" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="q-berg__core">
-      <div class="q-berg__kind">The Quadra engine</div>
+      <div class="q-berg__kind">The TypeRule engine</div>
       <b>One truth, one set of rules</b>
       <span>Data, formulas, flows and permissions. Every read and every write, from any of them, goes through it.</span>
     </div>
@@ -489,9 +489,9 @@ Every branch gets its own environment, with sample data or a copy of production.
 
 <div class="q-eyebrow">No coding required</div>
 
-## Connect Quadra to Claude or ChatGPT
+## Connect TypeRule to Claude or ChatGPT
 
-<p class="q-lead">Quadra has an MCP server: connect your project to Claude, ChatGPT or any assistant that speaks MCP, and describe what you need in plain words. The assistant writes the rules, Quadra checks every line and runs the tests, and nothing changes until you approve it.</p>
+<p class="q-lead">TypeRule has an MCP server: connect your project to Claude, ChatGPT or any assistant that speaks MCP, and describe what you need in plain words. The assistant writes the rules, TypeRule checks every line and runs the tests, and nothing changes until you approve it.</p>
 
 <div class="q-cards q-cards--3">
   <div class="q-card">
@@ -502,7 +502,7 @@ Every branch gets its own environment, with sample data or a copy of production.
   <div class="q-card">
     <div class="q-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></div>
     <h4>Checked before it’s applied</h4>
-    <p>Quadra checks the code and runs the tests. The assistant gets every error with its line, and fixes it.</p>
+    <p>TypeRule checks the code and runs the tests. The assistant gets every error with its line, and fixes it.</p>
   </div>
   <div class="q-card">
     <div class="q-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg></div>
@@ -534,7 +534,7 @@ Every branch gets its own environment, with sample data or a copy of production.
     </ul>
   </div>
   <div class="q-vs__side q-vs__side--good">
-    <div class="q-vs__kind">AI writes Quadra</div>
+    <div class="q-vs__kind">AI writes TypeRule</div>
     <ul>
       <li>A few dozen lines you can read</li>
       <li>Money and units are types, and rounding is explicit</li>
@@ -567,7 +567,7 @@ Every branch gets its own environment, with sample data or a copy of production.
   </div>
 </div>
 
-<a class="q-more" href="/guide/what-quadra-is-not">And what Quadra is not: 100 things it will not do <span aria-hidden="true">→</span></a>
+<a class="q-more" href="/guide/what-typerule-is-not">And what TypeRule is not: 100 things it will not do <span aria-hidden="true">→</span></a>
 
 </div>
 
@@ -634,11 +634,11 @@ Every branch gets its own environment, with sample data or a copy of production.
       <li>Your database, your backups</li>
       <li>Your identity provider for sign-in</li>
     </ul>
-    <div class="q-host__price"><b>Free</b><span>, the Quadra language is open source</span></div>
-    <div class="q-host__act"><a class="q-host__link" href="https://github.com/adileo/quadra" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a></div>
+    <div class="q-host__price"><b>Free</b><span>, the TypeRule language is open source</span></div>
+    <div class="q-host__act"><a class="q-host__link" href="https://github.com/typerule/typerule" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a></div>
   </div>
   <div class="q-host__plan q-host__plan--cloud">
-    <div class="q-host__kind">Quadra Cloud</div>
+    <div class="q-host__kind">TypeRule Cloud</div>
     <h4>We run it for you</h4>
     <p>Push your project and it's live. No servers to manage.</p>
     <ul>
@@ -651,7 +651,7 @@ Every branch gets its own environment, with sample data or a copy of production.
       <li>Teams, and two-factor sign-in for your account</li>
     </ul>
     <div class="q-host__price"><span>Starting at</span> <b>€0</b><span>/month</span></div>
-    <div class="q-host__act"><a class="q-host__btn" href="https://app.quadra.run">Try it for free</a><span class="q-host__note">No credit card required</span></div>
+    <div class="q-host__act"><a class="q-host__btn" href="https://app.typerule.com">Try it for free</a><span class="q-host__note">No credit card required</span></div>
   </div>
 </div>
 
@@ -661,7 +661,7 @@ Every branch gets its own environment, with sample data or a copy of production.
 
 ## Try it now. Nothing to install.
 
-<p class="q-lead" style="margin: 0 auto 18px">The sandbox runs the whole system in your browser. Change the rules, watch the app change, then download the project and run it with <code>quadra dev</code>.</p>
+<p class="q-lead" style="margin: 0 auto 18px">The sandbox runs the whole system in your browser. Change the rules, watch the app change, then download the project and run it with <code>typerule dev</code>.</p>
 
 <SandboxLink project="welcome" label="Open the Sandbox" />
 

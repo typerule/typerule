@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://quadra.run/sitemap.xml
+Sitemap: https://typerule.com/sitemap.xml

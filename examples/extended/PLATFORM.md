@@ -12,10 +12,10 @@ sopra tutti: **i numeri devono essere affidabili al punto da reggere una revisio
 |---|---|
 | Nessuna modifica nascosta | Log degli eventi solo-aggiunta: ogni commit registra utente, causa, versione del codice. Lo storico non si riscrive mai: le correzioni sono nuovi eventi. |
 | Storico non manomissibile | Ogni evento contiene l'hash del precedente (catena di hash). Periodicamente l'ultimo hash viene marcato temporalmente da terzi (RFC 3161). Un revisore verifica la catena da solo. |
-| Numeri riproducibili | Un valore dipende solo da (versione del codice, eventi fino all'istante t). `quadra replay` ricalcola qualsiasi numero a qualsiasi data e deve ottenere lo stesso risultato. |
+| Numeri riproducibili | Un valore dipende solo da (versione del codice, eventi fino all'istante t). `typerule replay` ricalcola qualsiasi numero a qualsiasi data e deve ottenere lo stesso risultato. |
 | Definizioni certificate | Metriche e controlli legati all'impronta della loro definizione completa (`metrics.lock`). Un cambio di significato blocca il deploy finché il responsabile non riapprova. |
-| Controlli | I `control` (bilancio che quadra, partitario = contabilità, numerazione senza buchi) sono verificati nei tipi, legati all'impronta della loro definizione e certificati come le metriche. Il motore non li valuta ancora da solo: valutarli a ogni commit rilevante e conservarne l'esito è il passo successivo. |
-| Cambiamenti governati | Chi scrive il codice non è chi approva il deploy in produzione (quattro occhi, configurabile). Ogni deploy ha test, `quadra check` e report d'impatto allegati. |
+| Controlli | I `control` (bilancio che typerule, partitario = contabilità, numerazione senza buchi) sono verificati nei tipi, legati all'impronta della loro definizione e certificati come le metriche. Il motore non li valuta ancora da solo: valutarli a ogni commit rilevante e conservarne l'esito è il passo successivo. |
+| Cambiamenti governati | Chi scrive il codice non è chi approva il deploy in produzione (quattro occhi, configurabile). Ogni deploy ha test, `typerule check` e report d'impatto allegati. |
 
 Per una revisione formale questo copre i controlli IT generali che i revisori verificano:
 gestione dei cambiamenti, accessi logici, operatività, integrità dei dati. La
@@ -28,7 +28,7 @@ invece di essere ricostruite a mano.
 ## 2. Dal salvataggio al deploy, senza conflitti
 
 ```
-editor web (LSP) ─▶ compilazione ─▶ quadra check + test ─▶ diff IR vN → vN+1
+editor web (LSP) ─▶ compilazione ─▶ typerule check + test ─▶ diff IR vN → vN+1
                                                            │
            ┌───────────────────────────────────────────────┘
            ▼
@@ -79,7 +79,7 @@ il risultato è identico.
 ## 4. Postgres o SQLite
 
 **Proposta: Postgres in cloud, SQLite in locale e nei test, dietro un'unica interfaccia di storage.**
-(Implementata in `crates/quadra-store`: gli stessi scenari girano su entrambi e producono
+(Implementata in `crates/typerule-store`: gli stessi scenari girano su entrambi e producono
 la stessa catena di hash. Dettagli in [docs/IMPLEMENTATION.md](../../docs/IMPLEMENTATION.md).)
 
 | | Postgres | SQLite |

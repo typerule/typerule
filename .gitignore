@@ -7,7 +7,7 @@ node_modules/
 
 # Local data
 /.pgdata
-.quadra/
+.typerule/
 
 # OS
 .DS_Store

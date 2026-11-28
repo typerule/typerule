@@ -2,21 +2,21 @@
 
 Data outlives code. When the model changes, a **migration** brings the existing data to the
 new model; when data must be changed in bulk, a **change** does it with a reason, a requester
-and an approval. Both are written in Quadra, both can be previewed, and both are recorded in
+and an approval. Both are written in TypeRule, both can be previewed, and both are recorded in
 the signed history as the cause of every value they write.
 
 | | Migration | Change |
 |---|---|---|
 | When | the model changed (a field renamed, a type changed, a new required field) | the data must change, the model does not |
-| Runs | once, with `quadra db migrate` (or a deploy from the web editor) | once, with `quadra change apply` |
-| Preview | `quadra db migrate --dry-run` | `quadra change preview` |
+| Runs | once, with `typerule db migrate` (or a deploy from the web editor) | once, with `typerule change apply` |
+| Preview | `typerule db migrate --dry-run` | `typerule change preview` |
 | Approval | the deploy itself | `approved_by: role X`, a different user than the requester |
-| Undo | a new migration | `quadra change revert` (a new transaction) |
+| Undo | a new migration | `typerule change revert` (a new transaction) |
 
 ## Migrations
 
-```quadra
-# migrations/2026-12-01_customs.qd
+```typerule
+# migrations/2026-12-01_customs.tr
 migration customs:
     reason: "Customs codes are required for shipping outside the EU"
 
@@ -46,7 +46,7 @@ temporary entity CustomsCode:
 
 This migration accompanies a change of the model, in the same commit. Before:
 
-```quadra
+```typerule
 entity Product:
     code: Code unique
     name: Text
@@ -56,7 +56,7 @@ entity Product:
 
 After:
 
-```quadra
+```typerule
 enum ProductType: Storable, Consumable, Service
 
 entity Product:
@@ -102,7 +102,7 @@ A required value that nobody knows yet can be filled with
 
 - the value satisfies the field's type and rules, so the migration can complete;
 - it is marked, and `record.field.is_provisional` is true;
-- `quadra db provisional` lists every provisional value with its reason and deadline;
+- `typerule db provisional` lists every provisional value with its reason and deadline;
 - writing a real value removes the mark;
 - after `until`, any transaction that changes that record is refused until the value is
   replaced:
@@ -117,9 +117,9 @@ migration starts and removed before it commits: the database never has a table f
 ### How a migration is applied
 
 ```bash
-quadra db status            # schema fingerprint CHANGED, 1 pending migration
-quadra db migrate --dry-run # everything below, then nothing is written
-quadra db migrate
+typerule db status            # schema fingerprint CHANGED, 1 pending migration
+typerule db migrate --dry-run # everything below, then nothing is written
+typerule db migrate
 ```
 
 ```text
@@ -134,7 +134,7 @@ quadra db migrate
 ✓ migrated to schema 640eaafd35d6548c
 ```
 
-`quadra db migrate` does everything in one transaction:
+`typerule db migrate` does everything in one transaction:
 
 1. runs the pending migrations (those not yet applied to this database), in order;
 2. gives new fields that have a `default` their default on every existing record that lacks
@@ -155,7 +155,7 @@ error: the existing data does not satisfy the new model: Product.type is require
 ### What a deploy changes in the database
 
 The database keeps, next to the data, what the code deployed last looks like: its tables,
-its rules and formulas (`_quadra_meta`, key `catalog`). A deploy compares the new code with
+its rules and formulas (`_typerule_meta`, key `catalog`). A deploy compares the new code with
 it and does the least the difference needs, whatever the size of the data:
 
 | Change | In the database |
@@ -174,7 +174,7 @@ it and does the least the difference needs, whatever the size of the data:
 
 A change that `ALTER TABLE` cannot make on SQLite (a new `NOT NULL` or `UNIQUE` constraint, a
 constraint on a column that changes) copies that table, in SQL, inside the transaction.
-A database created by an older version of Quadra has no catalog: its first deploy rebuilds
+A database created by an older version of TypeRule has no catalog: its first deploy rebuilds
 every table from the history, as every deploy did before, and writes the catalog.
 
 The tables have the indexes the model needs: on every reference (`parent` fields included),
@@ -183,7 +183,7 @@ compared with `==` in row permissions. They are named `qx_<table>_<columns>` and
 model at every deploy: created, renamed, dropped. On SQLite they are built in the deploy's
 transaction; on PostgreSQL, those of tables that already existed are built after the commit
 with `CREATE INDEX CONCURRENTLY`, without blocking the application, and an interrupted build
-is resumed by the next deploy (or by `quadra serve` when it starts).
+is resumed by the next deploy (or by `typerule serve` when it starts).
 
 ### When existing data breaks a new rule
 
@@ -193,7 +193,7 @@ declared, every record that breaks it (the first five) and the values the rule r
 ```text
 a rule of the new code is broken by data you already have:
 
-  main.qd:11
+  main.tr:11
     check date <= today(), "Date must be today or in the past"
   2 records of TimeLog break it:
     TimeLog#24: date = 2026-11-24
@@ -207,8 +207,8 @@ The rule cannot hold on this data. Either:
 
 The migration is the way when the fix is a rule of its own, the same for every record:
 
-```quadra
-# migrations/2026-11-22_no_future_time_logs.qd
+```typerule
+# migrations/2026-11-22_no_future_time_logs.tr
 from main import TimeLog
 
 migration no_future_time_logs:
@@ -221,10 +221,10 @@ migration no_future_time_logs:
         TimeLog.count(t => t.date > today()) == 0
 ```
 
-Under `quadra dev`, correcting the records in the app is enough: after each transaction the
+Under `typerule dev`, correcting the records in the app is enough: after each transaction the
 saved code is tried again, and applied as soon as the data fits it.
 
-A new database (`quadra db init`) is created with the current model, so the migrations that
+A new database (`typerule db init`) is created with the current model, so the migrations that
 already exist count as applied. Each migration runs once per database.
 
 Saving and committing from the web editor runs the same steps as a dry run before the git
@@ -232,7 +232,7 @@ commit, and for real after it (see [HTTP API](/reference/http-api#the-code-of-th
 
 ## Changes
 
-```quadra
+```typerule
 change raise_prices:
     reason: "Price list 2027: +10%"
     requested_by: "mario"
@@ -263,10 +263,10 @@ a safety net against a filter that is too broad.
 ### Preview, apply, revert
 
 ```bash
-quadra change list
-quadra change preview raise_prices
-quadra change apply raise_prices --approved-by lucia
-quadra change revert raise_prices --approved-by lucia
+typerule change list
+typerule change preview raise_prices
+typerule change apply raise_prices --approved-by lucia
+typerule change revert raise_prices --approved-by lucia
 ```
 
 ```text
@@ -305,7 +305,7 @@ of a frozen record. It can set the field of a flow (which application code canno
 back to a state where `frozen when` is false unfreezes the record. Corrections of posted
 documents go through the actions of the process:
 
-```quadra
+```typerule
 change fix_wrong_vat_november:
     reason: "November invoices issued with 10% VAT instead of 22% (ticket 1432)"
     requested_by: "a.gialli"

@@ -1,6 +1,6 @@
 # Step 14: Files, formats and databases
 
-<SandboxLink project="tutorial-14" file="counter.qd" />
+<SandboxLink project="tutorial-14" file="counter.tr" />
 
 **Goal:** not every system speaks HTTP. In the shop:
 
@@ -11,7 +11,7 @@
 - the **accountant's software** wants our posted invoices in a table of its own PostgreSQL
   database, in the back office.
 
-The till and the accountant's database are behind the shop's firewall, where Quadra cannot
+The till and the accountant's database are behind the shop's firewall, where TypeRule cannot
 reach them. An **on-premise agent** runs there and does the work for it.
 
 ## The connections
@@ -26,7 +26,7 @@ ACCOUNTING_DB_PASSWORD = { secret = true }
 [connections.till]
 kind = "sftp"
 url = "sftp://till.local/data"
-user = "quadra"
+user = "typerule"
 private_key = { var = "TILL_SFTP_KEY" }
 known_host = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 location = "agent:backoffice"
@@ -42,7 +42,7 @@ password = { var = "BANK_FTP_PASSWORD" }
 [connections.accounting]
 kind = "postgres"
 url = "postgres://accounts.local:5432/books"
-user = "quadra"
+user = "typerule"
 password = { var = "ACCOUNTING_DB_PASSWORD" }
 location = "agent:backoffice"
 insecure = true                             # no TLS inside the back office
@@ -67,7 +67,7 @@ T1;27/11/2026;BEANS-01;0,5;9,00
 The till is Italian: semicolons, decimal commas, dates day first. A record `from csv` says so
 once, and names each column:
 
-```quadra
+```typerule
 record TillRow from csv(sep=";", decimal=","):
     till: Code at "CASSA"
     day: Date at "DATA" format "%d/%m/%Y"
@@ -78,7 +78,7 @@ record TillRow from csv(sep=";", decimal=","):
 
 Each row becomes a `CounterSale`, which takes the goods out of the stock ledger of step 10:
 
-```quadra
+```typerule
 entity CounterSale:
     day: Date
     till: Code
@@ -118,7 +118,7 @@ separators. Numbers have no decimal point (`0000000008792` is 87.92), and dates 
 622711260000000001200Dbank fees
 ```
 
-```quadra
+```typerule
 record BankMovement from fixed:
     kind: Code at "1..2"                    # 62: a movement; other kinds are headers and totals
     value_date: Date at "3..8" format "%d%m%y"
@@ -151,7 +151,7 @@ The same records read EBCDIC files byte for byte (`from fixed(encoding="ibm-1144
 The till reads one fixed-width file per product. `publish` from step 13 also works with a
 file connection. The block ends with `write` instead of an HTTP request:
 
-```quadra
+```typerule
 record TillPrice from fixed:
     sku: Code at "1..12"
     name: Text at "13..42"
@@ -182,12 +182,12 @@ CREATE TABLE exchange.invoices (
     "TAXABLE" NUMERIC(14, 2) NOT NULL,
     "VAT" NUMERIC(14, 2) NOT NULL,
     "TOTAL" NUMERIC(14, 2) NOT NULL,
-    quadra_key VARCHAR(100) UNIQUE,        -- each invoice once, even if sent again
+    typerule_key VARCHAR(100) UNIQUE,        -- each invoice once, even if sent again
     taken_at TIMESTAMP                     -- set by their software when it takes the row
 );
 ```
 
-```quadra
+```typerule
 event InvoicePosted(invoice: Invoice, number: Text)
 
 on Invoice enters Posted as i:
@@ -213,7 +213,7 @@ outbound InvoicePosted via accounting as e:
         taxable=(i.subtotal + i.shipping) / 1 EUR, vat=i.vat / 1 EUR, total=i.total / 1 EUR))
 ```
 
-`insert` writes one row, its values bound as parameters. With a `quadra_key` column, an
+`insert` writes one row, its values bound as parameters. With a `typerule_key` column, an
 event sent again is not written twice. Reading works the other way round:
 `inbound … via accounting` with `pull "TABLE"` and a `cursor` reads a table a page at a time,
 from where it stopped ([Databases](/reference/connections#databases-of-other-systems)).
@@ -229,7 +229,7 @@ Reading and writing a format are plain functions, which makes them easy to test:
 | CSV | `TillRow.parse_rows(text)` | `rows.csv()` |
 | Fixed-width | `BankMovement.parse_rows(text)` | `rows.fixed()` |
 
-```quadra
+```typerule
 const CLOSING = """CASSA;DATA;CODICE;QTA;IMPORTO
 T1;27/11/2026;MUG-01;2;15,00
 T1;27/11/2026;BEANS-01;0,5;9,00
@@ -261,7 +261,7 @@ TillRow: line 3, column `QTA`: a number with `,` before the decimals was expecte
 `receive` takes the text of a file too. For a CSV or fixed-width record, it handles the rows as
 the inbound's `atomic` line says:
 
-```quadra
+```typerule
 test "a closing becomes counter sales and leaves the stock":
     use shop
     receive TillClosing CLOSING
@@ -307,7 +307,7 @@ The statement in the bank test is built with `BankMovement(…)` and written wit
 no column counting by hand.
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -325,12 +325,12 @@ Make a one-time code for it. In the studio this is **Integrations → Agents →
 with your own server, use the CLI:
 
 ```bash
-quadra agent add backoffice
+typerule agent add backoffice
 ```
 
 ```text
 ✓ agent `backoffice`: its one-time code is 22MY-2UB6-PS25 (valid an hour)
-  in the network it reaches: quadra agent run --server <the app's address> --code 22MY-2UB6-PS25
+  in the network it reaches: typerule agent run --server <the app's address> --code 22MY-2UB6-PS25
   and on its connections: location = "agent:backoffice"
 ```
 
@@ -345,12 +345,12 @@ TILL_SFTP_KEY=…
 Then start the agent with the code:
 
 ```bash
-quadra agent run --server http://127.0.0.1:8080 --code 22MY-2UB6-PS25
+typerule agent run --server http://127.0.0.1:8080 --code 22MY-2UB6-PS25
 ```
 
 ```text
-✓ registered as `backoffice`: the key is in quadra-agent.toml (keep it private)
-quadra agent 0.10.0 `backoffice` for http://127.0.0.1:8080: waiting for jobs (Ctrl-C to stop)
+✓ registered as `backoffice`: the key is in typerule-agent.toml (keep it private)
+typerule agent 0.10.0 `backoffice` for http://127.0.0.1:8080: waiting for jobs (Ctrl-C to stop)
 2026-11-27 19:41:17  accounting: insert into exchange.invoices: done
 2026-11-27 19:41:17  accounting: insert into exchange.invoices: done
 ```
@@ -358,18 +358,18 @@ quadra agent 0.10.0 `backoffice` for http://127.0.0.1:8080: waiting for jobs (Ct
 The two invoices of the demo data are now in the accountant's table:
 
 ```text
-   DOC_NUMBER   |  DOC_DATE  |    CUSTOMER    |  VAT_NUMBER   | TAXABLE |  VAT  | TOTAL  |        quadra_key
+   DOC_NUMBER   |  DOC_DATE  |    CUSTOMER    |  VAT_NUMBER   | TAXABLE |  VAT  | TOTAL  |        typerule_key
 ----------------+------------+----------------+---------------+---------+-------+--------+---------------------------
- INV/2026/00001 | 2026-11-27 | Caffè Centrale | IT01234567890 |  162.00 | 25.92 | 187.92 | quadra-3a2fb8e8bdbd6920-1
- INV/2026/00002 | 2026-11-27 | Anna Rossi     |               |   40.90 |  5.40 |  46.30 | quadra-3a2fb8e8bdbd6920-2
+ INV/2026/00001 | 2026-11-27 | Caffè Centrale | IT01234567890 |  162.00 | 25.92 | 187.92 | typerule-3a2fb8e8bdbd6920-1
+ INV/2026/00002 | 2026-11-27 | Anna Rossi     |               |   40.90 |  5.40 |  46.30 | typerule-3a2fb8e8bdbd6920-2
 ```
 
-The code is used once. The agent keeps a key of its own in `quadra-agent.toml`, and
-afterwards `quadra agent run` in that folder is enough. Run it as a service of the system,
+The code is used once. The agent keeps a key of its own in `typerule-agent.toml`, and
+afterwards `typerule agent run` in that folder is enough. Run it as a service of the system,
 so it starts with the machine. A lost or stolen machine is revoked in seconds:
 
 ```bash
-quadra agent revoke backoffice
+typerule agent revoke backoffice
 ```
 
 ```text

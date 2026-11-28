@@ -1,69 +1,69 @@
 # CLI
 
-`quadra` is a single command-line tool: compiler, test runner, database tool, server and
+`typerule` is a single command-line tool: compiler, test runner, database tool, server and
 language server.
 
 ```text
-quadra init [path] [--name n] [--db sqlite|postgres|postgres://…] [--yes] [--no-git]
-quadra dev [path] [--url URL] [--port N] [--fixture name] [--user login] [--reset] [--web dir]
-quadra check [path]
-quadra test [path] [--filter text] [--db sqlite|postgres://…] [--cold]
-quadra trace <Entity.field> [path]
-quadra certify [name…] [--approved-by who] [path]
-quadra fmt [--check] [path]
-quadra db init|status|migrate [--dry-run]|verify|provisional|sweep|fixture <name> [path] [--url URL]
-quadra db import <dir> [path] [--url URL] [--commit-size 250000]
-quadra db views export <file> | import <file> [path] [--url URL]
-quadra change list | preview <name> | apply <name> [--approved-by login] | revert <name> [--approved-by login] [path] [--url URL]
-quadra serve [path] [--url URL] [--port 8080] [--web dir] [--dev-login] [--secure-cookies]
+typerule init [path] [--name n] [--db sqlite|postgres|postgres://…] [--yes] [--no-git]
+typerule dev [path] [--url URL] [--port N] [--fixture name] [--user login] [--reset] [--web dir]
+typerule check [path]
+typerule test [path] [--filter text] [--db sqlite|postgres://…] [--cold]
+typerule trace <Entity.field> [path]
+typerule certify [name…] [--approved-by who] [path]
+typerule fmt [--check] [path]
+typerule db init|status|migrate [--dry-run]|verify|provisional|sweep|fixture <name> [path] [--url URL]
+typerule db import <dir> [path] [--url URL] [--commit-size 250000]
+typerule db views export <file> | import <file> [path] [--url URL]
+typerule change list | preview <name> | apply <name> [--approved-by login] | revert <name> [--approved-by login] [path] [--url URL]
+typerule serve [path] [--url URL] [--port 8080] [--web dir] [--dev-login] [--secure-cookies]
              [--cache-mb 256] [--prewarm-days N] [--sweep-every secs] [--editors login,…]
              [--job-timeout 120] [--max-rows N] [--max-list N] [--max-queue 1000]
              [--readers 2] [--writers 1]
-quadra token create <login> [--name n] [--read-only] [--days 90] | revoke <name> [path] [--url URL]
-quadra outbox list [--pending] [--json] | delivered <id…> [path] [--url URL]
-quadra bench gen --scale tiny|small|medium|large --out DIR [--seed N]
-quadra bench run [path] --url URL --scale … [--json file] [--timeout 60] [--reps 5] [--only a,b] [--skip a,b]
-quadra parse <file>
-quadra lsp
-quadra --version
+typerule token create <login> [--name n] [--read-only] [--days 90] | revoke <name> [path] [--url URL]
+typerule outbox list [--pending] [--json] | delivered <id…> [path] [--url URL]
+typerule bench gen --scale tiny|small|medium|large --out DIR [--seed N]
+typerule bench run [path] --url URL --scale … [--json file] [--timeout 60] [--reps 5] [--only a,b] [--skip a,b]
+typerule parse <file>
+typerule lsp
+typerule --version
 ```
 
 | Convention | Detail |
 |---|---|
-| `path` | Any path inside the project; the root is the nearest folder upwards with a `quadra.toml`. Default: the current folder. Error: `no quadra.toml found in <path> or its parents`. |
+| `path` | Any path inside the project; the root is the nearest folder upwards with a `typerule.toml`. Default: the current folder. Error: `no typerule.toml found in <path> or its parents`. |
 | Flags | Flags may come before or after the path; a flag's value follows it (`--url sqlite:x.db`). |
-| Database | `--url`, else `[database] url` in `quadra.toml`, else `sqlite:<root>/.quadra/data.db`. See [Storage](/reference/storage#database-urls). |
-| Errors in the project | The commands that need a model (`trace`, `certify`, `db`, `change`, `token`, `outbox`) stop with ``error: the project has errors, run `quadra check` ``. |
+| Database | `--url`, else `[database] url` in `typerule.toml`, else `sqlite:<root>/.typerule/data.db`. See [Storage](/reference/storage#database-urls). |
+| Errors in the project | The commands that need a model (`trace`, `certify`, `db`, `change`, `token`, `outbox`) stop with ``error: the project has errors, run `typerule check` ``. |
 | Exit code | `0` on success, `1` on failure, `2` for a wrong command line (the usage is printed). |
 
-## Projects: `quadra init` and `quadra dev`
+## Projects: `typerule init` and `typerule dev`
 
-### `quadra init`
+### `typerule init`
 
 ```bash
 mkdir shop && cd shop
-quadra init
+typerule init
 ```
 
-Creates a project in the folder (default: the current one): `quadra.toml`, a starter model
-`main.qd`, `tests/main.test.qd` with a `demo` fixture and two tests, `.gitignore` (`.quadra/`)
+Creates a project in the folder (default: the current one): `typerule.toml`, a starter model
+`main.tr`, `tests/main.test.tr` with a `demo` fixture and two tests, `.gitignore` (`.typerule/`)
 and a `README.md`, then a git repository with a first commit (the browser code editor commits
 to it). It asks, with defaults in brackets:
 
 | Question | Default | Flag |
 |---|---|---|
 | Project name | the folder's name, in lowercase with `-` | `--name n` |
-| Database: sqlite or postgres? | `sqlite` (in `.quadra/data.db`) | `--db sqlite`, `--db postgres` (asks the URL), `--db postgres://…` |
+| Database: sqlite or postgres? | `sqlite` (in `.typerule/data.db`) | `--db sqlite`, `--db postgres` (asks the URL), `--db postgres://…` |
 | PostgreSQL URL (for postgres) | `postgres://localhost:5432/<name>` | in `--db` |
 | Create a git repository? | yes, if git is installed and the folder is not already in a repository | `--no-git` |
 
 `--yes` (or no terminal) takes every default without asking. It refuses a folder that already
-has a `quadra.toml` or a `main.qd`.
+has a `typerule.toml` or a `main.tr`.
 
-### `quadra dev`
+### `typerule dev`
 
 ```bash
-quadra dev
+typerule dev
 ```
 
 The project on your machine, for development: the web app and the code editor on
@@ -72,10 +72,10 @@ The project on your machine, for development: the web app and the code editor on
 - **At start**: a new database is created and loaded with the `demo` fixture (or `--fixture
   name`); an existing one gets what changed while the server was off (migrations, new
   defaults, checks); a user `dev` (or `--user login`) is created if there is none, with the
-  `Admin` role if the model has one. The variables of `quadra.toml` are read from the
+  `Admin` role if the model has one. The variables of `typerule.toml` are read from the
   environment and `.env`; with one missing it says so and the events with an `outbound` wait
   in the outbox ([Variables and connections](/reference/connections)). Code that does not compile, or data that does not fit it,
-  is printed and `quadra dev` waits for a fix.
+  is printed and `typerule dev` waits for a fix.
 - **On every save** (in your editor or in the browser): the project is checked and applied to
   the database in one transaction — new tables and fields, defaults on existing rows, pending
   migrations, every constraint — then every open page reloads its model and data. Code with
@@ -86,16 +86,16 @@ The project on your machine, for development: the web app and the code editor on
 - `--reset` (SQLite only) deletes the database and starts again from the fixture.
 
 ::: warning For your machine only
-`quadra dev` listens on `127.0.0.1` only. In production use `quadra serve`: code changes go
+`typerule dev` listens on `127.0.0.1` only. In production use `typerule serve`: code changes go
 through a commit, the dry run on the live data and a deploy.
 :::
 
 ## Compiling and testing
 
-### `quadra check`
+### `typerule check`
 
 ```bash
-quadra check examples/extended
+typerule check examples/extended
 ```
 
 Runs every check on the project: syntax, names and imports, types (currencies, units,
@@ -111,28 +111,28 @@ rounding, optionals, exhaustive `match`), formula cycles, unreachable states, th
 
 Exits with 1 if there is any error; warnings do not fail.
 
-The project's [interface files](/reference/interfaces) (`interfaces/**/*.qdi`) are checked with
+The project's [interface files](/reference/interfaces) (`interfaces/**/*.tri`) are checked with
 the code: a field, an action or an entity they name that the code no longer has is an error at
 its line, with the closest name (or the new name a migration's `rename` gave it) as the fix:
 
 ```text
 error: `Order` has no field `total`: a migration renamed it `amount_total`: did you mean `amount_total`?
-   ┌─ interfaces/sales/cockpit.qdi:25:86
-   = fix: write `amount_total` (`quadra check --fix` does it in .qdi files)
+   ┌─ interfaces/sales/cockpit.tri:25:86
+   = fix: write `amount_total` (`typerule check --fix` does it in .tri files)
 ```
 
 | Flag | |
 |---|---|
 | `--json` | the diagnostics as JSON: `{ok, errors, warnings, diagnostics: [{path, line, column, end_line, end_column, severity, message, fix: {replace, with}?}]}` |
-| `--fix` | applies the suggested names in the `.qdi` files, then checks again |
+| `--fix` | applies the suggested names in the `.tri` files, then checks again |
 
-### `quadra test`
+### `typerule test`
 
 ```bash
-quadra test
-quadra test --filter invoice
-quadra test --db sqlite
-quadra test --db postgres://me@localhost:5432/quadra_test
+typerule test
+typerule test --filter invoice
+typerule test --db sqlite
+typerule test --db postgres://me@localhost:5432/typerule_test
 ```
 
 | Flag | Effect |
@@ -144,16 +144,16 @@ quadra test --db postgres://me@localhost:5432/quadra_test
 Checks the project first. Prints `✓` or `✗` per test, the failure with its location, and
 `N passed, M failed`. Exits with 1 if a test fails. See [Testing](/reference/testing).
 
-### `quadra trace`
+### `typerule trace`
 
 ```bash
-quadra trace Order.total examples/minimal
+typerule trace Order.total examples/minimal
 ```
 
 Everything a value depends on, who writes the stored values underneath, and what reads it:
 
 ```text
-Order.total : Money<EUR>    formula · main.qd:30
+Order.total : Money<EUR>    formula · main.tr:30
   = lines.sum(l => l.amount)
 
 Constraints
@@ -184,11 +184,11 @@ The writers listed include actions, reactions, flows (`flow Draft → Confirmed 
 migrations and changes, with their location. A ledger appears as `Stock (ledger)` with the
 entities that post to it. Error for an unknown target: `` unknown entity `Foo` ``.
 
-### `quadra certify`
+### `typerule certify`
 
 ```bash
-quadra certify
-quadra certify revenue dso --approved-by "m.bianchi (CFO)"
+typerule certify
+typerule certify revenue dso --approved-by "m.bianchi (CFO)"
 ```
 
 Computes the fingerprints of metrics and controls and writes `metrics.lock`. Without names,
@@ -196,28 +196,28 @@ every metric and control; with names, only those (an unknown name is an error an
 written). `--approved-by` records the approver, before or after the names. Prints `certified revenue: sha256:… (14 dependencies)`
 for every new or changed entry. See [Metrics](/reference/metrics).
 
-### `quadra fmt`
+### `typerule fmt`
 
 ```bash
-quadra fmt
-quadra fmt --check
+typerule fmt
+typerule fmt --check
 ```
 
 Formats every source file of the project. Only whitespace the grammar ignores is touched:
 trailing spaces are removed, runs of blank lines are shortened to two, and the file ends with
 one newline. Indentation and the content of triple-quoted strings are left alone. With
 `--check`, nothing is written: the files that would change are listed
-(`would reformat /…/sales.qd`) and the exit code is 1 if there are any.
+(`would reformat /…/sales.tr`) and the exit code is 1 if there are any.
 
-### `quadra parse`
+### `typerule parse`
 
 ```bash
-quadra parse sales.qd
+typerule parse sales.tr
 ```
 
 Prints the syntax tree of one file, and its syntax errors. For debugging the parser.
 
-### `quadra lsp`
+### `typerule lsp`
 
 Starts the language server on standard input and output. Editors start it themselves: the
 VS Code and Cursor extension is in `editors/vscode`. It reports the errors of every phase while
@@ -235,33 +235,33 @@ without a database, about how the code meets the data:
 
 `POST /v1/dev/check` returns the same hints (`severity: "hint"`) to the web code editor.
 
-## Interface files: `quadra apps`
+## Interface files: `typerule apps`
 
-### `quadra apps`
+### `typerule apps`
 
 [Interface files](/reference/interfaces) are apps and saved views written in the project
-(`interfaces/**/*.qdi`).
+(`interfaces/**/*.tri`).
 
 ```bash
-quadra apps pull "Sales cockpit"          # an app made in the client, as a file
-quadra apps pull --all --to interfaces/   # every app and view made in the client
-quadra apps push                          # install the project's files now
-quadra apps new "Warehouse board" --entity Shipment
+typerule apps pull "Sales cockpit"          # an app made in the client, as a file
+typerule apps pull --all --to interfaces/   # every app and view made in the client
+typerule apps push                          # install the project's files now
+typerule apps new "Warehouse board" --entity Shipment
 ```
 
 | Command | What it does |
 |---|---|
-| `pull <name\|id> \| --all [--to dir] [path] [--url URL]` | writes apps (in the directories of their folders, `sales-cockpit.qdi`; a name taken gets `-2`) and views (`views/<entity>.qdi`) made in the client as files; the data copies are archived: the files' take their place when the server starts. Shares with users and teams are not written (a warning says so) |
-| `push [path] [--url URL]` | installs the project's interface files in the database now, as `quadra serve` and `quadra dev` do when they start (refused when the project does not check) |
+| `pull <name\|id> \| --all [--to dir] [path] [--url URL]` | writes apps (in the directories of their folders, `sales-cockpit.tri`; a name taken gets `-2`) and views (`views/<entity>.tri`) made in the client as files; the data copies are archived: the files' take their place when the server starts. Shares with users and teams are not written (a warning says so) |
+| `push [path] [--url URL]` | installs the project's interface files in the database now, as `typerule serve` and `typerule dev` do when they start (refused when the project does not check) |
 | `new <"Name"> [--entity E] [--to dir] [path]` | a starting file: a title, and with `--entity` a count and a grid of the entity |
 
-## Databases: `quadra db`
+## Databases: `typerule db`
 
-### `quadra db init`
+### `typerule db init`
 
 ```bash
-quadra db init
-quadra db init examples/extended --url sqlite:/tmp/demo.db
+typerule db init
+typerule db init examples/extended --url sqlite:/tmp/demo.db
 ```
 
 Creates the tables of the current model and commits the seeds as the first transaction.
@@ -271,11 +271,11 @@ Existing migrations count as applied. If the seeds fail, the database is left em
 ✓ initialized sqlite:/tmp/demo.db: 8 tables, seeds committed
 ```
 
-### `quadra db status`
+### `typerule db status`
 
 ```text
-sqlite:/…/shop/.quadra/data.db
-  schema      640eaafd35d6548c (CHANGED: run `quadra db migrate`)
+sqlite:/…/shop/.typerule/data.db
+  schema      640eaafd35d6548c (CHANGED: run `typerule db migrate`)
   migrations  1 pending: customs
   commits     1
   last        6e84d0e45d3d8453188dc36e91c40e2bfbf15108b03373eea5c2c18850cdfd74
@@ -284,11 +284,11 @@ sqlite:/…/shop/.quadra/data.db
 The fingerprint of the model's schema (and whether the database has it), the pending
 migrations, the number of commits and the hash of the last one.
 
-### `quadra db migrate`
+### `typerule db migrate`
 
 ```bash
-quadra db migrate --dry-run
-quadra db migrate
+typerule db migrate --dry-run
+typerule db migrate
 ```
 
 Runs the pending migrations, fills new fields from their defaults, checks the rules the new
@@ -302,7 +302,7 @@ See [Migrations and changes](/reference/migrations-and-changes#how-a-migration-i
 A new `expire` that would erase existing records at once is refused, with how many, unless
 `--allow-expire` ([A deploy that erases at once](/reference/retention#a-deploy-that-erases-at-once)).
 
-### `quadra db verify`
+### `typerule db verify`
 
 ```text
 ✓ hash chain intact, tables match the history (26 records)
@@ -316,7 +316,7 @@ It reads the database a page at a time — the commits with what each wrote, on 
 of its own, while each table is checked a page of rows at a time against their records'
 history, the page's formulas computed — so its memory does not grow with the database. The
 tables are cut into ranges of ids checked by several workers at once (half the cores, at most
-6; `QUADRA_VERIFY_WORKERS=n` to choose), each with its own connection: 300–450 MB with 6
+6; `TYPERULE_VERIFY_WORKERS=n` to choose), each with its own connection: 300–450 MB with 6
 workers, and 20–30 s for 1.1 million records. A page's records are rebuilt from their
 history; what their formulas read (lines, references) is read from its rows, which are
 themselves checked on their own pages. When some rows or formula values are found wrong, the
@@ -324,11 +324,11 @@ check is done again reading those records from their history and with the values
 for them, until nothing changes: the findings are those of computing every formula from the
 history.
 
-With archives of the history ([`quadra db archive`](#quadra-db-archive)), the commits before
+With archives of the history ([`typerule db archive`](#typerule-db-archive)), the commits before
 the last checkpoint are checked by their links and signatures; `--full` reads the archives
 back from the store of files and computes every commit. When the commits are signed, every
-signature is checked, and that the chain ends with the key loaded (`QUADRA_SIGNING_KEY`,
-`.quadra/signing.key`) or the one given with `--key <public key>`:
+signature is checked, and that the chain ends with the key loaded (`TYPERULE_SIGNING_KEY`,
+`.typerule/signing.key`) or the one given with `--key <public key>`:
 
 ```text
 ✓ hash chain intact, tables match the history (26 records)
@@ -336,29 +336,29 @@ signature is checked, and that the chain ends with the key loaded (`QUADRA_SIGNI
 ✓ 812 commits signed, the last ones by the key ade3018dc186…
 ```
 
-### `quadra db key`
+### `typerule db key`
 
 ```bash
-quadra db key init        # the first key: commits are signed from now on
-quadra db key             # the public key, and where the private key is
-quadra db key rotate      # a new key, recorded by a commit signed by the old one
+typerule db key init        # the first key: commits are signed from now on
+typerule db key             # the public key, and where the private key is
+typerule db key rotate      # a new key, recorded by a commit signed by the old one
 ```
 
-The private key goes to `.quadra/signing.key` (or `QUADRA_SIGNING_KEY_FILE`); with
-`QUADRA_SIGNING_KEY` set, it is printed to be put there instead. See
+The private key goes to `.typerule/signing.key` (or `TYPERULE_SIGNING_KEY_FILE`); with
+`TYPERULE_SIGNING_KEY` set, it is printed to be put there instead. See
 [Signed commits](/reference/retention#signed-commits).
 
-### `quadra db archive`
+### `typerule db archive`
 
 ```bash
-quadra db archive --before 2028-01-01
+typerule db archive --before 2028-01-01
 ```
 
 The values of the history replaced before the date move to an archive in the project's store
 of files, and a checkpoint commit names it. Run with the server stopped. See
-[Archives](/reference/retention#archives-quadra-db-archive).
+[Archives](/reference/retention#archives-typerule-db-archive).
 
-### `quadra db provisional`
+### `typerule db provisional`
 
 ```text
   Product#26.hs_code: To classify (until 2027-01-31)
@@ -368,39 +368,39 @@ The [provisional values](/reference/migrations-and-changes#provisional-values) l
 migrations, with their reason and deadline (`EXPIRED on …` once past it), or
 `no provisional values`.
 
-### `quadra db sweep`
+### `typerule db sweep`
 
 Re-evaluates the rules that read the clock on every record: automatic transitions,
 `becomes` reactions, postings, checks. With a database, rules are otherwise evaluated only
 where data changed, so a rule like `when due < today()` needs this periodic pass.
-`quadra serve` runs it every hour (`--sweep-every`). It also applies the retentions that ended
+`typerule serve` runs it every hour (`--sweep-every`). It also applies the retentions that ended
 (`expire`), and once a day the `history` of the entities that have one
 ([Retention and erasure](/reference/retention#when-a-retention-ends)). Prints
 `✓ time-driven rules applied in transaction N`, or `✓ nothing changed` (and then nothing is
 written: no empty commit).
 
-### `quadra db fixture`
+### `typerule db fixture`
 
 ```bash
-quadra db fixture italy examples/extended --url sqlite:/tmp/demo.db
+typerule db fixture italy examples/extended --url sqlite:/tmp/demo.db
 ```
 
 Loads a test [fixture](/reference/testing#fixtures) (with the fixtures it extends) into the
 database, in one transaction: demo and development data.
 `✓ fixture italy loaded in transaction 2`.
 
-### `quadra db import`
+### `typerule db import`
 
 ```bash
-quadra db init examples/stress --url sqlite:/tmp/big.db
-quadra db import ./data examples/stress --url sqlite:/tmp/big.db
+typerule db init examples/stress --url sqlite:/tmp/big.db
+typerule db import ./data examples/stress --url sqlite:/tmp/big.db
 ```
 
 Loads many records at once from CSV files, one per entity, named after it
 (`Customer.csv`, `OrderLine.csv`): an initial load, or data from another system. The result
 is the database the engine would have written creating the same records one by one: the
 records are checked against every rule of the model, their formulas are computed and
-materialized, the history is signed in the commit log, and `quadra db verify` passes. It is
+materialized, the history is signed in the commit log, and `typerule db verify` passes. It is
 written in one database transaction, in a few large commits (`--commit-size` records each,
 default 250 000), with multi-row inserts on SQLite and `COPY` on PostgreSQL: nothing is
 written if anything is wrong. The writes run on a thread of their own while the engine
@@ -442,19 +442,19 @@ bianchi,C2,Bianchi Srl,south,paolo,,
 | Not supported yet | Entities that post to ledgers, `per company` fields, `record` values, defaults that number records (`next_number`) or create records. Reactions and automatic transitions do not run. |
 
 The engine evaluates the rules and formulas over the data held in memory, about 0.5 to 1 KB
-per record. `quadra bench gen` writes such files for the stress example of the repository
-(`examples/stress`, see [below](#benchmarks-quadra-bench)).
+per record. `typerule bench gen` writes such files for the stress example of the repository
+(`examples/stress`, see [below](#benchmarks-typerule-bench)).
 
-### `quadra db views`
+### `typerule db views`
 
 ```bash
-quadra db views export views.json --url sqlite:/tmp/demo.db
-quadra db views import views.json --url sqlite:/tmp/other.db
+typerule db views export views.json --url sqlite:/tmp/demo.db
+typerule db views import views.json --url sqlite:/tmp/other.db
 ```
 
 The saved views, boards, apps, app folders and teams of a database ([Views and
 boards](/reference/views-and-boards), [Apps and dashboards](/reference/apps-and-dashboards#folders))
-as one JSON file (`"quadra_views": 2`), users by login and teams by name, so that they move to
+as one JSON file (`"typerule_views": 2`), users by login and teams by name, so that they move to
 another database whatever its ids. Each item has a `key` and its folder's `key` (`parent`).
 `import` creates the teams that do not exist yet (by name), the folders parents first (one
 already there with the same name at the same place is reused) and every view and app again
@@ -464,11 +464,11 @@ The imported views are checked against the model when the server starts (renames
 what no longer fits marked broken).
 `✓ 2 teams, 3 folders, 14 views and apps written to views.json` · `✓ 2 teams, 3 folders, 14 views and apps imported (checked against the model when the server starts)`.
 
-## Personal data: `quadra erase`, `quadra subject export`
+## Personal data: `typerule erase`, `typerule subject export`
 
 ```bash
-quadra erase Customer 22 --reason "she asked on 2026-11-27"
-quadra subject export Customer 22 > anna.json
+typerule erase Customer 22 --reason "she asked on 2026-11-27"
+typerule subject export Customer 22 > anna.json
 ```
 
 `erase` empties the `personal` fields of the record and its lines, and takes their past values
@@ -477,28 +477,28 @@ out of the history and of its archives; refused while a retention keeps it, with
 lines, the history of its personal fields, the records that refer to it. Both are commits of
 the chain. See [Retention and erasure](/reference/retention#erase).
 
-## Data changes: `quadra change`
+## Data changes: `typerule change`
 
 | Command | Effect |
 |---|---|
-| `quadra change list` | every `change` of the project, with its status and reason |
-| `quadra change preview <name>` | runs it without writing: the values it would change, the records it would create, the certified metrics it touches |
-| `quadra change apply <name> [--approved-by login]` | applies it, once, as its requester, with the approval of `login` |
-| `quadra change revert <name> [--approved-by login]` | puts back the values it replaced, in a new transaction |
+| `typerule change list` | every `change` of the project, with its status and reason |
+| `typerule change preview <name>` | runs it without writing: the values it would change, the records it would create, the certified metrics it touches |
+| `typerule change apply <name> [--approved-by login]` | applies it, once, as its requester, with the approval of `login` |
+| `typerule change revert <name> [--approved-by login]` | puts back the values it replaced, in a new transaction |
 
 See [Migrations and changes](/reference/migrations-and-changes#changes).
 
-## The server: `quadra serve`
+## The server: `typerule serve`
 
 ```bash
-quadra serve examples/extended --url sqlite:/tmp/demo.db --port 8091 --dev-login
-quadra serve . --web web/dist --editors admin,marco
+typerule serve examples/extended --url sqlite:/tmp/demo.db --port 8091 --dev-login
+typerule serve . --web web/dist --editors admin,marco
 ```
 
 Serves the [HTTP API](/reference/http-api) of one project and its database on
 `127.0.0.1`, and optionally the web client.
 
-The values of the variables of `quadra.toml` come from the process's environment, then from a
+The values of the variables of `typerule.toml` come from the process's environment, then from a
 `.env` file at the project root; a variable without a default and without a value stops it
 from starting. The events with an [`outbound`](/reference/connections#outbound) are delivered
 after their commit ([Variables and connections](/reference/connections)).
@@ -521,7 +521,7 @@ after their commit ([Variables and connections](/reference/connections)).
 | `--writers N` | `1` | engines that write; PostgreSQL only (SQLite takes one writer). Today more do not help: commits that update the same totals meet at the end and run again |
 | `--max-queue N` | `1000` | the requests that may wait for the engine; past it a request is refused at once with `503` and `Retry-After: 1`. `0` removes the limit |
 
-It prints `quadra: serving on http://127.0.0.1:8080` and runs until stopped.
+It prints `typerule: serving on http://127.0.0.1:8080` and runs until stopped.
 
 ### Limits of a request
 
@@ -541,16 +541,16 @@ Sweeps and the editor's tests, commits and schema changes have an hour. A reques
 an internal error answers `500`; the server throws away its cache and connections and goes
 on.
 
-## API tokens: `quadra token`
+## API tokens: `typerule token`
 
 ```bash
-quadra token create giulia --name ci --read-only --days 30
-quadra token revoke ci
+typerule token create giulia --name ci --read-only --days 30
+typerule token revoke ci
 ```
 
 ```text
 token `ci` for giulia (read-only), valid 30 days:
-qd_t_115254e181f52a77c6979e4a1c28538874ed5609a14b59b2a96df4e659660dec
+tr_t_115254e181f52a77c6979e4a1c28538874ed5609a14b59b2a96df4e659660dec
 it is shown only now: store it in a secret manager
 ```
 
@@ -564,7 +564,7 @@ it is shown only now: store it in a secret manager
 
 Only a SHA-256 hash of the token is stored in the database.
 
-## Messages received: `quadra inbox`
+## Messages received: `typerule inbox`
 
 The messages received by an [`inbound`](/reference/connections#inbound-messages-in), kept
 raw before they are handled:
@@ -575,26 +575,26 @@ raw before they are handled:
 | `--state S` | only the messages in state `S` |
 | `--json` | one JSON object per line, the raw body included |
 | `inbox log <id…>` | what happened to each, step by step: received, duplicates, handled (by which transaction) or rejected (why), `retry`, `skip` with who and why. Message `0` of an inbound holds the messages refused before they were kept |
-| `inbox show <id…>` | the body of each, as it came: `quadra inbox show 12 > tests/shop/order-12.json` keeps a real message for a test (`receive OrderIn file "tests/shop/order-12.json"`). Remove the personal data before committing it |
+| `inbox show <id…>` | the body of each, as it came: `typerule inbox show 12 > tests/shop/order-12.json` keeps a real message for a test (`receive OrderIn file "tests/shop/order-12.json"`). Remove the personal data before committing it |
 | `inbox replay <id…> --dry-run` | the code of now run on messages already received, done or not, on the data as it is: what each would create, change and emit, or why it would be rejected. Nothing is written: to see what a change of the code would do before deploying it (on a copy of production, a fork) |
 | `inbox retry <id…>` | rejected or skipped messages received again: handled by the code deployed now |
 | `inbox skip <id…> --reason R` | messages not to be handled; the reason is required |
 
-## Events: `quadra outbox`
+## Events: `typerule outbox`
 
 The events emitted with [`emit`](/reference/flows-and-actions#the-outbox) are written to the
 database's outbox with the commit of their transaction. Those with an
-[`outbound`](/reference/connections#outbound) are delivered by the server (`quadra serve`,
-`quadra dev`); the others wait for an integration that reads them, hands them on and marks
+[`outbound`](/reference/connections#outbound) are delivered by the server (`typerule serve`,
+`typerule dev`); the others wait for an integration that reads them, hands them on and marks
 them delivered.
 
 ```bash
-quadra outbox list --pending
-quadra outbox list --pending --json
-quadra outbox delivered 1 2
-quadra outbox log 7
-quadra outbox retry 7
-quadra outbox skip 8 --reason "sent by hand"
+typerule outbox list --pending
+typerule outbox list --pending --json
+typerule outbox delivered 1 2
+typerule outbox log 7
+typerule outbox retry 7
+typerule outbox skip 8 --reason "sent by hand"
 ```
 
 ```text
@@ -616,37 +616,37 @@ quadra outbox skip 8 --reason "sent by hand"
 
 Delivery is at least once: if the integration stops after handing an event on and before
 marking it, it sends it again, so receivers should ignore an `id` they have already seen.
-An integration may also read the table `_quadra_outbox` directly
+An integration may also read the table `_typerule_outbox` directly
 ([Storage](/reference/storage)).
 
-## On-premise agents: `quadra agent`
+## On-premise agents: `typerule agent`
 
 ```bash
-quadra agent run --server https://shop.quadra.run --code K7QD-9XMP-2RTA   # the first time
-quadra agent run                                                       # afterwards, in the same folder
+typerule agent run --server https://shop.typerule.app --code K7QD-9XMP-2RTA   # the first time
+typerule agent run                                                       # afterwards, in the same folder
 ```
 
 | Command | What it does |
 |---|---|
-| `agent run [--server URL --code CODE] [--config FILE] [--concurrency N]` | runs the agent: the first time it registers with the one-time code made in the studio and keeps the server and its key in `quadra-agent.toml` (or `--config`); then it waits for jobs, runs them (4 at once) and sends back what came of them. The values of the variables come from its environment and the `.env` next to the config. It stops when it is revoked |
+| `agent run [--server URL --code CODE] [--config FILE] [--concurrency N]` | runs the agent: the first time it registers with the one-time code made in the studio and keeps the server and its key in `typerule-agent.toml` (or `--config`); then it waits for jobs, runs them (4 at once) and sends back what came of them. The values of the variables come from its environment and the `.env` next to the config. It stops when it is revoked |
 | `agent add <name> [path] [--url URL]` | a one-time code for an agent, valid an hour (self-hosting; in the cloud, the studio's Integrations → Agents) |
 | `agent list [path] [--url URL]` | the agents: registered, waiting for their code, revoked; version and last seen |
 | `agent revoke <name> [path] [--url URL]` | revokes an agent: it receives nothing more within 5 s |
-| `agent upgrade` | `quadra upgrade`: the latest release |
+| `agent upgrade` | `typerule upgrade`: the latest release |
 
 See [On-premise agents](/reference/connections#on-premise-agents).
 
-## Benchmarks: `quadra bench`
+## Benchmarks: `typerule bench`
 
 ```bash
-quadra bench gen --scale small --out /tmp/stress-small
-quadra bench run examples/stress --url sqlite:/tmp/stress.db --scale small --json small.json
-quadra bench run examples/stress --url "postgres://quadra@127.0.0.1:5432/bench#schema=stress" --scale medium
+typerule bench gen --scale small --out /tmp/stress-small
+typerule bench run examples/stress --url sqlite:/tmp/stress.db --scale small --json small.json
+typerule bench run examples/stress --url "postgres://typerule@127.0.0.1:5432/bench#schema=stress" --scale medium
 ```
 
 The stress benchmark of `examples/stress` (regions, customers, orders, lines, shipments:
 relations four levels deep, rollups at every level, checks and permissions through them).
-`gen` writes deterministic data as CSV files for `quadra db import`: the same `--seed`
+`gen` writes deterministic data as CSV files for `typerule db import`: the same `--seed`
 (default 1) gives the same files. `run` starts from an empty database (it removes the
 SQLite file, or drops the PostgreSQL schema named by `#schema=`, which it requires), loads
 the data with the bulk import, then measures each scenario: grid pages of the API as an
@@ -671,12 +671,12 @@ with `--json`, writes every number.
 
 The scenarios, the baseline numbers and what limits them are in `docs/SCALING.md`.
 
-## Other commands: `quadra-<name>`
+## Other commands: `typerule-<name>`
 
-A command `quadra` does not know runs the program `quadra-<name>` from the `PATH`, if there
-is one, with the rest of the arguments, as git and cargo do: `quadra cloud deploy` runs
-`quadra-cloud deploy`. Its exit code is `quadra`'s.
+A command `typerule` does not know runs the program `typerule-<name>` from the `PATH`, if there
+is one, with the rest of the arguments, as git and cargo do: `typerule cloud deploy` runs
+`typerule-cloud deploy`. Its exit code is `typerule`'s.
 
-## `quadra --version`
+## `typerule --version`
 
-Prints the version: `quadra 0.1.0`. `-V` is the same.
+Prints the version: `typerule 0.1.0`. `-V` is the same.

@@ -39,11 +39,11 @@ DocLine.q is required; Doc.total is required
 With a database, rules are evaluated incrementally: only on the records that a change can
 affect. A rule that reads the clock (`today()`, `now()`) can become false without any data
 changing; such rules are re-evaluated on every record by a periodic sweep: see
-`quadra db sweep` in [CLI](/reference/cli#quadra-db-sweep).
+`typerule db sweep` in [CLI](/reference/cli#typerule-db-sweep).
 
 ## `check`
 
-```quadra
+```typerule
 check lines.count() >= 2, "An entry needs at least two lines"
 check lines.sum(l => l.balance) == 0, "Unbalanced entry"
 check approved_by == none or approved_by != created_by, "Whoever creates the order cannot approve it"
@@ -60,7 +60,7 @@ reported instead.
 
 ## `warn`
 
-```quadra
+```typerule
 warn supplier_info != none or product.suppliers.count() == 0,
     "Quantity below the minimum order of every price list of the vendor"
 warn price_gap <= 0.05, "Price differs from the order by more than 5%"
@@ -72,7 +72,7 @@ the `warnings` of every row returned by the [API](/reference/http-api), and in t
 
 ## `unique`
 
-```quadra
+```typerule
 entity Account:
     company: Company default current.company
     code: Code
@@ -108,7 +108,7 @@ A field with a non-optional type (`name: Text`) must have a value when the trans
 
 An optional field can become required under a condition:
 
-```quadra
+```typerule
 province: Code? required when country.code == "IT"
 approved_by: User? required when state is Confirmed and needs_approval
 rate: Decimal? required when state is not Draft
@@ -122,7 +122,7 @@ posted invoice). If the condition is false, reading it can still give `none`.
 
 `where` restricts the values of a field: see [Entities](/reference/entities#modifiers).
 
-```quadra
+```typerule
 qty: Qty<uom> where > 0
 decimals: Int where 0..4 default 2
 discount: Percent where 0%..100% default 0%
@@ -141,7 +141,7 @@ is written.
 
 ## Frozen
 
-```quadra
+```typerule
 entity Invoice is Document:
     state: enum(Draft, Posted, Cancelled) default Draft
     …
@@ -165,7 +165,7 @@ holds:
 The snapshot is what makes a posted invoice stay the same when a tax rate or a price list
 changes later:
 
-```quadra
+```typerule
 as anna: inv.post()
 iva22v.rate = 24%
 expect inv.tax == 2.20 EUR      # still 22%: the snapshot at posting
@@ -183,7 +183,7 @@ When a transition makes the condition false, the record is no longer frozen: it 
 can be edited again, and its formulas follow the current data. The history is kept (the
 freezing time is cleared, the values written before stay as they were):
 
-```quadra
+```typerule
 frozen when state is not Draft
 flow state:
     Draft -> Confirmed      by confirm
@@ -207,7 +207,7 @@ A frozen document often has values that must keep following the data that comes 
 the payments of an invoice, the deliveries or invoices of a confirmed order. List those
 formulas as `live`:
 
-```quadra
+```typerule
 frozen when state in {Confirmed, Locked, Cancelled} except notes live deliveries, delivery_status
 ```
 
@@ -215,7 +215,7 @@ frozen when state in {Confirmed, Locked, Cancelled} except notes live deliveries
 when the formula is added by another module). The lines of a frozen document declare their
 own `live` formulas this way, in the line entity:
 
-```quadra
+```typerule
 entity SalesLine:
     order: SalesOrder parent
     …
@@ -252,7 +252,7 @@ needs `to_deliver` (and `delivered`) live on the line.
 A formula of a frozen document, or of one of its lines, that gathers records pointing to it
 (invoices of an order, payments of an invoice, stock moves of an order line) would stop
 seeing the ones created after it was frozen. That is almost always a mistake, so
-`quadra check` warns, with the fix:
+`typerule check` warns, with the fix:
 
 ```text
 warning: `invoiced` reads Invoice (via order): records that point to the Order and come after it is frozen. On a frozen Order it would keep the value it had when frozen; if it should follow them, declare `live invoiced`
@@ -280,7 +280,7 @@ The warning is not given:
 | May use `today()`, `now()`, `convert()` without a date | yes | no |
 | Stored | yes | materialized in a column of the table, kept up to date |
 
-```quadra
+```typerule
 price: Price<EUR, pcs> default product.price          # the list price at order time
 amount = (qty * price * (1 - discount)).round()       # always qty × price
 ```
@@ -297,7 +297,7 @@ A `default` breaks the cycle, because a snapshot does not depend on later values
 an average cost (which depends on stock values) and the value of a stock move (which depends
 on the cost) coexist:
 
-```quadra
+```typerule
 unit_cost: Price<company.currency, product.uom> default product.cost[company].round()
 value = (qty_base * unit_cost).round()
 ```
@@ -305,7 +305,7 @@ value = (qty_base * unit_cost).round()
 Recursion over data is allowed when the data is guaranteed acyclic: if the entity has a
 `check` that uses `closure(…)`, a formula may refer to itself through other records.
 
-```quadra
+```typerule
 entity Category:
     name: Text
     parent: Category?

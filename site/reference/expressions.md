@@ -44,7 +44,7 @@ A bare name is looked up in this order:
 | a constant, a function, a metric | `STANDARD_VAT`, `price_for(…)`, `revenue(…)` |
 | a currency or unit code | the `Currency` or `Uom` record: `EUR`, `kg` |
 | a role | `Admin` |
-| `env` | the variables of `quadra.toml`: `env.SHOP_NAME`, in actions, reactions and scripts only ([Variables and connections](/reference/connections#env-name)) |
+| `env` | the variables of `typerule.toml`: `env.SHOP_NAME`, in actions, reactions and scripts only ([Variables and connections](/reference/connections#env-name)) |
 
 Names always refer to locals or fields of the current record; there is no implicit scope.
 Inside a lambda, use the parameter: `lines.where(l => l.qty > 0 pcs)`. A bare name in the
@@ -69,7 +69,7 @@ compares each move's product with the record's own `product`.
 | `x ?? y` | `x`, or `y` when `x` is `none` |
 | `x?.name` | `none` when `x` is `none`, else `x.name` |
 
-```quadra
+```typerule
 reconcilable: Bool default type in {Receivable, Payable}
 check currency == entry.company.currency implies amount_currency.raw == balance.raw,
     "In the company currency both amounts are equal"
@@ -81,7 +81,7 @@ delivery_address: Address default customer.delivery_addresses.first() ?? custome
 
 ### `a if cond else b`
 
-```quadra
+```typerule
 debit = balance if balance > 0 else 0
 ```
 
@@ -91,7 +91,7 @@ debit = balance if balance > 0 else 0
 own line; `else => value` is the fallback. Without `else`, the value is `none` when no arm
 holds.
 
-```quadra
+```typerule
 payment_state: enum(NotApplicable, Paid, Partial, NotPaid) = when:
     state is not Posted   => NotApplicable
     due == 0              => Paid
@@ -106,7 +106,7 @@ In a `when:` arm, `ready => Done` reads `ready` as a condition (a field), not as
 `match` compares a value with patterns, one arm per line. An arm's body is an expression on
 the same line or an indented block.
 
-```quadra
+```typerule
 specificity: Int = match target:
     OneProduct(_) => 3
     InCategory(_) => 2
@@ -138,7 +138,7 @@ At run time, a value no arm matches fails with `no match arm for …`.
 `x => body` or `(a, b) => body`. Lambdas are passed to collection methods, used in
 `where` modifiers and in permission rules, and can be stored in a `let`:
 
-```quadra
+```typerule
 lines.where(l => l.qty > 0 pcs).sum(l => l.subtotal)
 let add = (a, b) => a + b
 expect add(2, 3) == 5
@@ -181,7 +181,7 @@ changes, and in multi-line formulas (only `let` there).
 
 A failure (`fail`, `require`, a violated rule) undoes the whole transaction.
 
-```quadra
+```typerule
 fn sign(x: Int) -> Text:
     if x > 0:
         return "+"
@@ -197,7 +197,7 @@ above: it is the `else` of an `a if c else b` written on two lines.
 A `let` variable can be assigned again, also from inside a `for` or `if` block: the
 assignment changes the variable declared outside it. `x += v` and `x -= v` add and subtract.
 
-```quadra
+```typerule
 fn total(xs: [Int]) -> Int:
     let t = 0
     for x in xs:
@@ -236,7 +236,7 @@ entity implementing a trait).
 | `.is_contiguous()` | whole numbers with no gaps and no duplicates | |
 | `Entity.all()` | the list of all records of the entity | |
 
-```quadra
+```typerule
 tax_lines = lines.group_by(l => l.tax).map(g => (
     tax: g.key,
     base: g.items.sum(l => l.subtotal),
@@ -255,7 +255,7 @@ in the order their first element appears; each group is a tuple `(key, items)`. 
 `group_by(x => key, x => key2)`, each group is `(key, key2, items)`. A named tuple is a key
 too: `group_by(x => (journal: x.journal, year: x.date.year))` and `g.key.journal`.
 
-```quadra
+```typerule
 let by_region = Order
     .where(o => o.state in {Confirmed, Shipped})
     .group_by(o => o.customer.region, o => o.date.month)
@@ -292,7 +292,7 @@ remainders, and among equal remainders to the first. Weights are numbers (use `.
 amounts and quantities); without `by`, or when all weights are zero, the split is equal. The
 result is a list of `(item, share)` tuples, in the order of the elements.
 
-```quadra
+```typerule
 let shares = items.allocate(10.00 EUR, by=i => i.qty.raw)    # weights 1, 2, 3
 expect shares.map(s => s.share) == [1.67 EUR, 3.33 EUR, 5.00 EUR]
 expect items.allocate(0.10 EUR).map(s => s.share) == [0.04 EUR, 0.03 EUR, 0.03 EUR]
@@ -314,7 +314,7 @@ The total must be an amount; a negative total gives negative shares.
 collection. The starting record is included only if it can be reached again, which is how
 cycles are detected:
 
-```quadra
+```typerule
 check not self.closure(c => c.parent).contains(self), "Cyclic category tree"
 tree = {self} + self.closure(l => l.children)
 ```
@@ -397,7 +397,7 @@ They are allowed in defaults, actions, reactions and tests. In tests the clock i
 
 ### `next_number`
 
-```quadra
+```typerule
 action post:
     number = next_number(company, journal.code)
 ```

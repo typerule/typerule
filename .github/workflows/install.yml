@@ -17,47 +17,47 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - name: curl -fsSL https://quadra.run/install.sh | sh
+      - name: curl -fsSL https://typerule.com/install.sh | sh
         run: |
           test -z "$(command -v cargo)" || echo "(cargo is on this runner; the installer does not use it)"
-          curl -fsSL https://quadra.run/install.sh | SHELL=/bin/bash sh
-      - name: a new terminal finds quadra
+          curl -fsSL https://typerule.com/install.sh | SHELL=/bin/bash sh
+      - name: a new terminal finds typerule
         shell: bash
         run: |
           # a login shell reads the line the installer added
-          out=$(bash -lic 'quadra --version' 2>/dev/null)
+          out=$(bash -lic 'typerule --version' 2>/dev/null)
           echo "$out"
-          case "$out" in "quadra "*) ;; *) echo "quadra is not on the PATH of a new shell"; exit 1 ;; esac
+          case "$out" in "typerule "*) ;; *) echo "typerule is not on the PATH of a new shell"; exit 1 ;; esac
       - name: it works
         shell: bash
         run: |
-          export PATH="$HOME/.quadra/bin:$PATH"
+          export PATH="$HOME/.typerule/bin:$PATH"
           mkdir app && cd app
-          quadra init --name demo --yes --no-git
-          quadra check
-          quadra test
-          quadra upgrade
+          typerule init --name demo --yes --no-git
+          typerule check
+          typerule test
+          typerule upgrade
 
   windows:
     runs-on: windows-latest
     steps:
-      - name: irm https://quadra.run/install.ps1 | iex
+      - name: irm https://typerule.com/install.ps1 | iex
         shell: pwsh
-        run: irm https://quadra.run/install.ps1 | iex
-      - name: a new terminal finds quadra
+        run: irm https://typerule.com/install.ps1 | iex
+      - name: a new terminal finds typerule
         shell: pwsh
         run: |
           # a new process reads the user PATH the installer set
           $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-          $out = powershell -NoProfile -Command "`$env:Path = '$path;' + `$env:Path; quadra --version"
+          $out = powershell -NoProfile -Command "`$env:Path = '$path;' + `$env:Path; typerule --version"
           Write-Host $out
-          if ($out -notlike 'quadra *') { throw 'quadra is not on the PATH of a new terminal' }
+          if ($out -notlike 'typerule *') { throw 'typerule is not on the PATH of a new terminal' }
       - name: it works
         shell: pwsh
         run: |
-          $env:Path = "$env:USERPROFILE\.quadra\bin;$env:Path"
+          $env:Path = "$env:USERPROFILE\.typerule\bin;$env:Path"
           mkdir app; cd app
-          quadra init --name demo --yes --no-git
-          quadra check
-          quadra test
-          quadra upgrade
+          typerule init --name demo --yes --no-git
+          typerule check
+          typerule test
+          typerule upgrade

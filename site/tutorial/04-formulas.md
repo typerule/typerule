@@ -1,6 +1,6 @@
 # Step 4: Formulas
 
-<SandboxLink project="tutorial-04" file="orders.qd" />
+<SandboxLink project="tutorial-04" file="orders.tr" />
 
 **Goal:** compute what an order is worth — line amounts with the customer's discount, VAT at
 different rates, free shipping above 50 €, the total — and roll numbers up: what each
@@ -8,7 +8,7 @@ product sold, what each category earned, which tier a customer is in.
 
 ## `=` is a formula
 
-In Quadra, `name = expression` declares a **formula**: a value computed from other values,
+In TypeRule, `name = expression` declares a **formula**: a value computed from other values,
 **always up to date** and never written by hand — like a cell in a spreadsheet. Change a
 quantity, and the line amount, the order total, the customer's lifetime value and their tier
 all follow, in the same transaction.
@@ -26,7 +26,7 @@ Compare with `default`, which you met in the previous steps:
 
 Collections have methods that take a **lambda**, `x => expression`:
 
-```quadra
+```typerule
 lines.sum(l => l.amount)                          # total of a list
 lines.where(l => l.qty > 0)                       # filter
 lines.map(l => l.product)                         # transform
@@ -41,9 +41,9 @@ it's always clear whose field you're reading.
 
 ## The code
 
-`orders.qd` gets the numbers (new lines highlighted):
+`orders.tr` gets the numbers (new lines highlighted):
 
-```quadra{6-7,17-27,35-36,38,43-59}
+```typerule{6-7,17-27,35-36,38,43-59}
 # Orders: a document with lines, and the numbers we compute from them.
 
 from customers import Customer, Address
@@ -123,9 +123,9 @@ What's going on:
 
 Formulas can have a type (`shipping: Money<EUR> = …`), or let the compiler infer it.
 
-`catalog.qd` gets three formulas on `Product`:
+`catalog.tr` gets three formulas on `Product`:
 
-```quadra
+```typerule
     label = f"{code} · {name}"
     margin = price - cost
     best_offer = offers.sort_by(o => o.cost).first()
@@ -137,13 +137,13 @@ Formulas can have a type (`shipping: Money<EUR> = …`), or let the compiler inf
 
 **Sums across different units.** "How many items are in this order?" sounds innocent:
 
-```quadra
+```typerule
     items = lines.sum(l => l.qty)
 ```
 
 ```text
 error: cannot sum Qty<l.product.uom>: quantities in different units (each `l` has its own); convert them with .to() first
-   ┌─ orders.qd:28:13
+   ┌─ orders.tr:28:13
    │
 28 │     items = lines.sum(l => l.qty)
    │             ^^^^^^^^^^^^^^^^^^^^^
@@ -161,7 +161,7 @@ error: formula cycle: Order.balance → Order.paid → Order.balance (break it w
 **Purity.** A formula must give the same result every time you read it, so `today()` and
 `now()` are not allowed in formulas (they are fine in defaults and actions):
 
-```quadra
+```typerule
 test "formulas must be pure":
     expect_compile_error "today() is not allowed in a formula":
         extend Order:
@@ -170,9 +170,9 @@ test "formulas must be pure":
 
 ## Tests
 
-`tests/formulas.test.qd`:
+`tests/formulas.test.tr`:
 
-```quadra
+```typerule
 test "order totals":
     let mug = Product(code="MUG-01", name="Espresso mug", price=7.50 EUR/pcs)
     let beans = Product(code="BEANS-01", name="House blend", uom=kg, price=18.00 EUR/kg, vat=10%)
@@ -226,7 +226,7 @@ test "a customer's tier follows their orders":
 `x is Variant` tests an enum value.
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -248,14 +248,14 @@ quadra test
 
 ## Where does a number come from?
 
-`quadra trace` shows what a value depends on, down to the stored fields, and who writes them:
+`typerule trace` shows what a value depends on, down to the stored fields, and who writes them:
 
 ```bash
-quadra trace Order.total
+typerule trace Order.total
 ```
 
 ```text
-Order.total : (inferred)    formula · orders.qd:27
+Order.total : (inferred)    formula · orders.tr:27
   = (subtotal + vat) + shipping
 
 Depends on
@@ -309,6 +309,6 @@ It's the answer to "why is this total what it is?", for you and for an auditor.
 - `when:` chooses a value; enums can be declared inline.
 - Rollups can cross as many relations as you need; the compiler still checks units and
   currencies, cycles and purity.
-- `quadra trace Entity.field` explains any value.
+- `typerule trace Entity.field` explains any value.
 
 [Next: rules →](./05-rules)

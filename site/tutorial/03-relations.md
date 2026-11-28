@@ -1,20 +1,20 @@
 # Step 3: Relations
 
-<SandboxLink project="tutorial-03" file="orders.qd" />
+<SandboxLink project="tutorial-03" file="orders.tr" />
 
 **Goal:** connect things. Products belong to categories and come from suppliers; customers
 refer other customers; and, most importantly, customers place **orders**, each with several
 **lines**.
 
-The project grows, so we split it into modules: `customers.qd`, `catalog.qd` and `orders.qd`.
+The project grows, so we split it into modules: `customers.tr`, `catalog.tr` and `orders.tr`.
 
 ## References and inverses
 
 A field whose type is an entity is a **reference** (many-to-one). A field whose type is a
-**list** of entities is the other side of a reference (one-to-many): Quadra finds the
+**list** of entities is the other side of a reference (one-to-many): TypeRule finds the
 reference that points back and keeps the list up to date for you.
 
-```quadra
+```typerule
 entity Category:
     name: Text unique
     products: [Product]                     # the inverse of Product.category
@@ -31,7 +31,7 @@ entity Product:
 When an entity has two references to the same entity — or one to itself — say which one the
 list follows with `via`:
 
-```quadra{17-18}
+```typerule{17-18}
 # The people we sell to.
 
 record Address:
@@ -61,7 +61,7 @@ A **set** `{T}` is a simple many-to-many. When the link has data of its own — 
 charges for a product, and how long it takes — make the link an entity and jump over it with
 `through`:
 
-```quadra
+```typerule
 entity Product:
     # …
     tags: {Tag}                             # a set: many-to-many
@@ -100,7 +100,7 @@ An order is a **document**: a header and its lines. The line points to its order
 changing a line is reading or changing the order (permissions and frozen documents, later,
 follow this).
 
-```quadra
+```typerule
 # Orders: a document with lines.
 
 from customers import Customer, Address
@@ -122,7 +122,7 @@ entity OrderLine:
     price: Price<EUR, product.uom> default product.price
 
 
-# Customer is declared in customers.qd, which cannot import this module (no cycles):
+# Customer is declared in customers.tr, which cannot import this module (no cycles):
 # we add the inverse of Order.customer from here.
 extend Customer:
     orders: [Order]
@@ -135,8 +135,8 @@ Three things to notice:
   ``unknown type `Customer`: it is declared in `customers`, add `from customers import Customer` ``.
 - `default customer.address` and `default product.price` **copy** a value when the record is
   created. If the product's price changes tomorrow, today's order lines keep today's price.
-- `extend Customer` adds a field to an entity declared in another module. `customers.qd` can't
-  import `orders.qd`, because `orders.qd` already imports `customers.qd`:
+- `extend Customer` adds a field to an entity declared in another module. `customers.tr` can't
+  import `orders.tr`, because `orders.tr` already imports `customers.tr`:
 
 ```text
 error: import cycle: customers → orders → customers (use `extend` in the higher module instead)
@@ -149,7 +149,7 @@ error: import cycle: customers → orders → customers (use `extend` in the hig
 
 ```text
 error: `o.ship_to` is optional: use `?.` (or check it is not none first)
-   ┌─ orders.qd:28:12
+   ┌─ orders.tr:28:12
    │
 28 │     return o.ship_to.city
    │            ^^^^^^^^^^^^^^
@@ -161,9 +161,9 @@ error: `o.ship_to` is optional: use `?.` (or check it is not none first)
 
 ## Tests
 
-`tests/relations.test.qd` creates a small world and walks it in every direction:
+`tests/relations.test.tr` creates a small world and walks it in every direction:
 
-```quadra
+```typerule
 test "categories, suppliers and tags":
     let mugs = Category(name="Mugs")
     let mug = Product(code="MUG-01", name="Espresso mug", category=mugs, price=7.50 EUR/pcs)
@@ -214,7 +214,7 @@ compares the name, or the fallback, with `"Coffee"`.
 :::
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text

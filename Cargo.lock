@@ -5098,304 +5098,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
-name = "quadra-analysis"
-version = "0.10.0"
-dependencies = [
- "quadra-ir",
- "quadra-qdi",
- "quadra-sema",
- "quadra-syntax",
- "quadra-types",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "quadra-api"
-version = "0.10.0"
-dependencies = [
- "chrono",
- "quadra-ir",
- "quadra-runtime",
- "quadra-types",
- "rust_decimal",
- "serde_json",
-]
-
-[[package]]
-name = "quadra-blobs"
-version = "0.10.0"
-dependencies = [
- "bytes",
- "getrandom 0.4.3",
- "hex",
- "hmac 0.12.1",
- "object_store",
- "quadra-sema",
- "sha2 0.10.9",
- "tokio",
-]
-
-[[package]]
-name = "quadra-cli"
-version = "0.10.0"
-dependencies = [
- "calamine",
- "chrono",
- "codespan-reporting",
- "flate2",
- "ignore",
- "libc",
- "quadra-analysis",
- "quadra-api",
- "quadra-blobs",
- "quadra-ir",
- "quadra-lsp",
- "quadra-qdi",
- "quadra-runtime",
- "quadra-sema",
- "quadra-server",
- "quadra-store",
- "quadra-syntax",
- "quadra-types",
- "rust_decimal",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "tokio",
- "toml 0.9.12+spec-1.1.0",
- "ureq",
- "zip",
-]
-
-[[package]]
-name = "quadra-ir"
-version = "0.10.0"
-dependencies = [
- "chrono",
- "quadra-sema",
- "quadra-syntax",
- "rowan",
- "rustc-hash 1.1.0",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "quadra-label"
-version = "0.10.0"
-dependencies = [
- "miniz_oxide 0.8.9",
- "pdf-writer",
- "png",
- "qrcode",
- "rxing",
-]
-
-[[package]]
-name = "quadra-lsp"
-version = "0.10.0"
-dependencies = [
- "quadra-analysis",
- "quadra-ir",
- "quadra-qdi",
- "quadra-sema",
- "quadra-syntax",
- "rowan",
- "serde_json",
- "tokio",
- "tower-lsp",
-]
-
-[[package]]
-name = "quadra-print"
-version = "0.10.0"
-dependencies = [
- "sha2 0.10.9",
- "typst",
- "typst-assets",
- "typst-layout",
- "typst-pdf",
-]
-
-[[package]]
-name = "quadra-qdi"
-version = "0.10.0"
-dependencies = [
- "quadra-ir",
- "quadra-sema",
- "quadra-syntax",
- "quadra-types",
- "serde_json",
-]
-
-[[package]]
-name = "quadra-runtime"
-version = "0.10.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "chrono-tz",
- "quadra-analysis",
- "quadra-ir",
- "quadra-label",
- "quadra-print",
- "quadra-sema",
- "quadra-sign",
- "quadra-syntax",
- "quadra-types",
- "quick-xml 0.42.0",
- "rust_decimal",
- "rustc-hash 1.1.0",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "quadra-sema"
-version = "0.10.0"
-dependencies = [
- "chrono-tz",
- "quadra-syntax",
- "rowan",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "quadra-server"
-version = "0.10.0"
-dependencies = [
- "async-imap",
- "aws-lc-rs",
- "axum",
- "base64 0.22.1",
- "bytes",
- "calamine",
- "chrono",
- "chrono-tz",
- "futures-util",
- "getrandom 0.4.3",
- "hex",
- "hmac 0.12.1",
- "lettre",
- "libunftp",
- "mail-parser",
- "mysql_async",
- "odbc-api",
- "postgres",
- "quadra-analysis",
- "quadra-api",
- "quadra-blobs",
- "quadra-ir",
- "quadra-qdi",
- "quadra-runtime",
- "quadra-sema",
- "quadra-store",
- "quadra-syntax",
- "quadra-types",
- "quick-xml 0.42.0",
- "reqwest",
- "russh",
- "russh-sftp",
- "rust_decimal",
- "rust_xlsxwriter",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "suppaftp",
- "tiberius",
- "tokio",
- "tokio-postgres",
- "tokio-postgres-rustls",
- "tokio-rustls",
- "tokio-util",
- "tower-http",
- "unftp-sbe-fs",
-]
-
-[[package]]
-name = "quadra-sign"
-version = "0.10.0"
-dependencies = [
- "base64 0.22.1",
- "cbc 0.1.2",
- "der 0.7.10",
- "des 0.8.1",
- "hmac 0.12.1",
- "miniz_oxide 0.8.9",
- "p256 0.13.2",
- "pbkdf2 0.12.2",
- "pgp",
- "pkcs5 0.7.1",
- "pkcs8 0.10.2",
- "rand 0.8.8",
- "rc2",
- "rsa 0.9.10",
- "sha1 0.10.7",
- "sha2 0.10.9",
- "spki 0.7.3",
- "x509-cert",
-]
-
-[[package]]
-name = "quadra-store"
-version = "0.10.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "ed25519-dalek 2.2.0",
- "flate2",
- "getrandom 0.4.3",
- "postgres",
- "quadra-analysis",
- "quadra-ir",
- "quadra-runtime",
- "quadra-sema",
- "quadra-types",
- "rusqlite",
- "rust_decimal",
- "rustc-hash 1.1.0",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "quadra-syntax"
-version = "0.10.0"
-dependencies = [
- "rowan",
-]
-
-[[package]]
-name = "quadra-types"
-version = "0.10.0"
-dependencies = [
- "chrono",
- "quadra-ir",
- "quadra-sema",
- "quadra-syntax",
-]
-
-[[package]]
-name = "quadra-wasm"
-version = "0.10.0"
-dependencies = [
- "quadra-analysis",
- "quadra-api",
- "quadra-ir",
- "quadra-runtime",
- "quadra-sema",
- "quadra-syntax",
- "quadra-types",
- "rust_decimal",
- "serde_json",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7676,6 +7378,304 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "typerule-analysis"
+version = "0.10.0"
+dependencies = [
+ "sha2 0.10.9",
+ "typerule-ir",
+ "typerule-sema",
+ "typerule-syntax",
+ "typerule-tri",
+ "typerule-types",
+]
+
+[[package]]
+name = "typerule-api"
+version = "0.10.0"
+dependencies = [
+ "chrono",
+ "rust_decimal",
+ "serde_json",
+ "typerule-ir",
+ "typerule-runtime",
+ "typerule-types",
+]
+
+[[package]]
+name = "typerule-blobs"
+version = "0.10.0"
+dependencies = [
+ "bytes",
+ "getrandom 0.4.3",
+ "hex",
+ "hmac 0.12.1",
+ "object_store",
+ "sha2 0.10.9",
+ "tokio",
+ "typerule-sema",
+]
+
+[[package]]
+name = "typerule-cli"
+version = "0.10.0"
+dependencies = [
+ "calamine",
+ "chrono",
+ "codespan-reporting",
+ "flate2",
+ "ignore",
+ "libc",
+ "rust_decimal",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "typerule-analysis",
+ "typerule-api",
+ "typerule-blobs",
+ "typerule-ir",
+ "typerule-lsp",
+ "typerule-runtime",
+ "typerule-sema",
+ "typerule-server",
+ "typerule-store",
+ "typerule-syntax",
+ "typerule-tri",
+ "typerule-types",
+ "ureq",
+ "zip",
+]
+
+[[package]]
+name = "typerule-ir"
+version = "0.10.0"
+dependencies = [
+ "chrono",
+ "rowan",
+ "rustc-hash 1.1.0",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "typerule-sema",
+ "typerule-syntax",
+]
+
+[[package]]
+name = "typerule-label"
+version = "0.10.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "pdf-writer",
+ "png",
+ "qrcode",
+ "rxing",
+]
+
+[[package]]
+name = "typerule-lsp"
+version = "0.10.0"
+dependencies = [
+ "rowan",
+ "serde_json",
+ "tokio",
+ "tower-lsp",
+ "typerule-analysis",
+ "typerule-ir",
+ "typerule-sema",
+ "typerule-syntax",
+ "typerule-tri",
+]
+
+[[package]]
+name = "typerule-print"
+version = "0.10.0"
+dependencies = [
+ "sha2 0.10.9",
+ "typst",
+ "typst-assets",
+ "typst-layout",
+ "typst-pdf",
+]
+
+[[package]]
+name = "typerule-runtime"
+version = "0.10.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "chrono-tz",
+ "quick-xml 0.42.0",
+ "rust_decimal",
+ "rustc-hash 1.1.0",
+ "serde_json",
+ "sha2 0.10.9",
+ "typerule-analysis",
+ "typerule-ir",
+ "typerule-label",
+ "typerule-print",
+ "typerule-sema",
+ "typerule-sign",
+ "typerule-syntax",
+ "typerule-types",
+]
+
+[[package]]
+name = "typerule-sema"
+version = "0.10.0"
+dependencies = [
+ "chrono-tz",
+ "rowan",
+ "toml 0.9.12+spec-1.1.0",
+ "typerule-syntax",
+]
+
+[[package]]
+name = "typerule-server"
+version = "0.10.0"
+dependencies = [
+ "async-imap",
+ "aws-lc-rs",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "calamine",
+ "chrono",
+ "chrono-tz",
+ "futures-util",
+ "getrandom 0.4.3",
+ "hex",
+ "hmac 0.12.1",
+ "lettre",
+ "libunftp",
+ "mail-parser",
+ "mysql_async",
+ "odbc-api",
+ "postgres",
+ "quick-xml 0.42.0",
+ "reqwest",
+ "russh",
+ "russh-sftp",
+ "rust_decimal",
+ "rust_xlsxwriter",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "suppaftp",
+ "tiberius",
+ "tokio",
+ "tokio-postgres",
+ "tokio-postgres-rustls",
+ "tokio-rustls",
+ "tokio-util",
+ "tower-http",
+ "typerule-analysis",
+ "typerule-api",
+ "typerule-blobs",
+ "typerule-ir",
+ "typerule-runtime",
+ "typerule-sema",
+ "typerule-store",
+ "typerule-syntax",
+ "typerule-tri",
+ "typerule-types",
+ "unftp-sbe-fs",
+]
+
+[[package]]
+name = "typerule-sign"
+version = "0.10.0"
+dependencies = [
+ "base64 0.22.1",
+ "cbc 0.1.2",
+ "der 0.7.10",
+ "des 0.8.1",
+ "hmac 0.12.1",
+ "miniz_oxide 0.8.9",
+ "p256 0.13.2",
+ "pbkdf2 0.12.2",
+ "pgp",
+ "pkcs5 0.7.1",
+ "pkcs8 0.10.2",
+ "rand 0.8.8",
+ "rc2",
+ "rsa 0.9.10",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "spki 0.7.3",
+ "x509-cert",
+]
+
+[[package]]
+name = "typerule-store"
+version = "0.10.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "ed25519-dalek 2.2.0",
+ "flate2",
+ "getrandom 0.4.3",
+ "postgres",
+ "rusqlite",
+ "rust_decimal",
+ "rustc-hash 1.1.0",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "typerule-analysis",
+ "typerule-ir",
+ "typerule-runtime",
+ "typerule-sema",
+ "typerule-types",
+]
+
+[[package]]
+name = "typerule-syntax"
+version = "0.10.0"
+dependencies = [
+ "rowan",
+]
+
+[[package]]
+name = "typerule-tri"
+version = "0.10.0"
+dependencies = [
+ "serde_json",
+ "typerule-ir",
+ "typerule-sema",
+ "typerule-syntax",
+ "typerule-types",
+]
+
+[[package]]
+name = "typerule-types"
+version = "0.10.0"
+dependencies = [
+ "chrono",
+ "typerule-ir",
+ "typerule-sema",
+ "typerule-syntax",
+]
+
+[[package]]
+name = "typerule-wasm"
+version = "0.10.0"
+dependencies = [
+ "rust_decimal",
+ "serde_json",
+ "typerule-analysis",
+ "typerule-api",
+ "typerule-ir",
+ "typerule-runtime",
+ "typerule-sema",
+ "typerule-syntax",
+ "typerule-types",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "typst"

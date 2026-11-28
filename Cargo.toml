@@ -6,26 +6,26 @@ members = ["crates/*"]
 version = "0.10.0"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/adileo/quadra"
-homepage = "https://quadra.run"
+repository = "https://github.com/typerule/typerule"
+homepage = "https://typerule.com"
 
 [workspace.dependencies]
 rowan = "0.16"
-quadra-syntax = { path = "crates/quadra-syntax" }
-quadra-sema = { path = "crates/quadra-sema" }
-quadra-lsp = { path = "crates/quadra-lsp" }
-quadra-ir = { path = "crates/quadra-ir" }
-quadra-types = { path = "crates/quadra-types" }
-quadra-analysis = { path = "crates/quadra-analysis" }
+typerule-syntax = { path = "crates/typerule-syntax" }
+typerule-sema = { path = "crates/typerule-sema" }
+typerule-lsp = { path = "crates/typerule-lsp" }
+typerule-ir = { path = "crates/typerule-ir" }
+typerule-types = { path = "crates/typerule-types" }
+typerule-analysis = { path = "crates/typerule-analysis" }
 # the PDF engine (Typst and its fonts, `pdf`) is turned on by the server and the CLI, not by
 # the sandbox of the website
-quadra-runtime = { path = "crates/quadra-runtime", default-features = false }
-quadra-store = { path = "crates/quadra-store" }
-quadra-server = { path = "crates/quadra-server" }
-quadra-api = { path = "crates/quadra-api" }
-quadra-qdi = { path = "crates/quadra-qdi" }
-quadra-label = { path = "crates/quadra-label" }
-quadra-blobs = { path = "crates/quadra-blobs" }
+typerule-runtime = { path = "crates/typerule-runtime", default-features = false }
+typerule-store = { path = "crates/typerule-store" }
+typerule-server = { path = "crates/typerule-server" }
+typerule-api = { path = "crates/typerule-api" }
+typerule-tri = { path = "crates/typerule-tri" }
+typerule-label = { path = "crates/typerule-label" }
+typerule-blobs = { path = "crates/typerule-blobs" }
 
 # Debug builds: line tables only for our code (backtraces keep their lines), no debug
 # information for dependencies. Full debug information made target/ grow past 50 GB.

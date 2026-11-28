@@ -2,4 +2,4 @@ target
 **/node_modules
 .git
 .pgdata
-.quadra
+.typerule

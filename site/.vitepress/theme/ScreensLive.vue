@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The home, "The screens": a screen is built by dragging components onto the app's grid, and each
 // drop is written back to the screen's file. The file at the end is the page's test project's
-// interfaces/sales/desk.qdi (it checks with the model): keep them the same. The values are those
+// interfaces/sales/desk.tri (it checks with the model): keep them the same. The values are those
 // of its `demo` fixture. Off screen it pauses; with reduced motion it shows the end.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 
@@ -193,7 +193,7 @@ onBeforeUnmount(() => { alive = false; io?.disconnect(); });
 
     <div class="q-scr__file">
       <div class="q-scr__filebar">
-        <span class="q-scr__name">interfaces/sales/desk.qdi</span>
+        <span class="q-scr__name">interfaces/sales/desk.tri</span>
         <span class="q-scr__saved" :class="{ on: fresh > 0 }">written back</span>
       </div>
       <pre class="q-scr__code"><code><template v-for="(l, i) in painted" :key="i"><span class="q-scr__line" :class="{ fresh: i >= painted.length - fresh }" v-html="l || ' '" />{{ "\n" }}</template></code></pre>

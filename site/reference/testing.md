@@ -1,11 +1,11 @@
 # Testing
 
-Tests are written in Quadra, next to the model. They run in memory in a fraction of a
+Tests are written in TypeRule, next to the model. They run in memory in a fraction of a
 second, or on a real database, and they can also check that wrong code is refused by the
 compiler.
 
-```quadra
-# tests/orders.test.qd (the model is the minimal example: Customer, Product, Order, Stock)
+```typerule
+# tests/orders.test.tr (the model is the minimal example: Customer, Product, Order, Stock)
 from tests.fixtures import shop
 
 test "an order is confirmed and shipped":
@@ -58,7 +58,7 @@ All the [statements](/reference/expressions#statements) of actions are available
 
 ## `expect`
 
-```quadra
+```typerule
 expect so.untaxed == 30.00 EUR
 expect inv.installments.map(i => i.amount) == [18.30 EUR, 18.30 EUR]
 expect GL.where(g => g.account == receivables and g.partner == rossi).sum(g => g.amount) == 0
@@ -67,15 +67,15 @@ expect GL.where(g => g.account == receivables and g.partner == rossi).sum(g => g
 When the condition is a comparison, a failure shows both sides:
 
 ```text
-✗ expect fails  (main.qd:32)
-    main.qd:33: expectation failed: (1 + 1) == 3
+✗ expect fails  (main.tr:32)
+    main.tr:33: expectation failed: (1 + 1) == 3
       left:  2
       right: 3
 ```
 
 ## `expect_error`
 
-```quadra
+```typerule
 expect_error "Credit limit exceeded":
     so.confirm()
 expect so.state is Draft                  # the failed transaction was undone
@@ -89,7 +89,7 @@ Statements of the block that succeeded before the failure stay committed.
 
 ## `expect_compile_error`
 
-```quadra
+```typerule
 test "the compiler refuses type errors":
     expect_compile_error "cannot add Money<EUR> and Money<USD>":
         let x = 10.00 EUR + 5.00 USD
@@ -122,7 +122,7 @@ names or wrong types.
 `patch Entity:` replaces the definition of fields of an existing entity. It exists for
 `expect_compile_error`, to show that a different definition would be refused:
 
-```quadra
+```typerule
 expect_compile_error "formula cycle":
     patch StockMove:
         unit_cost: Price<company.currency, product.uom> = product.cost[company].round()
@@ -130,8 +130,8 @@ expect_compile_error "formula cycle":
 
 ## Fixtures
 
-```quadra
-# tests/fixtures.qd
+```typerule
+# tests/fixtures.tr
 fixture shop:
     clock 2026-11-02 09:00
     User(login="admin", roles={Admin})
@@ -160,7 +160,7 @@ be imported: `from tests.fixtures import shop`.
 
 The roles used above are declared in the model:
 
-```quadra
+```typerule
 role Admin:
     all *
 
@@ -170,7 +170,7 @@ role Clerk:
     run Order.ship
 ```
 
-```quadra
+```typerule
 test "a clerk cannot open orders for VIP customers":
     use big_shop
     let o = as carla: Order(customer=anna)
@@ -178,12 +178,12 @@ test "a clerk cannot open orders for VIP customers":
         as carla: Order(customer=vip)
 ```
 
-`quadra db fixture <name>` loads a fixture into a real database, for demos and development
-([CLI](/reference/cli#quadra-db-fixture)).
+`typerule db fixture <name>` loads a fixture into a real database, for demos and development
+([CLI](/reference/cli#typerule-db-fixture)).
 
 ## `clock`
 
-```quadra
+```typerule
 clock 2026-11-20 10:00
 clock 2026-12-01            # a date: 09:00 that day
 ```
@@ -200,7 +200,7 @@ record whose entity's `expire` came goes away ([Retention and erasure](/referenc
 and the records whose time in the trash is over are deleted for good
 ([Deleting records](/reference/retention#deleting-records-deletable)).
 
-```quadra
+```typerule
 clock 2026-03-03 08:59
 expect o.state is Shipped
 clock 2026-03-03 09:00                 # 24 hours after shipping
@@ -209,7 +209,7 @@ expect o.state is Completed
 
 ## As a user
 
-```quadra
+```typerule
 as anna:
     for m in delivery.moves:
         m.reserve()
@@ -233,7 +233,7 @@ See [Security](/reference/security#testing-permissions) for permission tests.
 
 Tests send nothing and receive nothing: they play the other side.
 
-```quadra
+```typerule
 test "an order from the shop is fulfilled and tracked":
     receive OrderIn file "tests/shop/order-1001.json"     # as if the shop sent it
     receive OrderIn file "tests/shop/order-1001.json"     # the same again: a duplicate, nothing happens
@@ -256,7 +256,7 @@ test "a refusal is handled":
 | Statement | What it does |
 |---|---|
 | `receive Inbound "…"` | the text is read as the inbound's record and its code runs, as the system, in a transaction of its own, as when the message comes in. A message with a key already received is a duplicate: nothing happens. One that is not the record, or whose code fails, fails the statement with `rejected: …` (in production it would be `rejected`) |
-| `receive Inbound file "path"` | the same with the text of a file, from the project's folder (a message saved from the inbox: `quadra inbox show <id>`). A file of rows (`from csv`, `from fixed`) is read from its bytes and handled as its `atomic` line says: per file, a row that cannot be read or whose code fails fails the statement and nothing is written; per row, each row in a transaction of its own, the statement failing only when every row is refused |
+| `receive Inbound file "path"` | the same with the text of a file, from the project's folder (a message saved from the inbox: `typerule inbox show <id>`). A file of rows (`from csv`, `from fixed`) is read from its bytes and handled as its `atomic` line says: per file, a row that cannot be read or whose code fails fails the statement and nothing is written; per row, each row in a transaction of its own, the statement failing only when every row is refused |
 | `expect sent Event(field=v, …)` | an event of that kind with those fields was emitted by a committed transaction (the other fields whatever they are); `expect sent Event`, any of them. On failure, the message lists those sent |
 | `expect not sent Event(…)` | none was |
 | `deliver Event` | each event of that kind still waiting is delivered: its `on Event delivered` reactions run, each in a transaction of its own |
@@ -269,19 +269,19 @@ production ([`publish`](/reference/connections#publish-keeping-a-record-in-step-
 
 ## Variables
 
-Tests do not read the environment: `env.NAME` is the variable's `test` value in `quadra.toml`,
+Tests do not read the environment: `env.NAME` is the variable's `test` value in `typerule.toml`,
 else its default, and the events with an `outbound` are not sent
 ([Variables and connections](/reference/connections#in-tests)).
 
 ## Running tests
 
 ```bash
-quadra test                         # every test of the project in the current folder
-quadra test examples/extended       # a project elsewhere
-quadra test --filter invoice        # tests whose name contains "invoice"
-quadra test --db sqlite             # each test on a fresh SQLite database
-quadra test --db sqlite --cold      # and before each statement, what is closed goes cold
-quadra test --db postgres://me@localhost:5432/quadra_test
+typerule test                         # every test of the project in the current folder
+typerule test examples/extended       # a project elsewhere
+typerule test --filter invoice        # tests whose name contains "invoice"
+typerule test --db sqlite             # each test on a fresh SQLite database
+typerule test --db sqlite --cold      # and before each statement, what is closed goes cold
+typerule test --db postgres://me@localhost:5432/typerule_test
 ```
 
 With the `run Order.ship` rule missing from `Clerk`, the run reports:
@@ -289,8 +289,8 @@ With the `run Order.ship` rule missing from `Clerk`, the run reports:
 ```text
 ✓ order: confirm, ship, stock
 ✓ the compiler rejects type errors
-✗ an order is confirmed and shipped  (tests/orders.test.qd:3)
-    tests/orders.test.qd:12: permission denied: carla cannot run Order.ship
+✗ an order is confirmed and shipped  (tests/orders.test.tr:3)
+    tests/orders.test.tr:12: permission denied: carla cannot run Order.ship
 ✓ a clerk cannot open orders for VIP customers
 
 3 passed, 1 failed
@@ -302,13 +302,13 @@ code is 0 when every test passes.
 With `--db`, every test gets a new database (a temporary SQLite file, or a new schema on
 PostgreSQL), statements load what they need from it as an API request would, and at the end
 the data is reloaded from the database, compared with the engine's, and verified
-(`quadra db verify`).
+(`typerule db verify`).
 
 ## Golden files for analyses
 
-The output of the analyses (`quadra trace`, metric fingerprints) is plain text and stable, so
+The output of the analyses (`typerule trace`, metric fingerprints) is plain text and stable, so
 it can be kept in a file and compared in continuous integration to notice any change in what
 a value depends on. The extended example keeps `tests/trace.expected`, the output of
-`quadra trace` for a few fields and of the metric fingerprints; the Quadra repository
-regenerates it with `UPDATE_GOLDEN=1 cargo test -p quadra-analysis --test golden`.
-`quadra test` itself does not read these files.
+`typerule trace` for a few fields and of the metric fingerprints; the TypeRule repository
+regenerates it with `UPDATE_GOLDEN=1 cargo test -p typerule-analysis --test golden`.
+`typerule test` itself does not read these files.

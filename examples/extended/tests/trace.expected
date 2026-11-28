@@ -1,13 +1,13 @@
-# Golden output of the analyses on this example (crates/quadra-analysis/tests/golden.rs).
-# Regenerate with: UPDATE_GOLDEN=1 cargo test -p quadra-analysis --test it golden
+# Golden output of the analyses on this example (crates/typerule-analysis/tests/golden.rs).
+# Regenerate with: UPDATE_GOLDEN=1 cargo test -p typerule-analysis --test it golden
 
-$ quadra trace Invoice.due
+$ typerule trace Invoice.due
 
-Invoice.due : (inferred)    formula · invoicing.qd:54
+Invoice.due : (inferred)    formula · invoicing.tr:54
   = total - paid
 
 Constraints
-  check due >= 0    invoicing.qd:61
+  check due >= 0    invoicing.tr:61
   frozen when state is not Draft  (this formula stays live)
 
 Depends on
@@ -34,26 +34,26 @@ Stored values underneath, and who writes them
       user, through forms and API
   Invoice.lines
       user, through forms and API
-      action PurchaseOrder.create_bill             invoicing.qd:174
-      action SalesOrder.create_invoice             invoicing.qd:153
+      action PurchaseOrder.create_bill             invoicing.tr:174
+      action SalesOrder.create_invoice             invoicing.tr:153
   InvoiceLine.discount
       user, through forms and API
-      action SalesOrder.create_invoice             invoicing.qd:154
+      action SalesOrder.create_invoice             invoicing.tr:154
   InvoiceLine.price
       user, through forms and API
-      action PurchaseOrder.create_bill             invoicing.qd:175
-      action SalesOrder.create_invoice             invoicing.qd:154
+      action PurchaseOrder.create_bill             invoicing.tr:175
+      action SalesOrder.create_invoice             invoicing.tr:154
   InvoiceLine.qty
       user, through forms and API
-      action PurchaseOrder.create_bill             invoicing.qd:175
-      action SalesOrder.create_invoice             invoicing.qd:154
+      action PurchaseOrder.create_bill             invoicing.tr:175
+      action SalesOrder.create_invoice             invoicing.tr:154
   InvoiceLine.tax
       user, through forms and API
-      action PurchaseOrder.create_bill             invoicing.qd:175
-      action SalesOrder.create_invoice             invoicing.qd:154
+      action PurchaseOrder.create_bill             invoicing.tr:175
+      action SalesOrder.create_invoice             invoicing.tr:154
   Payment.state
-      flow Draft → Posted by post                  invoicing.qd:227
-      flow Posted → Cancelled by cancel            invoicing.qd:228
+      flow Draft → Posted by post                  invoicing.tr:227
+      flow Posted → Cancelled by cancel            invoicing.tr:228
   PaymentAllocation.amount
       user, through forms and API
   PaymentAllocation.payment
@@ -65,9 +65,9 @@ Read by
   Invoice.payment_state
   metric receivables_subledger
 
-$ quadra trace SalesOrder.state
+$ typerule trace SalesOrder.state
 
-SalesOrder.state : enum(Draft, Sent, Confirmed, Locked, Cancelled)    stored field · sales.qd:26
+SalesOrder.state : enum(Draft, Sent, Confirmed, Locked, Cancelled)    stored field · sales.tr:26
   default Draft
 
 Constraints
@@ -75,17 +75,17 @@ Constraints
 
 Stored values underneath, and who writes them
   SalesOrder.state
-      flow Confirmed → Locked by lock              sales.qd:47
-      flow Draft | Sent | Confirmed → Cancelled by cancel sales.qd:48
-      flow Draft | Sent → Confirmed by confirm     sales.qd:46
-      flow Draft → Sent by send                    sales.qd:45
+      flow Confirmed → Locked by lock              sales.tr:47
+      flow Draft | Sent | Confirmed → Cancelled by cancel sales.tr:48
+      flow Draft | Sent → Confirmed by confirm     sales.tr:46
+      flow Draft → Sent by send                    sales.tr:45
 
 Read by
   SalesOrder.invoice_status
 
-$ quadra trace Product.on_hand
+$ typerule trace Product.on_hand
 
-Product.on_hand : Qty<uom>    formula · inventory.qd:107
+Product.on_hand : Qty<uom>    formula · inventory.tr:107
   = Stock.where(s => (s.product == self) and s.location.is_internal).sum(s => s.qty)
 
 Depends on
@@ -114,10 +114,10 @@ Stored values underneath, and who writes them
   LandedCost.company
       user, through forms and API
   LandedCost.state
-      flow Draft → Posted by post                  purchasing.qd:129
+      flow Draft → Posted by post                  purchasing.tr:129
   Location.kind
       user, through forms and API
-      post JournalEntry → GL                       inventory.qd:40
+      post JournalEntry → GL                       inventory.tr:40
   Product.uom
       user, through forms and API
   Stock.location
@@ -127,43 +127,43 @@ Stored values underneath, and who writes them
       user, through forms and API
   StockMove.dest
       user, through forms and API
-      action InventoryCount.apply                  inventory.qd:171
-      action ProductionOrder.confirm               manufacturing.qd:109
-      on PurchaseOrder enters Confirmed            purchasing.qd:98
-      on SalesOrder enters Confirmed               sales.qd:101
+      action InventoryCount.apply                  inventory.tr:171
+      action ProductionOrder.confirm               manufacturing.tr:109
+      on PurchaseOrder enters Confirmed            purchasing.tr:98
+      on SalesOrder enters Confirmed               sales.tr:101
   StockMove.lot
       user, through forms and API
-      action InventoryCount.apply                  inventory.qd:169
+      action InventoryCount.apply                  inventory.tr:169
   StockMove.product
       user, through forms and API
-      action InventoryCount.apply                  inventory.qd:169
-      action ProductionOrder.confirm               manufacturing.qd:108
-      on PurchaseOrder enters Confirmed            purchasing.qd:97
-      on SalesOrder enters Confirmed               sales.qd:100
+      action InventoryCount.apply                  inventory.tr:169
+      action ProductionOrder.confirm               manufacturing.tr:108
+      on PurchaseOrder enters Confirmed            purchasing.tr:97
+      on SalesOrder enters Confirmed               sales.tr:100
   StockMove.qty
       user, through forms and API
-      action InventoryCount.apply                  inventory.qd:169
-      action ProductionOrder.confirm               manufacturing.qd:108
-      on PurchaseOrder enters Confirmed            purchasing.qd:97
-      on SalesOrder enters Confirmed               sales.qd:100
+      action InventoryCount.apply                  inventory.tr:169
+      action ProductionOrder.confirm               manufacturing.tr:108
+      on PurchaseOrder enters Confirmed            purchasing.tr:97
+      on SalesOrder enters Confirmed               sales.tr:100
   StockMove.source
       user, through forms and API
-      action InventoryCount.apply                  inventory.qd:170
-      action ProductionOrder.confirm               manufacturing.qd:109
-      on PurchaseOrder enters Confirmed            purchasing.qd:98
-      on SalesOrder enters Confirmed               sales.qd:101
+      action InventoryCount.apply                  inventory.tr:170
+      action ProductionOrder.confirm               manufacturing.tr:109
+      on PurchaseOrder enters Confirmed            purchasing.tr:98
+      on SalesOrder enters Confirmed               sales.tr:101
   StockMove.state
-      flow Draft | Ready → Cancelled by cancel     inventory.qd:83
-      flow Draft | Ready → Done by done            inventory.qd:82
-      flow Draft → Ready by reserve                inventory.qd:81
+      flow Draft | Ready → Cancelled by cancel     inventory.tr:83
+      flow Draft | Ready → Done by done            inventory.tr:82
+      flow Draft → Ready by reserve                inventory.tr:81
   StockMove.unit_cost
       user, through forms and API
-      action ProductionOrder.finish                manufacturing.qd:122
-      on PurchaseOrder enters Confirmed            purchasing.qd:101
+      action ProductionOrder.finish                manufacturing.tr:122
+      on PurchaseOrder enters Confirmed            purchasing.tr:101
 
-$ quadra trace Product.avg_cost
+$ typerule trace Product.avg_cost
 
-Product.avg_cost : Exact<Price<company.currency, uom>>    formula · inventory.qd:112
+Product.avg_cost : Exact<Price<company.currency, uom>>    formula · inventory.tr:112
   = { (stock_value / stock_qty) if (stock_qty > 0) else standard_cost }
   per company
 
@@ -200,10 +200,10 @@ Stored values underneath, and who writes them
   LandedCost.company
       user, through forms and API
   LandedCost.state
-      flow Draft → Posted by post                  purchasing.qd:129
+      flow Draft → Posted by post                  purchasing.tr:129
   Location.kind
       user, through forms and API
-      post JournalEntry → GL                       inventory.qd:40
+      post JournalEntry → GL                       inventory.tr:40
   Product.standard_cost
       user, through forms and API
   Product.uom
@@ -217,44 +217,44 @@ Stored values underneath, and who writes them
       user, through forms and API
   StockMove.dest
       user, through forms and API
-      action InventoryCount.apply                  inventory.qd:171
-      action ProductionOrder.confirm               manufacturing.qd:109
-      on PurchaseOrder enters Confirmed            purchasing.qd:98
-      on SalesOrder enters Confirmed               sales.qd:101
+      action InventoryCount.apply                  inventory.tr:171
+      action ProductionOrder.confirm               manufacturing.tr:109
+      on PurchaseOrder enters Confirmed            purchasing.tr:98
+      on SalesOrder enters Confirmed               sales.tr:101
   StockMove.lot
       user, through forms and API
-      action InventoryCount.apply                  inventory.qd:169
+      action InventoryCount.apply                  inventory.tr:169
   StockMove.product
       user, through forms and API
-      action InventoryCount.apply                  inventory.qd:169
-      action ProductionOrder.confirm               manufacturing.qd:108
-      on PurchaseOrder enters Confirmed            purchasing.qd:97
-      on SalesOrder enters Confirmed               sales.qd:100
+      action InventoryCount.apply                  inventory.tr:169
+      action ProductionOrder.confirm               manufacturing.tr:108
+      on PurchaseOrder enters Confirmed            purchasing.tr:97
+      on SalesOrder enters Confirmed               sales.tr:100
   StockMove.qty
       user, through forms and API
-      action InventoryCount.apply                  inventory.qd:169
-      action ProductionOrder.confirm               manufacturing.qd:108
-      on PurchaseOrder enters Confirmed            purchasing.qd:97
-      on SalesOrder enters Confirmed               sales.qd:100
+      action InventoryCount.apply                  inventory.tr:169
+      action ProductionOrder.confirm               manufacturing.tr:108
+      on PurchaseOrder enters Confirmed            purchasing.tr:97
+      on SalesOrder enters Confirmed               sales.tr:100
   StockMove.source
       user, through forms and API
-      action InventoryCount.apply                  inventory.qd:170
-      action ProductionOrder.confirm               manufacturing.qd:109
-      on PurchaseOrder enters Confirmed            purchasing.qd:98
-      on SalesOrder enters Confirmed               sales.qd:101
+      action InventoryCount.apply                  inventory.tr:170
+      action ProductionOrder.confirm               manufacturing.tr:109
+      on PurchaseOrder enters Confirmed            purchasing.tr:98
+      on SalesOrder enters Confirmed               sales.tr:101
   StockMove.state
-      flow Draft | Ready → Cancelled by cancel     inventory.qd:83
-      flow Draft | Ready → Done by done            inventory.qd:82
-      flow Draft → Ready by reserve                inventory.qd:81
+      flow Draft | Ready → Cancelled by cancel     inventory.tr:83
+      flow Draft | Ready → Done by done            inventory.tr:82
+      flow Draft → Ready by reserve                inventory.tr:81
   StockMove.unit_cost
       user, through forms and API
-      action ProductionOrder.finish                manufacturing.qd:122
-      on PurchaseOrder enters Confirmed            purchasing.qd:101
+      action ProductionOrder.finish                manufacturing.tr:122
+      on PurchaseOrder enters Confirmed            purchasing.tr:101
 
 Read by
   Product.cost
 
-$ quadra certify (fingerprints)
+$ typerule certify (fingerprints)
 
 revenue                 sha256:14c221ff12831093  14 dependencies
 gross_margin            sha256:e69d077845c9d3c0  42 dependencies

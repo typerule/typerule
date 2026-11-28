@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The Quadra sandbox: a project in the browser. The files and their commits live in
+// The TypeRule sandbox: a project in the browser. The files and their commits live in
 // IndexedDB, the compiler and the engine run in WebAssembly, the database is a session
 // (a fixture + the statements typed in the console) replayed on the current code.
 import { acceptCompletion, completionStatus, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
@@ -11,8 +11,8 @@ import { basicSetup } from "codemirror";
 import { strToU8, zipSync } from "fflate";
 import { withBase } from "vitepress";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { quadra as q, type CheckResult, type Diagnostic, type EntityData, type Files, type SessionResult, type TestResult } from "./engine";
-import { quadra as quadraLanguage } from "./quadra";
+import { typerule as q, type CheckResult, type Diagnostic, type EntityData, type Files, type SessionResult, type TestResult } from "./engine";
+import { typerule as typeruleLanguage } from "./typerule";
 import { changes as diffFiles, newId, storage, type Workspace } from "./store";
 
 type Template = { name: string; title: string; files?: number };
@@ -22,8 +22,8 @@ const KEYWORDS =
     " ",
   );
 const BLANK: Files = {
-  "quadra.toml": '[project]\nname = "my-app"\n',
-  "main.qd": "# Your Quadra project. Start with an entity:\n\nentity Customer:\n    name: Text\n",
+  "typerule.toml": '[project]\nname = "my-app"\n',
+  "main.tr": "# Your TypeRule project. Start with an entity:\n\nentity Customer:\n    name: Text\n",
 };
 
 // ---- state ---------------------------------------------------------------------------------
@@ -55,7 +55,7 @@ const appOpen = ref(true);
 const appFrame = ref<HTMLIFrameElement | null>(null);
 const appFiles = ref<Files | null>(null);
 const appSavedAt = ref<Date | null>(null);
-const appWidth = ref(Number(globalThis.localStorage?.getItem("quadra.sandbox.app")) || 640);
+const appWidth = ref(Number(globalThis.localStorage?.getItem("typerule.sandbox.app")) || 640);
 const appUrl = withBase("/app/index.html?sandbox");
 const appStale = computed(() => !!ws.value && !!appFiles.value && JSON.stringify(appFiles.value) !== JSON.stringify(ws.value.files));
 const resizing = ref(false);
@@ -69,7 +69,7 @@ function dragApp(e: PointerEvent) {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     try {
-      localStorage.setItem("quadra.sandbox.app", String(appWidth.value));
+      localStorage.setItem("typerule.sandbox.app", String(appWidth.value));
     } catch {
       /* not remembered */
     }
@@ -79,7 +79,7 @@ function dragApp(e: PointerEvent) {
 }
 /** Tell the app to reload: new code (`save`) or new data (`data`). */
 function notifyApp(what: "save" | "data") {
-  appFrame.value?.contentWindow?.postMessage({ type: "quadra:deploy", sha: what }, location.origin);
+  appFrame.value?.contentWindow?.postMessage({ type: "typerule:deploy", sha: what }, location.origin);
 }
 /** ⌘S: the app runs this version of the code, if it compiles. */
 async function saveForApp() {
@@ -111,7 +111,7 @@ function whenReady(): Promise<void> {
 async function onAppMessage(e: MessageEvent) {
   if (e.origin !== location.origin || !appFrame.value || e.source !== appFrame.value.contentWindow) return;
   const m = e.data as { type?: string; id?: number; method?: string; path?: string; body?: unknown };
-  if (m?.type !== "quadra:request") return;
+  if (m?.type !== "typerule:request") return;
   // the app loads with the page and asks at once: its first requests wait for the engine and
   // the workspace, instead of going unanswered (the app stayed on "Loading…")
   await whenReady();
@@ -129,9 +129,9 @@ async function onAppMessage(e: MessageEvent) {
     scheduleSave();
     if (panel.value === "data") void runSession();
   }
-  (e.source as Window).postMessage({ type: "quadra:response", id: m.id, status: reply.status, body: reply.body }, location.origin);
+  (e.source as Window).postMessage({ type: "typerule:response", id: m.id, status: reply.status, body: reply.body }, location.origin);
 }
-const panelHeight = ref(Number(globalThis.localStorage?.getItem("quadra.sandbox.panel")) || 300);
+const panelHeight = ref(Number(globalThis.localStorage?.getItem("typerule.sandbox.panel")) || 300);
 function dragPanel(e: PointerEvent) {
   const start = e.clientY;
   const h0 = panelHeight.value;
@@ -140,7 +140,7 @@ function dragPanel(e: PointerEvent) {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
     try {
-      localStorage.setItem("quadra.sandbox.panel", String(panelHeight.value));
+      localStorage.setItem("typerule.sandbox.panel", String(panelHeight.value));
     } catch {
       /* not remembered */
     }
@@ -228,7 +228,7 @@ async function openWorkspace(name: string, file?: string) {
   tests.value = null;
   session.value = null;
   entity.value = null;
-  const first = file && w.files[file] !== undefined ? file : (Object.keys(w.files).find((p) => p.endsWith(".qd") && !p.startsWith("tests/")) ?? Object.keys(w.files)[0]);
+  const first = file && w.files[file] !== undefined ? file : (Object.keys(w.files).find((p) => p.endsWith(".tr") && !p.startsWith("tests/")) ?? Object.keys(w.files)[0]);
   tabs.value = first ? [first] : [];
   for (const p of Object.keys(w.files)) {
     const dir = p.split("/").slice(0, -1).join("/");
@@ -284,7 +284,7 @@ function completion(ctx: CompletionContext): Promise<CompletionResult | null> {
   const seen = new Set<string>();
   const options: { label: string; type: string }[] = [];
   for (const [p, text] of Object.entries(files.value)) {
-    if (!p.endsWith(".qd")) continue;
+    if (!p.endsWith(".tr")) continue;
     for (const m of text.matchAll(/\b(entity|record|trait|enum|fn|action|fixture|ledger)\s+([A-Za-z_]\w*)/g)) {
       if (!seen.has(m[2])) {
         seen.add(m[2]);
@@ -373,7 +373,7 @@ function makeState(path: string, text: string): EditorState {
       ),
       basicSetup,
       lintGutter(),
-      quadraLanguage(completion),
+      typeruleLanguage(completion),
       EditorView.updateListener.of((u) => {
         if (u.docChanged && ws.value) {
           ws.value.files[path] = u.state.doc.toString();
@@ -512,7 +512,7 @@ async function runConsole() {
     const r = await q.session(ws.value.files, ws.value.session.fixture, statements);
     if (r.failed_at === statements.length - 1) {
       // the new statement fails: it is not kept, the data stays as it was
-      consoleError.value = r.compile_error ? (r.diagnostics?.find((d) => d.path === "tests/__session__.qd")?.message ?? "Does not compile") : clean(r.error_message) || "Failed";
+      consoleError.value = r.compile_error ? (r.diagnostics?.find((d) => d.path === "tests/__session__.tr")?.message ?? "Does not compile") : clean(r.error_message) || "Failed";
       return;
     }
     ws.value.session.statements = statements;
@@ -546,7 +546,7 @@ function setFixture(f: string) {
 
 /** Messages of the session without its internal file name. */
 function clean(m: string | null | undefined): string {
-  return (m ?? "").replace(/tests\/__session__\.qd:\d+:\s*/g, "");
+  return (m ?? "").replace(/tests\/__session__\.tr:\d+:\s*/g, "");
 }
 
 function cellText(c: unknown): string {
@@ -591,8 +591,8 @@ function submitEdit() {
   if (!/^[\w./-]+$/.test(target) || target.includes("..")) return flash("Use letters, digits, - _ . and / in file names");
   if (ws.value.files[target] !== undefined && target !== e.path) return flash(`${target} already exists`);
   if (e.kind === "new") {
-    const name = target.endsWith(".qd") || target.includes(".") ? target : `${target}.qd`;
-    ws.value.files[name] = name.endsWith(".qd") ? `# ${name}\n\n` : "";
+    const name = target.endsWith(".tr") || target.includes(".") ? target : `${target}.tr`;
+    ws.value.files[name] = name.endsWith(".tr") ? `# ${name}\n\n` : "";
     scheduleSave();
     openFile(name);
   } else if (target !== e.path) {
@@ -616,13 +616,13 @@ function removeFile(path: string) {
   void runCheck();
 }
 
-/** The session as a fixture: `quadra db fixture sandbox` loads the same data locally. */
+/** The session as a fixture: `typerule db fixture sandbox` loads the same data locally. */
 function sessionFixture(): string | null {
   const s = ws.value?.session;
   if (!s || (!s.fixture && !s.statements.length)) return null;
   const [module, name] = s.fixture ? [s.fixture.slice(0, s.fixture.lastIndexOf(".")), s.fixture.slice(s.fixture.lastIndexOf(".") + 1)] : ["", ""];
   const body = s.statements.length ? s.statements.map((st) => st.split("\n").map((l) => `    ${l}`).join("\n")).join("\n") : "    let __sandbox = 0";
-  return `# The data you created in the Quadra sandbox: \`quadra db fixture sandbox\` loads it.\n${module ? `from ${module} import ${name}\n` : ""}\nfixture sandbox${name ? ` extends ${name}` : ""}:\n${body}\n`;
+  return `# The data you created in the TypeRule sandbox: \`typerule db fixture sandbox\` loads it.\n${module ? `from ${module} import ${name}\n` : ""}\nfixture sandbox${name ? ` extends ${name}` : ""}:\n${body}\n`;
 }
 
 function download() {
@@ -631,8 +631,8 @@ function download() {
   const out: Record<string, Uint8Array> = {};
   for (const [p, t] of Object.entries(ws.value.files)) out[`${root}/${p}`] = strToU8(t);
   const fx = sessionFixture();
-  if (fx) out[`${root}/tests/sandbox_data.qd`] = strToU8(fx);
-  out[`${root}/.gitignore`] = strToU8(".quadra/\n");
+  if (fx) out[`${root}/tests/sandbox_data.tr`] = strToU8(fx);
+  out[`${root}/.gitignore`] = strToU8(".typerule/\n");
   const blob = new Blob([zipSync(out, { level: 6 })], { type: "application/zip" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -705,7 +705,7 @@ const statusLabel = computed(() => ({ saved: "Saved in your browser", saving: "S
           <button title="New file" @click="startNew()">+</button>
         </div>
         <div v-if="editing?.kind === 'new'" class="sb-edit">
-          <input v-model="editing.value" placeholder="name.qd" autofocus @keydown.enter="submitEdit" @keydown.esc="editing = null" @blur="submitEdit" />
+          <input v-model="editing.value" placeholder="name.tr" autofocus @keydown.enter="submitEdit" @keydown.esc="editing = null" @blur="submitEdit" />
         </div>
         <div class="sb-tree">
           <template v-for="n in tree" :key="n.path">
@@ -720,7 +720,7 @@ const statusLabel = computed(() => ({ saved: "Saved in your browser", saving: "S
               @click="n.dir ? toggleDir(n.path) : openFile(n.path)"
               @dblclick="!n.dir && startRename(n.path)"
             >
-              <span class="sb-node-icon">{{ n.dir ? (openDirs.has(n.path) ? "▾" : "▸") : n.name.endsWith(".qd") ? "◆" : "·" }}</span>
+              <span class="sb-node-icon">{{ n.dir ? (openDirs.has(n.path) ? "▾" : "▸") : n.name.endsWith(".tr") ? "◆" : "·" }}</span>
               <span class="sb-node-name">{{ n.name }}</span>
               <span v-if="!n.dir && diags.some((d) => d.path === n.path && d.severity === 'error')" class="sb-node-err">●</span>
               <span v-if="!n.dir && pending[n.path]" class="sb-node-change">{{ pending[n.path] }}</span>
@@ -742,7 +742,7 @@ const statusLabel = computed(() => ({ saved: "Saved in your browser", saving: "S
         </div>
         <div class="sb-editor">
           <div ref="host" class="sb-cm" />
-          <div v-if="loadingEngine" class="sb-loading">Loading the Quadra engine…</div>
+          <div v-if="loadingEngine" class="sb-loading">Loading the TypeRule engine…</div>
         </div>
 
         <div class="sb-splitter" title="Drag to resize" @pointerdown.prevent="dragPanel" />
@@ -888,13 +888,13 @@ const statusLabel = computed(() => ({ saved: "Saved in your browser", saving: "S
     <div v-if="showRun" class="sb-modal" @click.self="showRun = false">
       <div class="sb-modal-card">
         <h3>Run it on your machine</h3>
-        <p>Unzip <b>{{ ws?.name }}.zip</b>, then with the <a :href="withBase('/guide/installation')">Quadra CLI</a>:</p>
+        <p>Unzip <b>{{ ws?.name }}.zip</b>, then with the <a :href="withBase('/guide/installation')">TypeRule CLI</a>:</p>
         <pre>cd {{ ws?.name }}
-quadra check
-quadra test
-quadra db init
-<template v-if="ws?.session.fixture || ws?.session.statements.length">quadra db fixture sandbox      # the data of your session
-</template>quadra serve --dev-login</pre>
+typerule check
+typerule test
+typerule db init
+<template v-if="ws?.session.fixture || ws?.session.statements.length">typerule db fixture sandbox      # the data of your session
+</template>typerule serve --dev-login</pre>
         <p class="sb-muted">Then open the web app on <code>http://localhost:8080</code>.</p>
         <button class="sb-btn" @click="showRun = false">Got it</button>
       </div>

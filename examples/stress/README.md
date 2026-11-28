@@ -1,6 +1,6 @@
 # Stress test
 
-A model made to measure Quadra on millions of rows, with every feature that makes large data
+A model made to measure TypeRule on millions of rows, with every feature that makes large data
 hard on purpose:
 
 ```text
@@ -18,18 +18,18 @@ Category ← Category (a tree) ← Product                   Customer.tags: {Tag
 | Many-to-many and its inverse | `Customer.tags` / `Tag.customers`, `Region.team: {User}` |
 | Frozen documents | a cancelled `Order` (and its lines) is frozen |
 | Row permissions through relations | `Salesperson` reads orders where `customer.salesperson == me or customer.region.manager == me`, customers through the region's team; `Logistics` reads shipments where `line.order.customer.region.logistics == me` (4 relations); lines and shipments follow their order |
-| Queries over whole entities | `Region.review` in `campaigns.qd` (an action with `Customer.where`, `Order.count`, `.sum`, `.sort_by(…).first()`, a loop over `Order.where(…)`), `Campaign`'s check with `Order.count(…)` |
+| Queries over whole entities | `Region.review` in `campaigns.tr` (an action with `Customer.where`, `Order.count`, `.sum`, `.sort_by(…).first()`, a loop over `Order.where(…)`), `Campaign`'s check with `Order.count(…)` |
 | `deny` through relations, hidden fields | the orders, customers and shipments of a `locked` region (edits, and a `Controller` with `read *` does not read its orders); `Customer.credit_limit`, `Product.cost` hidden from salespeople |
 
 ```bash
-quadra test examples/stress                      # the features, on a small world
-quadra bench gen --scale small --out /tmp/stress # ~100 000 rows as CSV files
-quadra db init examples/stress --url sqlite:/tmp/stress.db
-quadra db import /tmp/stress examples/stress --url sqlite:/tmp/stress.db
-quadra bench run examples/stress --url sqlite:/tmp/stress.db --scale small --json small.json
+typerule test examples/stress                      # the features, on a small world
+typerule bench gen --scale small --out /tmp/stress # ~100 000 rows as CSV files
+typerule db init examples/stress --url sqlite:/tmp/stress.db
+typerule db import /tmp/stress examples/stress --url sqlite:/tmp/stress.db
+typerule bench run examples/stress --url sqlite:/tmp/stress.db --scale small --json small.json
 ```
 
-`apps/sales-cockpit.json` is an app (a dashboard) to import with `quadra db views import
+`apps/sales-cockpit.json` is an app (a dashboard) to import with `typerule db views import
 examples/stress/apps/sales-cockpit.json examples/stress --url …` (owner `admin`, shared with
 everyone): filters on region, period and state, KPIs, the monthly revenue, the top customers,
 the board of orders with buttons confirming or cancelling the selected one, a form creating an

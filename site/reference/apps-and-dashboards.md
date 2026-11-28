@@ -76,7 +76,7 @@ A cell holds a **value** or a **formula**:
 | Typed | Is |
 |---|---|
 | `42`, `3.5`, `-2` | a number (whole numbers are `Int`) |
-| `5.40 EUR`, `3 pcs`, `1.50 EUR/pcs`, `8 h` | an amount, a quantity, a price, a duration — as Quadra literals |
+| `5.40 EUR`, `3 pcs`, `1.50 EUR/pcs`, `8 h` | an amount, a quantity, a price, a duration — as TypeRule literals |
 | `10%` | a percent |
 | `2026-11-21`, `2026-11-21 09:30` | a date, a date-time |
 | `true`, `false` | yes or no |
@@ -93,7 +93,7 @@ undo and redo.
 
 ## Formulas
 
-A formula is a Quadra [expression](/reference/expressions) — the same language, checked by the
+A formula is a TypeRule [expression](/reference/expressions) — the same language, checked by the
 same checker, translated to SQL by the same translator as the code — with **cell references**:
 
 | Reference | Is |
@@ -107,7 +107,7 @@ same checker, translated to SQL by the same translator as the code — with **ce
 A name the model defines wins over a cell: if an enum has a variant `Q1`, `Q1` is the variant
 and `$Q$1` the cell.
 
-```quadra
+```typerule
 =A1 * 2
 =B2:B20.sum()
 =B2:B20.avg()
@@ -145,7 +145,7 @@ A formula that is exactly one call of a metric shows a **certified** mark: its d
 **Spill.** A formula whose value is a list fills the cells below it, and a list of tuples (or
 of lists) the cells to the right too, as Excel's dynamic arrays do:
 
-```quadra
+```typerule
 =Order.where(o => o.state is Confirmed).sort_by(o => o.date).last(100).map(o => (o.number, o.customer.name, o.total))
 =Order.group_by(o => o.customer.region).map(g => (g.key.name, g.items.count(), g.items.sum(o => o.total)))
 ```
@@ -289,7 +289,7 @@ The data is an expression giving a list — its first column the labels, the oth
 (named by the tuple's names) — or a range of a spreadsheet of the page (first row: the series'
 names, first column: the labels), followed as the sheet computes:
 
-```quadra
+```typerule
 Order.where(o => o.state in {Confirmed, Shipped})
     .group_by(o => o.date.start_of_month())
     .map(g => (month: g.key, revenue: g.items.sum(o => o.total)))
@@ -332,7 +332,7 @@ says who and what, and lets you reload theirs or apply yours again on top.
 
 ### Example: the Sales cockpit
 
-`examples/stress/apps/sales-cockpit.json` is an app to import (`quadra db views import
+`examples/stress/apps/sales-cockpit.json` is an app to import (`typerule db views import
 examples/stress/apps/sales-cockpit.json examples/stress --url …`, shared with everyone):
 filters on region, period and state; KPIs (revenue against the previous period with a
 sparkline, orders, open orders, the average order against a target); the monthly revenue; the
@@ -349,17 +349,17 @@ are set: what you may not read is not in it. A chart's menu exports its data (la
 series), a KPI's its value, its comparison and its sparkline's points. Every sheet, with its name; numbers as numbers, dates as dates, amounts as numbers with
 their currency in the number format; bold, italic, colors, fills, borders, alignment, number
 formats, merged cells, widths, heights, frozen panes. A formula is exported as its value, with
-its Quadra text in a note of the cell.
+its TypeRule text in a note of the cell.
 
 ## Where apps are kept
 
 An app can also be a file of the project, checked with the code and deployed with it: see
 [Interface files](/reference/interfaces).
 
-Apps are kept with the saved views (`_quadra_views`, `kind = "app"`; folders `kind =
+Apps are kept with the saved views (`_typerule_views`, `kind = "app"`; folders `kind =
 "folder"`, the folder of each in `parent_id`), with the same history, sharing and soft delete,
-and move between databases with them, the tree included (`quadra db views export|import`,
-[CLI](/reference/cli#quadra-db-views): folders are found again by name in their place, the
+and move between databases with them, the tree included (`typerule db views export|import`,
+[CLI](/reference/cli#typerule-db-views): folders are found again by name in their place, the
 missing ones made). The HTTP API is
 [`/v1/views`](/reference/http-api#views-and-teams) with `kind: "app"` or `kind: "folder"`,
 [`POST /v1/eval`](/reference/http-api#apps-and-formulas) and the export.

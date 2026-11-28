@@ -1,6 +1,6 @@
 # Step 8: Tests
 
-<SandboxLink project="tutorial-08" file="tests/fixtures.qd" />
+<SandboxLink project="tutorial-08" file="tests/fixtures.tr" />
 
 **Goal:** you've been writing tests since step 1. Now the suite is big enough to deserve some
 structure: shared test data, control over time, tests for what must fail, and tests for what
@@ -19,9 +19,9 @@ must not even compile.
 
 A `fixture` is a named block of setup code. It runs as **one transaction**, so its records can
 refer to each other freely. After `use shop`, the test sees every `let` of the fixture as a
-local name. Fixtures live in `tests/fixtures.qd`:
+local name. Fixtures live in `tests/fixtures.tr`:
 
-```quadra
+```typerule
 # Shared test data. A fixture runs as ONE transaction, so its records can refer to each other.
 # After `use shop`, a test sees every `let` below as a local name: mug, beans, anna…
 
@@ -59,7 +59,7 @@ fixture shop_with_orders extends shop:
 
 A test file imports the fixtures it uses:
 
-```quadra
+```typerule
 from tests.fixtures import shop, shop_with_orders
 
 
@@ -74,10 +74,10 @@ test "an order's life: draft, confirmed, shipped":
     # …
 ```
 
-The tests of steps 6 and 7 (`tests/orders.test.qd`, `tests/invoices.test.qd`) now `use` the
+The tests of steps 6 and 7 (`tests/orders.test.tr`, `tests/invoices.test.tr`) now `use` the
 fixtures instead of creating their products and customers, and are much shorter:
 
-```quadra
+```typerule
 test "a confirmed order is frozen":
     use shop_with_orders
     expect order.total == 187.92 EUR
@@ -93,7 +93,7 @@ test "a confirmed order is frozen":
     expect next.total == 74.88 EUR
 ```
 
-The same fixtures can also fill a development database: `quadra db fixture shop` (step 11).
+The same fixtures can also fill a development database: `typerule db fixture shop` (step 11).
 
 ## The toolbox
 
@@ -113,7 +113,7 @@ The same fixtures can also fill a development database: `quadra db fixture shop`
 `expect_error` checks the message, and the failed statement is rolled back, so you can check
 that nothing changed:
 
-```quadra
+```typerule
 test "actions refuse what the flow doesn't allow":
     use shop
     let empty = Order(customer=anna)
@@ -124,9 +124,9 @@ test "actions refuse what the flow doesn't allow":
 
 ### Code that must not compile
 
-`tests/compiler.test.qd` documents design decisions the compiler enforces:
+`tests/compiler.test.tr` documents design decisions the compiler enforces:
 
-```quadra
+```typerule
 # Mistakes the compiler catches before any data is touched.
 # `patch` (tests only) replaces a definition, to show what would happen if we wrote it that way.
 
@@ -160,8 +160,8 @@ shipping. The first test records why `shipping` reads `subtotal`.
 you what the compiler actually said:
 
 ```text
-✗ a match on a state must handle every state  (tests/compiler.test.qd:12)
-    tests/compiler.test.qd:13: expected a compile error containing "missing Shipped", got: non-exhaustive match: missing Cancelled
+✗ a match on a state must handle every state  (tests/compiler.test.tr:12)
+    tests/compiler.test.tr:13: expected a compile error containing "missing Shipped", got: non-exhaustive match: missing Cancelled
 ```
 
 ### Where did this come from?
@@ -169,7 +169,7 @@ you what the compiler actually said:
 Every record knows its cause — the action, the test statement or the API request that
 created it, and the user:
 
-```quadra
+```typerule
 test "why: every record knows where it comes from":
     use shop_with_orders
     let inv = order.create_invoice()
@@ -181,13 +181,13 @@ test "why: every record knows where it comes from":
 ```text
 Invoice Invoice#37 created
   because Order.create_invoice  (system, 2026-11-02 09:00)
-  because test statement at tests/orders.test.qd:86  (system, 2026-11-02 09:00)
+  because test statement at tests/orders.test.tr:86  (system, 2026-11-02 09:00)
 ```
 
 ## Running tests
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -207,7 +207,7 @@ quadra test
 Run only the tests whose name contains a text:
 
 ```bash
-quadra test --filter invoice
+typerule test --filter invoice
 ```
 
 ```text
@@ -222,7 +222,7 @@ Run them **on a real database**: each test gets a fresh SQLite database; at the 
 database is reloaded and verified against the engine (history, tables and formula columns):
 
 ```bash
-quadra test --db sqlite --filter invoice
+typerule test --db sqlite --filter invoice
 ```
 
 ```text
@@ -251,6 +251,6 @@ database: sqlite (a fresh database per test, reloaded and verified at the end)
 - Fixtures share setup data, can extend each other, and also load demo databases.
 - `clock` makes time deterministic; `expect_error` and `expect_compile_error` test what must
   fail; `patch` tests designs you rejected.
-- `quadra test --filter` selects tests; `--db` runs them on SQLite or PostgreSQL.
+- `typerule test --filter` selects tests; `--db` runs them on SQLite or PostgreSQL.
 
 [Next: permissions →](./09-permissions)

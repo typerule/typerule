@@ -6,7 +6,7 @@ export type Commit = { id: string; message: string; at: string; files: Files };
 export type Session = { fixture: string; statements: string[] };
 export type Workspace = { name: string; title: string; template: string; files: Files; commits: Commit[]; session: Session; updated: string };
 
-const DB = "quadra-sandbox";
+const DB = "typerule-sandbox";
 const STORE = "workspaces";
 
 function open(): Promise<IDBDatabase> {

@@ -3,7 +3,7 @@ layout: home
 title: The business programming language
 
 hero:
-  name: Quadra
+  name: TypeRule
   text: The business programming language
   tagline: '<strong>Readable. Provable. Traceable.</strong><br>A programming language that turns a few files of business rules into a complete ERP system.'
   actions:
@@ -44,11 +44,11 @@ features:
 
 ## Write what your business is. Everything else follows.
 
-<p class="q-lead">A Quadra project is a handful of <code>.qd</code> files. From them the platform derives the database, the API, the app and the audit trail.</p>
+<p class="q-lead">A TypeRule project is a handful of <code>.tr</code> files. From them the platform derives the database, the API, the app and the audit trail.</p>
 
 <div class="q-split">
 
-```quadra
+```typerule
 entity Product:
     name: Text
     price: Money<EUR>
@@ -85,7 +85,7 @@ role Clerk:
 
 ## What a framework can't give you
 
-<p class="q-lead">A framework runs your business logic. Quadra understands it, so it can explain it, check it and certify it. Every example below is real output.</p>
+<p class="q-lead">A framework runs your business logic. TypeRule understands it, so it can explain it, check it and certify it. Every example below is real output.</p>
 
 <div class="q-proofs">
 
@@ -100,9 +100,9 @@ What a value depends on, down to the stored fields, and every place that can wri
 </div>
 <div class="q-proof__code">
 
-<pre class="q-term q-term--tree"><span class="c">$ quadra trace Customer.open_total</span>
+<pre class="q-term q-term--tree"><span class="c">$ typerule trace Customer.open_total</span>
 
-<span class="n">Customer.open_total</span> : (inferred)    <span class="s">formula</span> <span class="d">· main.qd:10</span><span class="q-b">1</span>
+<span class="n">Customer.open_total</span> : (inferred)    <span class="s">formula</span> <span class="d">· main.tr:10</span><span class="q-b">1</span>
   = <span class="f">orders.where(o =&gt; o.state is Confirmed).sum(o =&gt; o.total)</span>
 
 <span class="h">Depends on</span><span class="q-b">2</span>
@@ -117,7 +117,7 @@ What a value depends on, down to the stored fields, and every place that can wri
 
 <span class="h">Stored values underneath, and who writes them</span><span class="q-b">3</span>
   <span class="n">Order.state</span>
-      <span class="u">flow Draft → Confirmed by confirm</span>            <span class="d">main.qd:26</span>
+      <span class="u">flow Draft → Confirmed by confirm</span>            <span class="d">main.tr:26</span>
   <span class="n">Product.price</span>
       <span class="u">user, through forms and API</span>
   …</pre>
@@ -142,7 +142,7 @@ The compiler knows the path from a product's price to a customer's open total. A
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 entity Customer:
     orders: [Order] via customer
     open_total = orders.where(o => o.state is Confirmed).sum(o => o.total)
@@ -175,7 +175,7 @@ Every write carries its cause. A purchase order created by a reaction can tell y
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 on ReorderRule becomes to_order > 0 as r converges:
     let po = PurchaseOrder.find(p => p.vendor == r.vendor and p.state is Draft)
              ?? PurchaseOrder(vendor=r.vendor, warehouse=r.warehouse, notes="Automatic reorder")
@@ -209,7 +209,7 @@ Confirmed orders freeze. The compiler finds the values that must keep moving, li
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 entity Order:
     lines: [OrderLine]
     invoices: [Invoice] via order
@@ -243,7 +243,7 @@ Migrations are code, and they run first on a copy of the live data. If the data 
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 migration customs:
     reason: "Customs codes are required for shipping outside the EU"
 
@@ -265,7 +265,7 @@ migration customs:
         Product.count(p => p.hs_code.is_provisional) < 2
 ```
 
-<pre class="q-term q-term--tree"><span class="c">$ quadra db migrate --dry-run</span>
+<pre class="q-term q-term--tree"><span class="c">$ typerule db migrate --dry-run</span>
   <span class="h">migration customs</span>
     <span class="s">rename</span> <span class="n">Product.product_kind → Product.type</span>: 3 values <span class="d">(the history keeps the old name)</span><span class="q-b">1</span>
     <span class="s">convert</span> <span class="n">Product.type</span>: 3 values
@@ -297,7 +297,7 @@ Rules are expressions over the model. The grid, the API, the actions and the rea
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 role Salesperson is Employee:
     read, create, edit SalesOrder where o => o.salesperson == me
     run SalesOrder.send, SalesOrder.confirm where o => o.salesperson == me
@@ -328,7 +328,7 @@ A certified metric is bound to the fingerprint of everything it depends on. Chan
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 metric revenue(company: Company, period: DateRange) -> Money<company.currency>:
     label: "Net revenue"
     owner: "Finance"
@@ -337,7 +337,7 @@ metric revenue(company: Company, period: DateRange) -> Money<company.currency>:
         .sum(i => convert(i.untaxed * i.sign, to=company.currency, rate=i.rate).round())
 ```
 
-<pre class="q-term"><span class="c">$ quadra check</span>
+<pre class="q-term"><span class="c">$ typerule check</span>
 <span class="e">error</span>: the definition of <span class="x">`revenue`</span><span class="q-b">1</span> changed since it was certified by <span class="u">m.bianchi (CFO) on 2026-11-21</span><span class="q-b">2</span>
 <span class="e">error</span>: the definition of <span class="x">`gross_margin`</span> changed since it was certified by <span class="u">m.bianchi (CFO) on 2026-11-21</span>
 <span class="e">error</span>: the definition of <span class="x">`dso`</span> changed since it was certified by <span class="u">l.verdi (Tesoreria) on 2026-11-21</span>
@@ -347,7 +347,7 @@ metric revenue(company: Company, period: DateRange) -> Money<company.currency>:
 <ol class="q-notes">
   <li><span class="q-b">1</span><span>The metric whose meaning changed. Its own formula is untouched: something it depends on changed in another module.</span></li>
   <li><span class="q-b">2</span><span>Who signed the old definition, and when.</span></li>
-  <li><span class="q-b">3</span><span>The build stops until someone signs again with <code>quadra certify</code>.</span></li>
+  <li><span class="q-b">3</span><span>The build stops until someone signs again with <code>typerule certify</code>.</span></li>
 </ol>
 
 </div>
@@ -364,7 +364,7 @@ Currencies and units are types, rounding is explicit, formulas can't depend on t
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 entity Order:
     lines: [OrderLine]
     state: enum(Draft, Confirmed, Shipped, Archived) default Draft
@@ -426,7 +426,7 @@ entity OrderLine:
 
 ## Try it now. Nothing to install.
 
-<p class="q-lead" style="margin: 0 auto 18px">The sandbox runs the compiler, the engine and the web app in your browser. Edit the code, watch the app change, run the tests, then download the project and run it with <code>quadra dev</code>.</p>
+<p class="q-lead" style="margin: 0 auto 18px">The sandbox runs the compiler, the engine and the web app in your browser. Edit the code, watch the app change, run the tests, then download the project and run it with <code>typerule dev</code>.</p>
 
 <SandboxLink project="welcome" label="Open the Sandbox" />
 

@@ -15,9 +15,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$ROOT/.pgdata"
-PORT="${QUADRA_PG_PORT:-54329}"
+PORT="${TYPERULE_PG_PORT:-54329}"
 USER_NAME="$(id -un)"
-URL="postgres://$USER_NAME@localhost:$PORT/quadra"
+URL="postgres://$USER_NAME@localhost:$PORT/typerule"
 
 find_bin() {
     for dir in "${PG_BIN:-}" /opt/homebrew/bin /usr/local/bin /usr/lib/postgresql/*/bin; do
@@ -51,8 +51,8 @@ start() {
     if ! running; then
         "$BIN/pg_ctl" -D "$DATA" -l "$DATA/server.log" -w start >/dev/null
     fi
-    if ! "$BIN/psql" -h localhost -p "$PORT" -U "$USER_NAME" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'quadra'" | grep -q 1; then
-        "$BIN/createdb" -h localhost -p "$PORT" -U "$USER_NAME" quadra
+    if ! "$BIN/psql" -h localhost -p "$PORT" -U "$USER_NAME" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'typerule'" | grep -q 1; then
+        "$BIN/createdb" -h localhost -p "$PORT" -U "$USER_NAME" typerule
     fi
     echo "$URL"
 }
@@ -74,14 +74,14 @@ case "${1:-}" in
     test)
         start >/dev/null
         trap stop EXIT
-        QUADRA="${QUADRA:-$ROOT/target/debug/quadra}"
+        TYPERULE="${TYPERULE:-$ROOT/target/debug/typerule}"
         status=0
         # same tests through cargo: SQLite and PostgreSQL must write the same hash chain
-        (cd "$ROOT" && QUADRA_TEST_PG="$URL" cargo test -q -p quadra-store) || status=1
+        (cd "$ROOT" && TYPERULE_TEST_PG="$URL" cargo test -q -p typerule-store) || status=1
         for example in "$ROOT"/examples/*/; do
             for db in sqlite "$URL"; do
                 echo "── $(basename "$example") on ${db%%:*}"
-                "$QUADRA" test "$example" --db "$db" || status=1
+                "$TYPERULE" test "$example" --db "$db" || status=1
             done
         done
         exit $status

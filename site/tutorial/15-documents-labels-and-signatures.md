@@ -9,18 +9,18 @@
   the back office.
 
 ::: warning Do this on your own machine
-The PDF engine and the signatures run in the server and in `quadra test` on your machine
+The PDF engine and the signatures run in the server and in `typerule test` on your machine
 ([Installation](/guide/installation)). The Sandbox does not include them: it would be ten times
 larger. Labels work in the Sandbox too.
 :::
 
 ## A document
 
-Documents are written in **`.qdp` files** (Quadra print), beside the code. A document is a
+Documents are written in **`.trp` files** (TypeRule print), beside the code. A document is a
 function of its parameters, and its body is a list of elements, one per line:
 
-```quadra
-# documents/invoice.qdp: the invoice as the customer receives it.
+```typerule
+# documents/invoice.trp: the invoice as the customer receives it.
 
 from invoices import Invoice
 
@@ -64,16 +64,16 @@ document InvoicePdf(inv: Invoice):
   a long invoice it goes on to the next page with its header repeated.
 - `totals:` lines up label and amount on the right.
 - Lengths are millimetres (`margin 18`), sizes points (`size 16`).
-- Every value is shown as everywhere in Quadra: `81.00 EUR`, `5 kg`, `18.00 EUR/kg`.
+- Every value is shown as everywhere in TypeRule: `81.00 EUR`, `5 kg`, `18.00 EUR/kg`.
 
 It is **checked with the model**. Rename `Invoice.subtotal` and the document is an error at
-its line, in `quadra check` and in the editor, long before a customer gets an invoice with a
+its line, in `typerule check` and in the editor, long before a customer gets an invoice with a
 blank in it. The same goes for an element that does not exist, an option an element does not
 take, or a `table` without `as`.
 
 `render(InvoicePdf(inv))` makes the PDF:
 
-```quadra
+```typerule
 test "an invoice renders":
     use demo
     let inv = cafe.orders.flat_map(o => o.invoices).first() ?? fail "no invoice"
@@ -97,23 +97,23 @@ This is the invoice of the demo data:
 A posted invoice must not change, and neither may what the customer received. Give it a
 field for its document:
 
-```quadra{4}
+```typerule{4}
 entity Invoice:
     # …
     state: enum(Draft, Posted, Cancelled) default Draft
     pdf: File?                              # the invoice as sent, once posted
 ```
 
-and in `documents/invoice.qdp`:
+and in `documents/invoice.trp`:
 
-```quadra
+```typerule
 # Once posted, the invoice is rendered and kept: the same bytes for as long as it exists.
 attach InvoicePdf to Invoice.pdf signed "company" when state is Posted
 ```
 
 After each commit, every invoice that is posted and has no `pdf` yet is rendered, from
 the data as it is then, and signed. The bytes are kept once in the store of files (the folder
-`.quadra/files`, or a bucket: [Files](/reference/types#files)), by their hash, and the field gets `sha256:<hash>`, in a transaction of its own (`attach:InvoicePdf
+`.typerule/files`, or a bucket: [Files](/reference/types#files)), by their hash, and the field gets `sha256:<hash>`, in a transaction of its own (`attach:InvoicePdf
 Invoice#45`). The render runs after the commit, never inside it, so posting an invoice is not
 slowed down. If the server stops in between, nothing is lost: the next pass finds the same
 invoices.
@@ -124,12 +124,12 @@ sent keep the PDF they were sent with, with its hash.
 ## Signed by the company
 
 The certificate is a secret: a `.p12` file, in base64, and its password. They are in
-`quadra.toml` as **secret variables** of a **signer**:
+`typerule.toml` as **secret variables** of a **signer**:
 
 ```toml
 [vars]
 SIGN_P12 = { secret = true, description = "the company's signing certificate (.p12, base64)", test = "MIIN…" }
-SIGN_PASSWORD = { secret = true, test = "quadra-test" }
+SIGN_PASSWORD = { secret = true, test = "typerule-test" }
 
 # The company's signature, for invoices sent and files to the tax authority.
 [signers.company]
@@ -142,7 +142,7 @@ location = "Milano"
 The `test` values are a certificate made for tests, never the real one. Tests sign with
 it, and at the test's clock, so a signed invoice is the same bytes in every run:
 
-```quadra
+```typerule
 test "a posted invoice keeps its PDF":
     use demo
     let inv = cafe.orders.flat_map(o => o.invoices).first() ?? fail "no invoice"
@@ -150,7 +150,7 @@ test "a posted invoice keeps its PDF":
 ```
 
 On your server, the real values go in the environment (`SIGN_P12=$(base64 -w0 <
-company.p12)`) or in `quadra cloud env set SIGN_P12`.
+company.p12)`) or in `typerule cloud env set SIGN_P12`.
 
 `sign` is PAdES, the signature of PDFs. For the files of the tax authority there are
 `p7m(…)` (CAdES, the `.xml.p7m` of FatturaPA) and `xades(…)`; for the bank, `pgp_sign` and
@@ -159,9 +159,9 @@ company.p12)`) or in `quadra cloud env set SIGN_P12`.
 ## By email
 
 An outbound builds the email from the event, after the commit: the place to render and attach
-the invoice. `mailing.qd`:
+the invoice. `mailing.tr`:
 
-```quadra
+```typerule
 # Each invoice posted goes to the customer by email, the PDF attached and signed.
 
 from invoices import Invoice
@@ -193,8 +193,8 @@ outbound InvoiceEmail via mail as e:
 A **label** has a size in millimetres and the resolution of its printer, and its elements are
 placed, `x` and `y` from the top left:
 
-```quadra
-# documents/label.qdp: the label on each parcel, for the thermal printer in the back office.
+```typerule
+# documents/label.trp: the label on each parcel, for the thermal printer in the back office.
 
 from orders import Order
 
@@ -217,7 +217,7 @@ label ParcelLabel(o: Order) width 100 height 150 dpi 203:
 The same label gives a PDF (`render`) for a laser printer, and **ZPL** (`zpl`) for Zebra and
 compatible thermal printers, in dots at the label's `dpi`:
 
-```quadra
+```typerule
 test "a parcel label, as PDF and as ZPL":
     use shop
     let o = Order(customer=anna, lines=[OrderLine(product=mug, qty=2 pcs)])
@@ -248,8 +248,8 @@ url = "tcp://192.168.1.50:9100"
 location = "agent:backoffice"
 ```
 
-```quadra
-# printing.qd: a shipped order's label goes to the thermal printer in the back office.
+```typerule
+# printing.tr: a shipped order's label goes to the thermal printer in the back office.
 
 from orders import Order
 from documents.label import ParcelLabel
@@ -272,7 +272,7 @@ like any connection that does not answer. A printer of the office's system takes
 ## Run it
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -284,8 +284,8 @@ Start the server with the demo data, and the two posted invoices get their PDF w
 second:
 
 ```bash
-quadra db init && quadra db fixture demo
-quadra serve --dev-login
+typerule db init && typerule db fixture demo
+typerule serve --dev-login
 ```
 
 ```text
@@ -325,12 +325,12 @@ itself is valid.) As `sam`, the clerk, who may not read invoices:
 
 ## Recap
 
-- Documents and labels are written in `.qdp` files, checked with the model, and rendered by
+- Documents and labels are written in `.trp` files, checked with the model, and rendered by
   the server: `render(…)` gives a PDF, `zpl(…)` a label for thermal printers.
 - The same data gives the same bytes: a document is identified by its hash.
 - `attach … to Entity.field when …` renders after the commit and keeps the document with the
   record, once, signed if you say so.
-- Certificates and keys are signers of `quadra.toml`, from secret variables: `sign`, `p7m`,
+- Certificates and keys are signers of `typerule.toml`, from secret variables: `sign`, `p7m`,
   `xades`, `pgp_sign`, `pgp_encrypt`.
 - In outbound blocks, documents go out attached to emails, written as files, or printed
   (`kind = "printer"`, `print(…)`).

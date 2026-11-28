@@ -21,7 +21,7 @@ relations, `temporary` entities, `seed`, `const`, functions and events.
 
 ## `entity`
 
-```quadra
+```typerule
 entity Customer:
     name: Text unique
     email: Email?
@@ -81,7 +81,7 @@ history endpoint of the API for the past values).
 
 Lists (`[T]`) and sets (`{T}`) are never required: an absent collection is empty.
 
-```quadra
+```typerule
 entity OrderLine:
     order: Order parent
     product: Product
@@ -130,7 +130,7 @@ transaction ends, for example ``Product.hs_code = 1: does not satisfy its `where
 Modifiers that do not fit on one line can go on the following lines, indented, together
 with the `default` or the `=`:
 
-```quadra
+```typerule
 vendor: Partner? where v => v.as_vendor != none
     required when route is Buy
     default product.suppliers.sort_by(s => s.lead_time).first()?.vendor
@@ -141,7 +141,7 @@ vendor: Partner? where v => v.as_vendor != none
 A field marked `per company` holds a separate value for each company. In its type and its
 formula, `company` is the company whose value is computed.
 
-```quadra
+```typerule
 extend Product:
     list_price: Price<company.currency, uom> per company
     stock_qty: Qty<uom> per company =
@@ -162,7 +162,7 @@ A `File` field holds a file the users upload (or a document of the app, [`attach
 a `[File]` holds several. Its type says which files it takes, and `max` how large
 ([Types](/reference/types#files)):
 
-```quadra
+```typerule
 entity Expense:
     title: Text
     receipt: File<pdf, image>? max 10 MB
@@ -170,7 +170,7 @@ entity Expense:
 ```
 
 The bytes are never in the database nor in its log: they are in the store of files
-(`.quadra/files` of the project, or the bucket of [`[files]`](/reference/projects-and-modules#files)),
+(`.typerule/files` of the project, or the bucket of [`[files]`](/reference/projects-and-modules#files)),
 and the field holds their SHA-256 (`sha256:<hex>`). A file goes in in three steps, the bytes
 going straight from the browser to the store:
 
@@ -214,7 +214,7 @@ owner (or one of the owner's traits). Use `via` to name it explicitly.
 A list of child records can be given when the parent is created; their back-reference is set
 automatically:
 
-```quadra
+```typerule
 let o = Order(customer=anna, lines=[OrderLine(product=pen, qty=4 pcs)])
 expect o.lines.single().order == o
 ```
@@ -242,7 +242,7 @@ csv(sep=";"):`, with `at "…"` on its fields. See
 A record is a value with named parts and no identity of its own: two equal addresses are
 the same address. It is stored inside the entity that holds it.
 
-```quadra
+```typerule
 record Address:
     street: Text
     city: Text
@@ -255,7 +255,7 @@ entity Partner:
     delivery_addresses: [Address]
 ```
 
-```quadra
+```typerule
 let p = Partner(name="Rossi Spa",
                 address=Address(street="Via Roma 1", city="Milano", zip="20100", country=it))
 expect p.address.city == "Milano"
@@ -263,7 +263,7 @@ expect p.address.city == "Milano"
 
 In the field types of a record, `owner` is the record or entity that holds it:
 
-```quadra
+```typerule
 record CustomerRole:
     credit_limit: Money<owner.currency>?     # the currency of the Partner holding the role
 ```
@@ -272,7 +272,7 @@ The rules written inside a `record` (`where`, `required when`, `check`, `warn`) 
 when the record that holds it is saved, also for each element of a list of records and for
 records inside records; a `warn` goes to the holding record:
 
-```quadra
+```typerule
 record PostalAddress:
     street: Text
     zip: Text where z => z.len() == 5
@@ -289,7 +289,7 @@ PostalAddress.zip = 1: does not satisfy its `where`
 A trait declares fields (and their defaults) that several entities share. An entity that
 implements a trait has its fields as if declared in the entity.
 
-```quadra
+```typerule
 trait Document:
     company: Company default current.company
     number: Code?
@@ -304,7 +304,7 @@ A trait is also a type: a field of type `Document` can refer to any entity that 
 it, and in the database the reference is a real foreign key. Test which entity it is with
 `is` and take it apart with `match`:
 
-```quadra
+```typerule
 origin: Document?
 check origin is not SalesLine or direction is Out, "A sales line on a vendor bill"
 
@@ -326,7 +326,7 @@ number)` lets an invoice and an order have the same number.
 `extend` adds members to an entity declared elsewhere, typically in a lower module (or in the
 standard library). The members behave as if they had been written in the entity.
 
-```quadra
+```typerule
 extend Company:
     vat_number: VatNumber unique
     po_approval_limit: Money<currency>?
@@ -355,7 +355,7 @@ the standard library (`std.org`): use `extend Company:` ``.
 
 ## `enum`
 
-```quadra
+```typerule
 enum ProductType: Storable, Consumable, Service
 
 enum AccountType:
@@ -371,7 +371,7 @@ enum PriceTarget:
 An enum can also be written inline, as the type of a field. This is the usual way to declare
 the states of a document:
 
-```quadra
+```typerule
 state: enum(Draft, Confirmed, Done, Cancelled) default Draft
 ```
 
@@ -382,7 +382,7 @@ error: `` `Archived` is not a value of enum(Draft, Confirmed, Done, Cancelled) `
 Test a value with `is` and `in`, or take it apart with [`match`](/reference/expressions#match),
 which must cover every variant:
 
-```quadra
+```typerule
 specificity: Int = match target:
     OneProduct(_) => 3
     InCategory(_) => 2
@@ -398,7 +398,7 @@ arguments to a variant without data (`` `AllProducts` has no fields ``) are comp
 
 An entity name called with named arguments creates a record:
 
-```quadra
+```typerule
 let anna = Customer(name="Anna Bianchi")
 let o = Order(customer=anna, lines=[OrderLine(product=pen, qty=4 pcs, discount=10%)])
 ```
@@ -418,7 +418,7 @@ the given values. It does not copy formulas, the state of a flow (it restarts fr
 default), the field `number`, or fields that are `unique` on their own. Lines (children
 whose back-reference is `parent`) are copied too.
 
-```quadra
+```typerule
 let credit = inv.copy(kind=CustomerCredit, reverses=inv, date=today(), notes=reason)
 ```
 
@@ -428,7 +428,7 @@ invoice, an order, a payment keep their place in the history. An entity whose re
 go, the pages of a website, the sessions of a login, says `deletable`, and may keep a trash
 first ([Retention and erasure](/reference/retention#deleting-records-deletable)):
 
-```quadra
+```typerule
 entity Page:
     deletable, trash 30 days
     history last 10
@@ -442,7 +442,7 @@ A `temporary entity` is a staging table for a [migration](/reference/migrations-
 its records exist only while the migration runs and are removed before it commits. With
 `load from`, its records are read from a CSV file (path relative to the project root).
 
-```quadra
+```typerule
 temporary entity CustomsCode:
     product_code: Text
     code: Code where c => c.len() == 8
@@ -468,9 +468,9 @@ B,35069100
 ## `seed`
 
 A `seed:` block creates reference data. Seeds run once, in the first transaction of a new
-database (`quadra db init`), and before every test.
+database (`typerule db init`), and before every test.
 
-```quadra
+```typerule
 seed:
     Location(name="Suppliers", kind=Supplier)
     Location(name="Customers", kind=Customer)
@@ -481,7 +481,7 @@ exist (see [Types](/reference/types#where-currencies-and-units-come-from)).
 
 ## `const`
 
-```quadra
+```typerule
 const STANDARD_VAT: Percent = 22%
 ```
 
@@ -489,7 +489,7 @@ A constant has an optional type and a value, evaluated where it is used.
 
 ## Functions
 
-```quadra
+```typerule
 fn price_for(product: Product, pricelist: Pricelist?, qty: Qty, on: Date) -> Exact<Price>:
     if pricelist == none:
         return product.list_price
@@ -503,7 +503,7 @@ fn price_for(product: Product, pricelist: Pricelist?, qty: Qty, on: Date) -> Exa
 | `fn name(p, …) -> R:` | inside a block (reaction, test) | A local function; it sees the variables of the block. |
 | `builtin fn name(…) -> R` | standard library | Implemented by the engine (`next_number`). |
 
-```quadra
+```typerule
 entity PaymentTermLine:
     term: PaymentTerm parent
     days: Duration default 0 days
@@ -518,7 +518,7 @@ Arguments are positional or named (`exchange_rate(USD, EUR, on=today())`). A `Mo
 parameter without a currency carries its own: the result type can refer to it, and at the
 call site it becomes the currency of the argument.
 
-```quadra
+```typerule
 fn split(amount: Money, start: Date) -> [(due: Date, amount: Money<amount.currency>)]:
     return lines
         .allocate(amount, by=l => l.percent)
@@ -527,7 +527,7 @@ fn split(amount: Money, start: Date) -> [(due: Date, amount: Money<amount.curren
 
 ## Events
 
-```quadra
+```typerule
 event SendEmail(to: Email, template: Text, document: Document)
 ```
 
@@ -539,7 +539,7 @@ a reaction; see [Flows and actions](/reference/flows-and-actions#events).
 `view` and `report` declarations are parsed and their names are checked, but the web client
 does not draw them yet; the grammar is in `docs/GRAMMAR.md`.
 
-```quadra
+```typerule
 view SalesOrderForm(o: SalesOrder):
     header: o.number, o.customer, o.date, o.state
     table o.lines as l: l.product, l.qty, l.price, l.subtotal

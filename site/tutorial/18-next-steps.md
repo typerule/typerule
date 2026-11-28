@@ -1,6 +1,6 @@
 # Next steps
 
-<SandboxLink project="tutorial-14" file="orders.qd" label="Open the finished shop" />
+<SandboxLink project="tutorial-14" file="orders.tr" label="Open the finished shop" />
 
 You've built a small but complete business application: a catalog with prices per unit,
 customers with credit limits, orders with a life cycle, invoices and payments that follow
@@ -13,7 +13,7 @@ Here is where to go from here.
 
 ## Read a bigger model
 
-The repository's `examples/extended` folder is a full ERP written in Quadra — partners,
+The repository's `examples/extended` folder is a full ERP written in TypeRule — partners,
 products and price lists, multi-currency sales and purchasing, deliveries and receipts with
 lots, manufacturing with multi-level bills of materials, double-entry accounting with a
 general ledger, exchange differences, reorder planning, certified metrics and audit controls.
@@ -37,14 +37,14 @@ the basics:
 - **Recursion on data**: category paths and bills of materials with `closure(…)`, made safe by
   a `check` that the tree has no cycles.
 - **Metrics and controls**: `metric revenue(company, period) -> Money<…>` with fingerprints
-  recorded by `quadra certify` in `metrics.lock`, so a changed definition doesn't go unnoticed.
+  recorded by `typerule certify` in `metrics.lock`, so a changed definition doesn't go unnoticed.
 - **Views and reports**: `view SalesOrderForm(o: SalesOrder)` and `report SalesAnalysis`.
 
 ## Go deeper in the reference
 
 - [Reference](/reference/) — every construct of the language, the standard library, the CLI,
   the HTTP API and how storage works.
-- `quadra trace Entity.field` on any value you don't understand.
+- `typerule trace Entity.field` on any value you don't understand.
 - The editor extension's hover shows the **unified view** of an entity, with every `extend`
   from every module.
 
@@ -59,7 +59,7 @@ the basics:
    a `ReorderRule` that proposes a purchase when `available` falls below a minimum.
 4. **A general ledger**: a `GL` ledger with `check per (source): g => g.sum(r => r.amount) == 0`
    (double entry), posted by invoices and payments.
-5. **PostgreSQL**: `quadra test --db postgres://…` and `quadra db init --url postgres://…` —
+5. **PostgreSQL**: `typerule test --db postgres://…` and `typerule db init --url postgres://…` —
    the same model, the same history, the same hashes.
 
 Happy modelling — and may your books always balance.

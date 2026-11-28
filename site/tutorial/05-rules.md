@@ -1,6 +1,6 @@
 # Step 5: Rules
 
-<SandboxLink project="tutorial-05" file="customers.qd" />
+<SandboxLink project="tutorial-05" file="customers.tr" />
 
 **Goal:** make bad data impossible. A business customer must have a VAT number, and only one
 customer may have it; discounts have limits; an order cannot be delivered before it is
@@ -9,7 +9,7 @@ limit, we want to *know* — without blocking the clerk yet.
 
 ## Rules are part of the model
 
-A rule in Quadra is not code that someone has to remember to call. It is declared next to the
+A rule in TypeRule is not code that someone has to remember to call. It is declared next to the
 data, and the engine enforces it **at every commit**, whatever made the change: a form, the
 API, an action, a test, a migration. If a rule fails, the whole transaction is rolled back.
 
@@ -27,9 +27,9 @@ value (`where n => n.len() >= 2`).
 
 ## The code
 
-`customers.qd`:
+`customers.tr`:
 
-```quadra{10-13,16-17,22-23}
+```typerule{10-13,16-17,22-23}
 # The people we sell to.
 
 record Address:
@@ -55,20 +55,20 @@ entity Customer:
     check referred_by != self, "A customer cannot refer themselves"
 ```
 
-In `catalog.qd`, VAT can only be one of the Italian rates, and a supplier needs at least a day:
+In `catalog.tr`, VAT can only be one of the Italian rates, and a supplier needs at least a day:
 
-```quadra
+```typerule
     vat: Percent where v => v in {4%, 10%, 22%} default 22%
 ```
 
-```quadra
+```typerule
     lead_time: Duration where >= 1 day default 7 days
 ```
 
-In `orders.qd`, a delivery date with a sensible default, a check, a warning, and rules on the
+In `orders.tr`, a delivery date with a sensible default, a check, a warning, and rules on the
 lines:
 
-```quadra{4,19-20,26,28,33}
+```typerule{4,19-20,26,28,33}
 entity Order:
     customer: Customer
     date: Date default today()
@@ -117,9 +117,9 @@ immediately adds the warning to that order.
 
 ## Tests
 
-`tests/rules.test.qd`:
+`tests/rules.test.tr`:
 
-```quadra
+```typerule
 test "required when and conditional unique":
     expect_error "Customer.vat_number is required":
         Customer(name="Caffè Centrale", kind=Business)
@@ -168,7 +168,7 @@ test "one line per product":
 error containing `text`. The failed statement is rolled back, so the test can go on.
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text

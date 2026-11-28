@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The home's hero: the code is written a line at a time, `quadra dev` runs in the terminal, and
-// Quadra Studio slides up out of it with the app those lines describe: the orders, a check that
+// The home's hero: the code is written a line at a time, `typerule dev` runs in the terminal, and
+// TypeRule Studio slides up out of it with the app those lines describe: the orders, a check that
 // refuses a bad amount, a flow that confirms an order. The code (12 lines) compiles and its story
 // is a passing test: keep it so. Off screen it pauses; with
 // reduced motion it shows the end.
@@ -22,7 +22,7 @@ const SOURCE = [
   "    flow state:",
   "        Draft -> Confirmed by confirm",
 ].join("\n");
-const COMMAND = "quadra dev";
+const COMMAND = "typerule dev";
 const ORDERS: Row[] = [
   { customer: "Rossi Srl", amount: "1,200.00 €", state: "Draft" },
   { customer: "Bianchi SpA", amount: "850.00 €", state: "Confirmed" },
@@ -80,7 +80,7 @@ async function run() {
     await sleep(450);
     term.ready = true;
     await sleep(700);
-    // Quadra Studio, out of the command
+    // TypeRule Studio, out of the command
     studio.open = true;
     await sleep(650);
     for (const r of ORDERS) {
@@ -142,21 +142,21 @@ onBeforeUnmount(() => { alive = false; io?.disconnect(); });
 </script>
 
 <template>
-  <div ref="root" class="q-live" role="img" aria-label="Quadra code being written, then quadra dev, then Quadra Studio with the app it builds">
+  <div ref="root" class="q-live" role="img" aria-label="TypeRule code being written, then typerule dev, then TypeRule Studio with the app it builds">
     <div class="q-live__stage">
       <div class="q-live__editor" :class="{ away: studio.open }">
         <div class="q-live__bar">
-          <span class="q-live__file">orders.qd</span>
+          <span class="q-live__file">orders.tr</span>
           <span class="q-live__count">{{ lines.length }} {{ lines.length === 1 ? "line" : "lines" }}</span>
         </div>
         <pre class="q-live__code"><code><template v-for="(l, i) in lines" :key="i"><span v-html="l" /><span v-if="i === lines.length - 1 && !term.shown" class="q-live__caret" :class="{ typing }" />{{ i < lines.length - 1 ? "\n" : "" }}</template></code></pre>
       </div>
 
       <div class="q-live__studio" :class="{ open: studio.open }" aria-hidden="true">
-        <div class="q-live__appbar"><span class="q-live__url">127.0.0.1:8080</span><span class="q-live__live">Quadra Studio</span></div>
+        <div class="q-live__appbar"><span class="q-live__url">127.0.0.1:8080</span><span class="q-live__live">TypeRule Studio</span></div>
         <div class="q-live__body">
           <nav class="q-live__nav">
-            <div class="q-live__brand"><svg viewBox="0 0 64 64" width="12" height="12"><rect x="4" y="4" width="26" height="26" rx="6" fill="#171717" /><rect x="34" y="4" width="26" height="26" rx="6" fill="#e5e5e5" /><rect x="4" y="34" width="26" height="26" rx="6" fill="#e5e5e5" /><rect x="34" y="34" width="26" height="26" rx="6" fill="#fde047" /></svg>Quadra</div>
+            <div class="q-live__brand"><svg viewBox="0 0 64 64" width="12" height="12"><rect x="4" y="4" width="26" height="26" rx="6" fill="#171717" /><rect x="34" y="4" width="26" height="26" rx="6" fill="#e5e5e5" /><rect x="4" y="34" width="26" height="26" rx="6" fill="#e5e5e5" /><rect x="34" y="34" width="26" height="26" rx="6" fill="#fde047" /></svg>TypeRule</div>
             <div class="q-live__find">Find…</div>
             <div class="q-live__group">ORDERS</div>
             <div class="q-live__item">Customer</div>
@@ -185,7 +185,7 @@ onBeforeUnmount(() => { alive = false; io?.disconnect(); });
     </div>
 
     <div class="q-live__term" :class="{ shown: term.shown }">
-      <span class="p">$</span> <b>{{ term.command }}</b><span v-if="term.shown && !term.ready" class="q-live__caret" :class="{ typing: term.typing }" /><span v-if="term.ready" class="q-rise"><span class="ok">  ✓</span> Quadra Studio on <u>http://127.0.0.1:8080</u></span>
+      <span class="p">$</span> <b>{{ term.command }}</b><span v-if="term.shown && !term.ready" class="q-live__caret" :class="{ typing: term.typing }" /><span v-if="term.ready" class="q-rise"><span class="ok">  ✓</span> TypeRule Studio on <u>http://127.0.0.1:8080</u></span>
     </div>
 
   </div>
@@ -224,7 +224,7 @@ onBeforeUnmount(() => { alive = false; io?.disconnect(); });
 .q-live__term .ok { color: var(--q-ok); font-weight: 700; }
 .q-live__term u { text-decoration-color: var(--q-line-strong); text-underline-offset: 3px; }
 
-/* Quadra Studio (a light app in both themes) */
+/* TypeRule Studio (a light app in both themes) */
 .q-live__studio { position: absolute; inset: 10px 12px 12px; display: flex; flex-direction: column; border-radius: 6px; overflow: hidden; background: #fff; color: #262626; border: 1px solid #ececec; font-family: var(--vp-font-family-base); font-size: 12px; transform: translateY(calc(100% + 16px)); transition: transform 0.65s cubic-bezier(0.3, 0.7, 0.2, 1); }
 .dark .q-live__studio { border-color: transparent; }
 .q-live__studio.open { transform: none; }

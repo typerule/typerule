@@ -1,9 +1,9 @@
 {
-  "name": "quadra",
-  "displayName": "Quadra",
-  "description": "Quadra language support: syntax highlighting, diagnostics, go to definition, hover, references, rename, completion, outline; interface files (.qdi) checked with the code.",
+  "name": "typerule",
+  "displayName": "TypeRule",
+  "description": "TypeRule language support: syntax highlighting, diagnostics, go to definition, hover, references, rename, completion, outline; interface files (.tri) checked with the code.",
   "version": "0.4.0",
-  "publisher": "quadra-lang",
+  "publisher": "typerule-lang",
   "private": true,
   "engines": {
     "vscode": "^1.82.0"
@@ -13,70 +13,70 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:quadra",
-    "onLanguage:qdi"
+    "onLanguage:typerule",
+    "onLanguage:tri"
   ],
   "contributes": {
     "languages": [
       {
-        "id": "quadra",
+        "id": "typerule",
         "aliases": [
-          "Quadra",
-          "quadra"
+          "TypeRule",
+          "typerule"
         ],
         "extensions": [
-          ".qd",
-          ".qdp"
+          ".tr",
+          ".trp"
         ],
         "configuration": "./language-configuration.json"
       },
       {
-        "id": "qdi",
+        "id": "tri",
         "aliases": [
-          "Quadra interface",
-          "qdi"
+          "TypeRule interface",
+          "tri"
         ],
         "extensions": [
-          ".qdi"
+          ".tri"
         ],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
       {
-        "language": "quadra",
-        "scopeName": "source.quadra",
-        "path": "./syntaxes/quadra.tmLanguage.json"
+        "language": "typerule",
+        "scopeName": "source.typerule",
+        "path": "./syntaxes/typerule.tmLanguage.json"
       },
       {
-        "language": "qdi",
-        "scopeName": "source.qdi",
-        "path": "./syntaxes/qdi.tmLanguage.json"
+        "language": "tri",
+        "scopeName": "source.tri",
+        "path": "./syntaxes/tri.tmLanguage.json"
       }
     ],
     "semanticTokenScopes": [
       {
-        "language": "quadra",
+        "language": "typerule",
         "scopes": {
           "typeParameter": [
-            "support.constant.unit.quadra"
+            "support.constant.unit.typerule"
           ],
           "property.readonly": [
-            "variable.other.property.formula.quadra"
+            "variable.other.property.formula.typerule"
           ],
           "enumMember": [
-            "constant.other.variant.quadra"
+            "constant.other.variant.typerule"
           ]
         }
       }
     ],
     "configuration": {
-      "title": "Quadra",
+      "title": "TypeRule",
       "properties": {
-        "quadra.serverPath": {
+        "typerule.serverPath": {
           "type": "string",
           "default": "",
-          "description": "Path to the `quadra` binary. Empty: use target/release or target/debug of the open workspace, then `quadra` on PATH."
+          "description": "Path to the `typerule` binary. Empty: use target/release or target/debug of the open workspace, then `typerule` on PATH."
         }
       }
     }

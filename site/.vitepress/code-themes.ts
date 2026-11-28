@@ -24,7 +24,7 @@ function theme(name: string, type: "light" | "dark", p: Palette) {
   };
 }
 
-export const quadraLight = theme("quadra-light", "light", {
+export const typeruleLight = theme("typerule-light", "light", {
   bg: "#f5f5f5",
   fg: "#262626",
   kw: "#171717",
@@ -36,7 +36,7 @@ export const quadraLight = theme("quadra-light", "light", {
   punct: "#8a8a8a",
 });
 
-export const quadraDark = theme("quadra-dark", "dark", {
+export const typeruleDark = theme("typerule-dark", "dark", {
   bg: "#1c1d20",
   fg: "#d4d4d4",
   kw: "#fde047",

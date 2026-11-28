@@ -1,7 +1,7 @@
 ---
 layout: home
 title: Safe by Design
-description: Why a language is safer than a framework. The checks Quadra makes on the data, the states, the rules and the automations of a business system, with real examples.
+description: Why a language is safer than a framework. The checks TypeRule makes on the data, the states, the rules and the automations of a business system, with real examples.
 pageClass: q-v2 q-safe-page
 ---
 
@@ -11,9 +11,9 @@ pageClass: q-v2 q-safe-page
 
 # Why a language is safer than a framework
 
-<p class="q-lead">A framework runs your code and trusts it. Quadra understands the whole model: the data, the states, the rules and the automations. So it can tell you when the logic is wrong, not only the syntax, before a single record is saved.</p>
+<p class="q-lead">A framework runs your code and trusts it. TypeRule understands the whole model: the data, the states, the rules and the automations. So it can tell you when the logic is wrong, not only the syntax, before a single record is saved.</p>
 
-<p class="q-lead">Business systems break in the same places: amounts in the wrong currency, state machines with dead ends, automations that set off other automations, and nobody able to say why a number is what it is. Here is what Quadra does about each of them. The messages on this page come from the Quadra tools.</p>
+<p class="q-lead">Business systems break in the same places: amounts in the wrong currency, state machines with dead ends, automations that set off other automations, and nobody able to say why a number is what it is. Here is what TypeRule does about each of them. The messages on this page come from the TypeRule tools.</p>
 
 </div>
 
@@ -23,7 +23,7 @@ pageClass: q-v2 q-safe-page
 
 ## Fewer lines, fewer places for a bug to hide
 
-<p class="q-lead">A general-purpose framework makes you spell out <em>how</em>: tables, migrations, serializers, validation, status checks, locking, audit tables. Quadra is made for one job, so you write only <em>what</em>: the data, the rules and the flow. The whole order system on the home page is 39 lines.</p>
+<p class="q-lead">A general-purpose framework makes you spell out <em>how</em>: tables, migrations, serializers, validation, status checks, locking, audit tables. TypeRule is made for one job, so you write only <em>what</em>: the data, the rules and the flow. The whole order system on the home page is 39 lines.</p>
 
 <div class="q-proofs">
 
@@ -33,18 +33,18 @@ pageClass: q-v2 q-safe-page
 
 ### Ship an order
 
-On the right, shipping an order: first in Quadra, then in a typical web framework.
+On the right, shipping an order: first in TypeRule, then in a typical web framework.
 
 The framework version is not badly written. It has to say everything: lock the rows, check the status, check the stock, write the audit log by hand, save each field. Every one of those lines is a place where a bug can hide, and every reviewer has to read them all.
 
-In Quadra the flow says when `ship` may run, the type of `stock` says it can't go below zero, the transaction and the history come with every action. What is left is the business.
+In TypeRule the flow says when `ship` may run, the type of `stock` says it can't go below zero, the transaction and the history come with every action. What is left is the business.
 
 </div>
 <div class="q-proof__code">
 
-<div class="q-label">Quadra · 7 lines</div>
+<div class="q-label">TypeRule · 7 lines</div>
 
-```quadra
+```typerule
 stock: Int where >= 0
 
 state: enum(Draft, Confirmed, Shipped) default Draft
@@ -106,7 +106,7 @@ Less code also means less for an AI assistant to write, and less for you to chec
 </div>
 <div class="q-proof__code">
 
-| | Framework + ORM + SQL | Quadra |
+| | Framework + ORM + SQL | TypeRule |
 |---|---|---|
 | Schema | migrations, ORM classes, API serializers, forms, kept in sync by hand | one model: tables, API and screens are derived |
 | Derived values | computed in code, cached, sometimes stale | formulas, always current |
@@ -129,7 +129,7 @@ Less code also means less for an AI assistant to write, and less for you to chec
 
 ## The compiler reads the whole model
 
-<p class="q-lead">These mistakes are shown in the editor as you type, on every save in <code>quadra dev</code>, by <code>quadra check</code> and before every deploy. Nothing runs until they are fixed.</p>
+<p class="q-lead">These mistakes are shown in the editor as you type, on every save in <code>typerule dev</code>, by <code>typerule check</code> and before every deploy. Nothing runs until they are fixed.</p>
 
 <div class="q-proofs">
 
@@ -141,12 +141,12 @@ Less code also means less for an AI assistant to write, and less for you to chec
 
 In a framework a price is a decimal: nothing stops you from adding euros to dollars, or kilos to pieces, and the mistake surfaces in a report weeks later.
 
-In Quadra, `Money<EUR>`, `Qty<kg>` and `Price<EUR, kg>` are types. Adding two currencies, comparing an amount with a plain number or forgetting to round is an error at its line.
+In TypeRule, `Money<EUR>`, `Qty<kg>` and `Price<EUR, kg>` are types. Adding two currencies, comparing an amount with a plain number or forgetting to round is an error at its line.
 
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 entity Product:
     price: Money<EUR>
     list_usd: Money<USD>
@@ -170,12 +170,12 @@ entity Product:
 
 ERP state machines grow one status at a time. A status gets added, nothing ever leads to it, and it sits in every dropdown and every report for years.
 
-In Quadra a flow is declared, not coded, so the compiler can see all of it: a state that no transition can reach is flagged.
+In TypeRule a flow is declared, not coded, so the compiler can see all of it: a state that no transition can reach is flagged.
 
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 entity Order:
     state: enum(Draft, Confirmed, Shipped, Cancelled) default Draft
 
@@ -197,12 +197,12 @@ entity Order:
 
 In most systems the status is just a column, and any piece of code can write `status = 'shipped'`, skipping the checks that shipping should run.
 
-In Quadra a state changes only through the actions of its flow. Writing the field directly is an error, wherever it is written.
+In TypeRule a state changes only through the actions of its flow. Writing the field directly is an error, wherever it is written.
 
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 action ship:
     for l in lines:
         l.product.stock = l.product.stock - l.qty
@@ -227,7 +227,7 @@ A `match` on a state must cover every state. Add one, and every place that forgo
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 label: Text = match state:
     Draft => "to confirm"
     Confirmed => "to ship"
@@ -246,12 +246,12 @@ label: Text = match state:
 
 The real trouble in an ERP is often not one rule, but rules that set off other rules: a stock change triggers a reorder, which changes the stock again, and so on.
 
-Quadra knows what every automation writes and what its condition reads. One that can trigger itself again is refused, until you declare that it converges. At run time, automations that keep changing each other stop the transaction after 20 rounds, and nothing is saved.
+TypeRule knows what every automation writes and what its condition reads. One that can trigger itself again is refused, until you declare that it converges. At run time, automations that keep changing each other stop the transaction after 20 rounds, and nothing is saved.
 
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 on Product becomes stock < 5 as p:
     p.stock = p.stock + 1
 ```
@@ -269,12 +269,12 @@ on Product becomes stock < 5 as p:
 
 A discount that depends on the total, which depends on the discount: in a spreadsheet it is a circular reference warning that people learn to ignore.
 
-Quadra finds the cycle, names every step of it and says how to break it.
+TypeRule finds the cycle, names every step of it and says how to break it.
 
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 revenue = lines.sum(l => l.amount) + discount
 discount = revenue * 0.1
 ```
@@ -309,7 +309,7 @@ An order can't be shipped before it is confirmed: not from the app, not from the
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 let o = Order(customer=anna, lines=[OrderLine(product=pump, qty=2)])
 o.ship()
 ```
@@ -330,7 +330,7 @@ Every action runs in one transaction, together with everything it sets off. If o
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 test "an order below cost is not confirmed":
     let pump = Product(name="Pump", cost=20.00 EUR, price=15.00 EUR, stock=10)
     let o = Order(customer=anna, lines=[OrderLine(product=pump, qty=2)])
@@ -339,7 +339,7 @@ test "an order below cost is not confirmed":
     expect o.state is Draft
 ```
 
-<pre class="q-term"><span class="c">$ quadra test</span>
+<pre class="q-term"><span class="c">$ typerule test</span>
 <span class="ok">✓</span> an order below cost is not confirmed
 
 <span class="ok">1 passed, 0 failed</span></pre>
@@ -358,7 +358,7 @@ Once an order is confirmed, it is a fact. `frozen when` makes it read-only, and 
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 entity Order:
     state: enum(Draft, Confirmed, Shipped) default Draft
     frozen when state is not Draft
@@ -394,7 +394,7 @@ Every write records its cause: the user, the action, the automation, the API req
 </div>
 <div class="q-proof__code">
 
-```quadra
+```typerule
 why(pump)
 ```
 
@@ -410,13 +410,13 @@ why(pump)
 
 ### What does it depend on?
 
-Before you change a field, see everything a number is made of, and who writes each piece underneath. `quadra trace` answers it for any value.
+Before you change a field, see everything a number is made of, and who writes each piece underneath. `typerule trace` answers it for any value.
 
 </div>
 <div class="q-proof__code">
 
-<pre class="q-term q-term--tree"><span class="c">$ quadra trace Order.margin</span>
-<span class="h">Order.margin</span>    formula · main.qd:18
+<pre class="q-term q-term--tree"><span class="c">$ typerule trace Order.margin</span>
+<span class="h">Order.margin</span>    formula · main.tr:18
   = lines.sum(l => l.margin)
 
 <span class="h">Depends on</span>
@@ -445,7 +445,7 @@ Every value written to every field is kept, in order, in a log chained by hashes
 </div>
 <div class="q-proof__code">
 
-<pre class="q-term"><span class="c">$ quadra db verify</span>
+<pre class="q-term"><span class="c">$ typerule db verify</span>
 <span class="ok">✓ hash chain intact, tables match the history (26 records)</span></pre>
 
 </div>
@@ -457,19 +457,19 @@ Every value written to every field is kept, in order, in a log chained by hashes
 
 ### Try it first, take it back after
 
-A change to many records at once is written in Quadra, with a reason and an approval. It runs first as a preview on the real data, checking every rule, and it can be reverted with one command.
+A change to many records at once is written in TypeRule, with a reason and an approval. It runs first as a preview on the real data, checking every rule, and it can be reverted with one command.
 
 </div>
 <div class="q-proof__code">
 
-<pre class="q-term"><span class="c">$ quadra change preview raise_prices</span>
+<pre class="q-term"><span class="c">$ typerule change preview raise_prices</span>
 raise_prices: Price list 2027: +10%
   approval: a Manager
   <span class="f">~</span> Product#24.list_price: 1.00 EUR → <span class="ok">1.10 EUR</span>
   <span class="f">~</span> Product#25.list_price: 2.50 EUR → <span class="ok">2.75 EUR</span>
 <span class="ok">✓ preview: constraints and expectations hold; nothing written</span>
 
-<span class="c">$ quadra change revert raise_prices --approved-by lucia</span></pre>
+<span class="c">$ typerule change revert raise_prices --approved-by lucia</span></pre>
 
 </div>
 </div>
@@ -482,7 +482,7 @@ raise_prices: Price list 2027: +10%
 
 ## See it for yourself
 
-<p class="q-lead">Break a rule on purpose in the sandbox, and watch Quadra catch it.</p>
+<p class="q-lead">Break a rule on purpose in the sandbox, and watch TypeRule catch it.</p>
 
 <SandboxLink project="welcome" label="Open the Sandbox" />
 

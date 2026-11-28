@@ -27,8 +27,8 @@ git commit -s
 which adds a line like `Signed-off-by: Your Name <you@example.com>` to the message. No other
 agreement is needed.
 
-## Quadra Studio
+## TypeRule Studio
 
-The web interface (`quadra dev`, `quadra serve`) is not in this repository: a build from these
+The web interface (`typerule dev`, `typerule serve`) is not in this repository: a build from these
 sources serves the API and shows a page that points to the official binaries, which contain
-it. Point `QUADRA_WEB_DIST` at a built studio to embed one.
+it. Point `TYPERULE_WEB_DIST` at a built studio to embed one.

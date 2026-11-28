@@ -1,14 +1,14 @@
-# Quadra for VS Code and Cursor
+# TypeRule for VS Code and Cursor
 
-- Syntax highlighting (TextMate grammar) for `.qd` files
-- Language server (`quadra lsp`): diagnostics while typing, go to definition, hover with the
+- Syntax highlighting (TextMate grammar) for `.tr` files
+- Language server (`typerule lsp`): diagnostics while typing, go to definition, hover with the
   unified view of an entity (own members, `extend`s from other modules, traits), outline,
   semantic colouring (entities, variants, stored fields, formulas, actions, units)
-- Interface files (`interfaces/**/*.qdi`: apps and saved views): highlighting, and the same
-  language server: they are checked with the code (a field renamed in a `.qd` file is an
-  error in the `.qdi` files that use it, at once), completion of options, entities, fields
-  and `@parameters`, hover, go to definition, find references and rename across `.qd` and
-  `.qdi`
+- Interface files (`interfaces/**/*.tri`: apps and saved views): highlighting, and the same
+  language server: they are checked with the code (a field renamed in a `.tr` file is an
+  error in the `.tri` files that use it, at once), completion of options, entities, fields
+  and `@parameters`, hover, go to definition, find references and rename across `.tr` and
+  `.tri`
 - Indentation after `:` and folding by indentation
 
 ## Build and install
@@ -22,17 +22,17 @@ cd editors/vscode && npm install && npx @vscode/vsce package --skip-license --al
 ```
 
 ```bash
-cursor --install-extension editors/vscode/quadra-0.4.0.vsix --force
+cursor --install-extension editors/vscode/typerule-0.4.0.vsix --force
 ```
 
 (`code --install-extension …` for VS Code.)
 
 ## Finding the server
 
-The extension looks for the `quadra` binary in this order:
-1. the `quadra.serverPath` setting;
-2. `target/release/quadra` or `target/debug/quadra` in the open workspace folder or up to
+The extension looks for the `typerule` binary in this order:
+1. the `typerule.serverPath` setting;
+2. `target/release/typerule` or `target/debug/typerule` in the open workspace folder or up to
    three folders above it (so opening the repository or `examples/extended` both work);
-3. `quadra` on `PATH`.
+3. `typerule` on `PATH`.
 
 After `cargo build`, run **Developer: Reload Window** to restart the server with the new binary.

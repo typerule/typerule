@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const site = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = path.join(site, "public/projects");
-const TEXT = /\.(qd|qdp|toml|md|csv|lock|expected)$/;
+const TEXT = /\.(tr|trp|toml|md|csv|lock|expected)$/;
 
 function read(root) {
   const files = {};
@@ -23,7 +23,7 @@ function read(root) {
 }
 
 function titleOf(name, files) {
-  const toml = files["quadra.toml"] ?? "";
+  const toml = files["typerule.toml"] ?? "";
   const t = toml.match(/^title\s*=\s*"(.*)"/m);
   if (t) return t[1];
   if (name === "welcome") return "Welcome — a tiny billing app";
@@ -37,11 +37,11 @@ fs.mkdirSync(out, { recursive: true });
 const sources = [];
 const dir = path.join(site, "projects");
 if (fs.existsSync(dir)) for (const n of fs.readdirSync(dir).sort()) if (fs.statSync(path.join(dir, n)).isDirectory()) sources.push([n, path.join(dir, n)]);
-// the full example, from the sources of Quadra around the site
-const quadra = path.resolve(site, "..");
-sources.push(["erp", path.join(quadra, "examples/extended")]);
-// the installers, served at quadra.run/install.sh and /install.ps1, from the same sources
-for (const f of ["install.sh", "install.ps1"]) fs.copyFileSync(path.join(quadra, f), path.join(site, "public", f));
+// the full example, from the sources of TypeRule around the site
+const typerule = path.resolve(site, "..");
+sources.push(["erp", path.join(typerule, "examples/extended")]);
+// the installers, served at typerule.com/install.sh and /install.ps1, from the same sources
+for (const f of ["install.sh", "install.ps1"]) fs.copyFileSync(path.join(typerule, f), path.join(site, "public", f));
 const index = [];
 for (const [name, root] of sources) {
   const files = read(root);

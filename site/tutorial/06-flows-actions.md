@@ -1,6 +1,6 @@
 # Step 6: Flows and actions
 
-<SandboxLink project="tutorial-06" file="orders.qd" />
+<SandboxLink project="tutorial-06" file="orders.tr" />
 
 **Goal:** give orders a life. An order starts as a draft that the clerk can edit freely. When
 the customer confirms, it gets a number, the credit limit is enforced, and it **stops
@@ -11,7 +11,7 @@ changing**. Then it is shipped — or cancelled, with a reason.
 A state is an ordinary enum field. A `flow` declares which transitions exist and which
 **action** performs each one:
 
-```quadra
+```typerule
     state: enum(Draft, Confirmed, Shipped, Cancelled) default Draft
 
     flow state:
@@ -32,7 +32,7 @@ happen automatically (`Confirmed -> Done when …`, without `by`).
 An `action` is an operation on a record that runs as **one transaction**: everything it does
 is committed together, or — if anything fails — nothing is.
 
-```quadra
+```typerule
     action confirm:
         require lines.count() > 0, "An order needs at least one line"
         require lines.all(l => l.product.active), "The order contains products we no longer sell"
@@ -54,12 +54,12 @@ it was frozen, and a `where` is not checked again against later data.)
 
 Actions can take parameters, and can send messages to the outside world with `emit`:
 
-```quadra
+```typerule
 # A message to the outside world: it leaves only after the transaction commits.
 event ShippingNotice(to: Email, order: Order)
 ```
 
-```quadra
+```typerule
     action ship:
         if let email = customer.email:
             emit ShippingNotice(to=email, order=self)
@@ -71,13 +71,13 @@ event ShippingNotice(to: Email, order: Order)
 An `event` is a typed message for integrations (e-mail, a carrier, a webhook). Emitted events
 go to an outbox and leave **after** the commit: a rolled-back transaction never sends an email.
 With a database, the outbox is a table written together with the commit; the program that
-actually sends the emails reads it with [`quadra outbox`](/reference/cli#events-quadra-outbox).
+actually sends the emails reads it with [`typerule outbox`](/reference/cli#events-typerule-outbox).
 
 ## Frozen documents
 
 Once confirmed, an order is a fact. `frozen when` says from when:
 
-```quadra
+```typerule
     # Once confirmed, the order is a fact: it sees the world as it was at that moment.
     frozen when state is not Draft except notes, cancel_reason
 ```
@@ -100,7 +100,7 @@ In the previous step the credit limit was a warning on the order. Now that order
 we can say precisely what it means: the confirmed, not yet shipped orders of a customer must
 stay within the limit.
 
-```quadra{3-4,11}
+```typerule{3-4,11}
 extend Customer:
     orders: [Order]
     lifetime_value = orders.where(o => o.state in {Confirmed, Shipped}).sum(o => o.total)
@@ -120,7 +120,7 @@ stays a draft with its warning; confirming it is refused.
 
 ## The whole order
 
-```quadra{14,22-24,41-60}
+```typerule{14,22-24,41-60}
 # Orders: a document with lines, a life cycle, and the numbers we compute from them.
 
 from customers import Customer, Address
@@ -188,10 +188,10 @@ state: a confirmed order without a confirmation time cannot exist.
 
 ## Tests
 
-`tests/orders.test.qd`. `clock` sets what `now()` and `today()` return, so tests are
+`tests/orders.test.tr`. `clock` sets what `now()` and `today()` return, so tests are
 repeatable:
 
-```quadra
+```typerule
 test "an order's life: draft, confirmed, shipped":
     clock 2026-11-21 10:30
     let mug = Product(code="MUG-01", name="Espresso mug", price=7.50 EUR/pcs)
@@ -260,10 +260,10 @@ test "a confirmed order is frozen":
 
 The file also tests that inactive products can't be confirmed, and cancelling a confirmed
 order. Because the tier now counts only confirmed and shipped orders, the tier test in
-`tests/formulas.test.qd` confirms its orders before checking the tier.
+`tests/formulas.test.tr` confirms its orders before checking the tier.
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text

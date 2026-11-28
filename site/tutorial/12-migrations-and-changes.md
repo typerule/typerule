@@ -1,6 +1,6 @@
 # Step 12: Migrations and changes
 
-<SandboxLink project="tutorial-12" file="migrations/2026-12-01_sku_and_origin.qd" />
+<SandboxLink project="tutorial-12" file="migrations/2026-12-01_sku_and_origin.tr" />
 
 **Goal:** the shop has been running for a while, and the model must change under real data:
 
@@ -11,16 +11,16 @@
   products that already exist;
 - and, separately, coffee prices go up 5% — a bulk change of data that someone must approve.
 
-Each of these is easy to get wrong in a classic stack. Quadra has two tools for them:
+Each of these is easy to get wrong in a classic stack. TypeRule has two tools for them:
 **migrations** for changes of the model, and **changes** for changes of the data.
 
 ## The new model
 
-In `catalog.qd`, `code` becomes `sku`, and `origin` is new:
+In `catalog.tr`, `code` becomes `sku`, and `origin` is new:
 
-```quadra{2,5}
+```typerule{2,5}
 entity Product:
-    sku: Code unique                        # was `code`: see migrations/2026-12-01_sku_and_origin.qd
+    sku: Code unique                        # was `code`: see migrations/2026-12-01_sku_and_origin.tr
     name: Text
     description: Text?
     origin: Code where c => c.len() == 2    # country of origin (ISO 3166), required for shipping abroad
@@ -29,9 +29,9 @@ entity Product:
     label = f"{sku} · {name}"
 ```
 
-In `invoices.qd`, the payment method is an enum:
+In `invoices.tr`, the payment method is an enum:
 
-```quadra{5}
+```typerule{5}
 entity Payment:
     invoice: Invoice
     date: Date default today()
@@ -40,16 +40,16 @@ entity Payment:
 ```
 
 Tests and fixtures follow: `Product(sku="MUG-01", origin="IT", …)`, `method=Transfer`.
-`quadra check` and `quadra test` pass: the code is consistent. But the **database** still has
+`typerule check` and `typerule test` pass: the code is consistent. But the **database** still has
 the old shape:
 
 ```bash
-quadra db status
+typerule db status
 ```
 
 ```text
-sqlite:/…/shop/.quadra/data.db
-  schema      b032bbb55687b2c6 (CHANGED: run `quadra db migrate`)
+sqlite:/…/shop/.typerule/data.db
+  schema      b032bbb55687b2c6 (CHANGED: run `typerule db migrate`)
   migrations  1 pending: sku_and_origin
   commits     5
   last        a460af102d66048d2ef3c03bb20899a4079874491506d7b0641101569d09751a
@@ -63,12 +63,12 @@ Without help, migrating would fail — the existing products have no `sku` and n
 error: the existing data does not satisfy the new model: Product.sku is required; Product.origin is required
 ```
 
-A `migration` block goes with the code change and tells Quadra how to bring the data along.
-Create `migrations/2026-12-01_sku_and_origin.qd`:
+A `migration` block goes with the code change and tells TypeRule how to bring the data along.
+Create `migrations/2026-12-01_sku_and_origin.tr`:
 
-```quadra
+```typerule
 # A migration travels with the code change it belongs to (same release).
-# `quadra db migrate --dry-run` runs it on the live data without writing; `quadra db migrate`
+# `typerule db migrate --dry-run` runs it on the live data without writing; `typerule db migrate`
 # runs it in the same transaction that brings the tables to the new model.
 
 migration sku_and_origin:
@@ -132,7 +132,7 @@ Step by step:
 Always run the migration on the real data without writing first:
 
 ```bash
-quadra db migrate --dry-run
+typerule db migrate --dry-run
 ```
 
 ```text
@@ -161,7 +161,7 @@ error: the existing data does not satisfy the new model: migration sku_and_origi
 Now for real:
 
 ```bash
-quadra db migrate
+typerule db migrate
 ```
 
 ```text
@@ -183,7 +183,7 @@ The migration, the changes to the tables and a commit recording the new schema h
 transaction**: if anything fails, the database is exactly as before.
 
 ```bash
-quadra db provisional
+typerule db provisional
 ```
 
 ```text
@@ -193,7 +193,7 @@ quadra db provisional
 That's the sencha: someone has until the end of January to ask the supplier.
 
 ```bash
-quadra db verify
+typerule db verify
 ```
 
 ```text
@@ -201,7 +201,7 @@ quadra db verify
 ```
 
 ::: tip In the browser
-With `quadra serve --editors …`, pressing **Commit & deploy** in the code editor does the same
+With `typerule serve --editors …`, pressing **Commit & deploy** in the code editor does the same
 steps: check, tests, dry run on the live data, git commit, migration, reload.
 :::
 
@@ -210,9 +210,9 @@ steps: check, tests, dry run on the live data, git commit, migration, reload.
 Raising coffee prices by 5% is not a change of the model, it's a change of the data. Running
 an ad-hoc `UPDATE` in production is how mistakes happen: a wrong filter, no review, no record
 of why. A `change` block is a data script with a reason, a requester and an approval.
-Create `changes/coffee_prices.qd`:
+Create `changes/coffee_prices.tr`:
 
-```quadra
+```typerule
 # A change is a data script with a reason, a requester and an approval.
 # It can be previewed, is applied once, and can be reverted by a new transaction.
 
@@ -235,7 +235,7 @@ The change runs as the user who requested it, with their permissions, and needs 
 of **another** user with the role in `approved_by`.
 
 ```bash
-quadra change list
+typerule change list
 ```
 
 ```text
@@ -246,7 +246,7 @@ quadra change list
 Preview it — on the real data, without writing:
 
 ```bash
-quadra change preview coffee_prices_2027
+typerule change preview coffee_prices_2027
 ```
 
 ```text
@@ -260,7 +260,7 @@ Apply it. Without an approver, with the requester as approver, or with someone w
 role, it is refused:
 
 ```bash
-quadra change apply coffee_prices_2027
+typerule change apply coffee_prices_2027
 ```
 
 ```text
@@ -268,7 +268,7 @@ error: this change needs the approval of an Accountant: pass --approved-by <logi
 ```
 
 ```bash
-quadra change apply coffee_prices_2027 --approved-by olivia
+typerule change apply coffee_prices_2027 --approved-by olivia
 ```
 
 ```text
@@ -276,7 +276,7 @@ error: `olivia` is not an Accountant: the change needs the approval of an Accoun
 ```
 
 ```bash
-quadra change apply coffee_prices_2027 --approved-by alex
+typerule change apply coffee_prices_2027 --approved-by alex
 ```
 
 ```text
@@ -298,7 +298,7 @@ refused if those values have changed again since, or if the change created recor
 ledgers:
 
 ```bash
-quadra change revert coffee_prices_2027 --approved-by alex
+typerule change revert coffee_prices_2027 --approved-by alex
 ```
 
 ```text
@@ -306,7 +306,7 @@ quadra change revert coffee_prices_2027 --approved-by alex
 ```
 
 ```bash
-quadra change list
+typerule change list
 ```
 
 ```text
@@ -317,10 +317,10 @@ quadra change list
 ## Tests
 
 The step's project still passes all its tests with the new model (the migration itself runs
-against your database, not in `quadra test`):
+against your database, not in `typerule test`):
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -342,8 +342,8 @@ quadra test
 - A `migration` travels with the code change: `rename` (history untouched), `convert` (every
   value through match arms), `backfill` (code, temporary entities from CSV), `verify`.
 - `provisional(…)` keeps the schema valid while a value is still unknown, with a deadline;
-  `quadra db provisional` lists them.
-- `quadra db migrate --dry-run` checks the new model against the real data; `migrate` applies
+  `typerule db provisional` lists them.
+- `typerule db migrate --dry-run` checks the new model against the real data; `migrate` applies
   everything in one transaction.
 - A `change` is a reviewed, approved data script: `preview`, `apply --approved-by`, `revert`.
 

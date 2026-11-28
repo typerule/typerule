@@ -1,0 +1,698 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "TypeRule",
+  "scopeName": "source.typerule",
+  "fileTypes": [
+    "tr"
+  ],
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#members"
+    },
+    {
+      "include": "#expression"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.typerule",
+          "match": "#.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.typerule",
+          "begin": "f?\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "include": "#escape"
+            },
+            {
+              "include": "#brace-escape"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.interpolated.typerule",
+          "begin": "f\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "include": "#escape"
+            },
+            {
+              "include": "#brace-escape"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.typerule",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        }
+      ]
+    },
+    "escape": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.typerule",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "interpolation": {
+      "patterns": [
+        {
+          "name": "meta.interpolation.typerule",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.typerule"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.end.typerule"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#expression"
+            }
+          ]
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "^\\s*(document|label)\\s+([A-Za-z_]\\w*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "entity.name.type.document.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(attach)\\s+([A-Za-z_]\\w*)\\s+(to)\\s+([A-Za-z_][\\w.]*)(?:\\s+(signed)\\b)?",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "entity.name.type.document.typerule"
+            },
+            "3": {
+              "name": "keyword.other.typerule"
+            },
+            "4": {
+              "name": "variable.other.typerule"
+            },
+            "5": {
+              "name": "keyword.other.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(title|page|font|heading|text|pages|image|space|line|pagebreak|table|column|item|barcode|typst|box)\\b(?=[ \\t]|$)|^\\s*(header|footer|row|block|totals)\\b(?=[ \\t].*:\\s*$|:\\s*$)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.element.typerule"
+            },
+            "2": {
+              "name": "keyword.other.element.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(outbound)\\s+([A-Za-z_]\\w*)\\s+(via)\\s+([a-z_]\\w*)(?:\\s+(path)\\b)?",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "entity.name.type.event.typerule"
+            },
+            "3": {
+              "name": "keyword.other.typerule"
+            },
+            "4": {
+              "name": "variable.other.connection.typerule"
+            },
+            "5": {
+              "name": "keyword.other.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(inbound)\\s+([A-Za-z_]\\w*)\\s+(via)\\s+([a-z_]\\w*)(?:\\s+(path)\\b)?",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "entity.name.type.event.typerule"
+            },
+            "3": {
+              "name": "keyword.other.typerule"
+            },
+            "4": {
+              "name": "variable.other.connection.typerule"
+            },
+            "5": {
+              "name": "keyword.other.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(endpoint)\\s+(GET|POST)\\b",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "keyword.other.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(publish)\\s+([A-Za-z_]\\w*)\\s+(to)\\s+([a-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "entity.name.type.class.typerule"
+            },
+            "3": {
+              "name": "keyword.other.typerule"
+            },
+            "4": {
+              "name": "variable.other.connection.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(reply|retry(?:\\s+for)?|backoff|expires\\s+after|delay|window|ordered\\s+by|latest\\s+by|debounce|pull|every|items|cursor)\\b(?=\\s+[^=(.\\s])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.typerule"
+            }
+          }
+        },
+        {
+          "match": "\\b(using|times|batch|within)\\b(?=\\s+[^=(.\\s])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(receive|deliver)\\s+(?=[A-Z])|\\b(expect)\\s+(not\\s+)?(sent)\\b|\\b(file|reply|failed)\\b(?=\\s+[\"A-Z])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.typerule"
+            },
+            "2": {
+              "name": "keyword.other.typerule"
+            },
+            "3": {
+              "name": "keyword.other.typerule"
+            },
+            "4": {
+              "name": "keyword.other.typerule"
+            },
+            "5": {
+              "name": "keyword.other.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(event)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "entity.name.type.event.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(temporary\\s+)?(entity|record|trait)\\s+([A-Za-z_]\\w*)(?:\\s+(is)\\b)?",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.typerule"
+            },
+            "2": {
+              "name": "storage.type.typerule"
+            },
+            "3": {
+              "name": "entity.name.type.class.typerule"
+            },
+            "4": {
+              "name": "keyword.other.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(extend|patch)\\s+([A-Za-z_][\\w.]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "entity.name.type.class.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(enum)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "entity.name.type.enum.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(ledger)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "entity.name.type.ledger.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(builtin\\s+)?(fn)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.typerule"
+            },
+            "2": {
+              "name": "storage.type.function.typerule"
+            },
+            "3": {
+              "name": "entity.name.function.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(action)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.typerule"
+            },
+            "2": {
+              "name": "entity.name.function.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(const)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "variable.other.constant.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(role|view|report|metric|control|migration|change|fixture)\\s+([A-Za-z_]\\w*)(?:\\s+(is|extends)\\b)?",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            },
+            "2": {
+              "name": "entity.name.section.typerule"
+            },
+            "3": {
+              "name": "keyword.other.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(test)\\b",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(seed)\\s*(?=:)",
+          "captures": {
+            "1": {
+              "name": "storage.type.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(on)\\s+([A-Za-z_][\\w.]*)\\s+(enters|becomes|created|changes|delivered|failed|expired|skipped|rejected)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.reaction.typerule"
+            },
+            "2": {
+              "name": "entity.name.type.class.typerule"
+            },
+            "3": {
+              "name": "keyword.control.reaction.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(before)\\s+([A-Za-z_][\\w.]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.reaction.typerule"
+            },
+            "2": {
+              "name": "entity.name.function.typerule"
+            }
+          }
+        },
+        {
+          "match": "\\b(converges)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.reaction.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(flow)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.flow.typerule"
+            },
+            "2": {
+              "name": "variable.other.property.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(post)\\s+(to)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.typerule"
+            },
+            "2": {
+              "name": "keyword.other.typerule"
+            },
+            "3": {
+              "name": "entity.name.type.ledger.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(key|measure|attr)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.typerule"
+            },
+            "2": {
+              "name": "variable.other.property.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(check|warn)(?:\\s+(per)\\b)?",
+          "captures": {
+            "1": {
+              "name": "keyword.other.constraint.typerule"
+            },
+            "2": {
+              "name": "keyword.other.constraint.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(unique)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.other.constraint.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(frozen)\\s+(when)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.constraint.typerule"
+            },
+            "2": {
+              "name": "keyword.other.constraint.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(load)\\s+(from)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.typerule"
+            },
+            "2": {
+              "name": "keyword.other.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(deny|allow)?\\s*((?:read|create|edit|run|all|hide|show|derived)(?:\\s*,\\s*(?:read|create|edit|run|all|hide|show))*)(?:\\s+(history))?\\b(?=\\s+[\\w*])",
+          "captures": {
+            "1": {
+              "name": "keyword.other.permission.typerule"
+            },
+            "2": {
+              "name": "keyword.other.permission.typerule"
+            },
+            "3": {
+              "name": "keyword.other.permission.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(header|footer|actions|table|tab|rows|columns|values)\\b(?=.*:)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.view.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(require|fail|emit|expect|expect_error|expect_compile_error|use|clock|rename|convert|backfill|verify)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(label|owner|definition|reason|requested_by|approved_by|effective)\\s*(?=:(?!=))",
+          "captures": {
+            "1": {
+              "name": "variable.other.property.meta.typerule"
+            }
+          }
+        }
+      ]
+    },
+    "members": {
+      "patterns": [
+        {
+          "match": "^\\s*([a-z_]\\w*)(?:\\s*:\\s*[^=#]*?)?\\s*(=)(?![=>])",
+          "captures": {
+            "1": {
+              "name": "variable.other.property.formula.typerule"
+            },
+            "2": {
+              "name": "keyword.operator.formula.typerule"
+            }
+          }
+        },
+        {
+          "match": "^\\s*([a-z_]\\w*)\\s*(:)(?!=)(?=\\s*\\S)",
+          "captures": {
+            "1": {
+              "name": "variable.other.property.typerule"
+            },
+            "2": {
+              "name": "punctuation.separator.type.typerule"
+            }
+          }
+        },
+        {
+          "match": "\\b(default)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.default.typerule"
+            }
+          }
+        },
+        {
+          "match": "\\b(required\\s+when|unless|via|through|except|live|by|per\\s+company)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.modifier.typerule"
+            }
+          }
+        },
+        {
+          "match": "\\b(at|format)\\b(?=\\s*\")|\\b(decimals)\\b(?=\\s*\\d)|^\\s*(ns)\\b(?=\\s+(\\w+\\s+)?\")",
+          "captures": {
+            "1": {
+              "name": "keyword.other.modifier.typerule"
+            },
+            "2": {
+              "name": "keyword.other.modifier.typerule"
+            },
+            "3": {
+              "name": "keyword.other.modifier.typerule"
+            }
+          }
+        },
+        {
+          "match": "\\b(parent|unique)\\b(?=\\s*(#.*)?$)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.modifier.typerule"
+            }
+          }
+        }
+      ]
+    },
+    "expression": {
+      "patterns": [
+        {
+          "match": "\\b([a-z_]\\w*)\\s*(?==>)",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.typerule"
+            }
+          }
+        },
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "name": "constant.numeric.date.typerule",
+          "match": "\\b\\d{4}-\\d{2}(?:-\\d{2}(?:[ T]\\d{2}:\\d{2}(?::\\d{2})?)?)?\\b"
+        },
+        {
+          "match": "\\b(\\d[\\d_]*(?:\\.\\d+)?)\\s+(?!(?:if|else|and|or|not|in|is|for|as|when|where|implies|by|unless|then)\\b)([A-Za-z_]\\w*)(/[A-Za-z_]\\w*)?",
+          "captures": {
+            "1": {
+              "name": "constant.numeric.typerule"
+            },
+            "2": {
+              "name": "support.constant.unit.typerule"
+            },
+            "3": {
+              "name": "support.constant.unit.typerule"
+            }
+          }
+        },
+        {
+          "name": "constant.numeric.percent.typerule",
+          "match": "\\b\\d[\\d_]*(?:\\.\\d+)?%"
+        },
+        {
+          "name": "constant.numeric.typerule",
+          "match": "\\b\\d[\\d_]*(?:\\.\\d+)?\\b"
+        },
+        {
+          "name": "keyword.operator.logical.typerule",
+          "match": "\\b(and|or|not|in|is|implies)\\b"
+        },
+        {
+          "name": "keyword.control.typerule",
+          "match": "\\b(if|else|for|let|return|match|when|where|as|from|import|enum)\\b"
+        },
+        {
+          "name": "constant.language.typerule",
+          "match": "\\b(true|false|none)\\b"
+        },
+        {
+          "name": "variable.language.typerule",
+          "match": "\\b(self|it|me|current)\\b"
+        },
+        {
+          "name": "keyword.operator.arrow.typerule",
+          "match": "=>"
+        },
+        {
+          "name": "keyword.operator.arrow.typerule",
+          "match": "=>|->"
+        },
+        {
+          "name": "keyword.operator.typerule",
+          "match": "\\?\\?|\\?\\.|\\.\\.|==|!=|<=|>=|<|>|\\+|-|\\*|/|=|\\||\\?"
+        },
+        {
+          "name": "entity.name.type.typerule",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        },
+        {
+          "match": "\\b([a-z_]\\w*)\\s*(?=\\()",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.call.typerule"
+            }
+          }
+        },
+        {
+          "name": "variable.other.property.typerule",
+          "match": "(?<=\\.)[a-z_]\\w*"
+        }
+      ]
+    },
+    "brace-escape": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.typerule",
+          "match": "\\{\\{|\\}\\}"
+        }
+      ]
+    }
+  }
+}

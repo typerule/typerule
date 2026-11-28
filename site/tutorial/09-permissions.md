@@ -1,6 +1,6 @@
 # Step 9: Permissions
 
-<SandboxLink project="tutorial-09" file="security.qd" />
+<SandboxLink project="tutorial-09" file="security.tr" />
 
 **Goal:** the shop has staff now. Clerks take orders — their own — but must not touch prices,
 see our costs, or raise a customer's credit limit. The warehouse ships. The accountant
@@ -43,9 +43,9 @@ client, actions, and the reactions they trigger.
 
 ## The code
 
-A new module, `security.qd`:
+A new module, `security.tr`:
 
-```quadra
+```typerule
 # Who can do what. Without a rule that allows it, nothing is visible or editable.
 # `me` is the signed-in user; `where` filters the rows a rule applies to.
 
@@ -100,7 +100,7 @@ deny run Invoice.cancel where i => i.created_by == me
 Users are records of the standard library's `User` entity, with a login and a set of roles.
 For tests, the `shop` fixture creates the staff (highlighted):
 
-```quadra{4-8}
+```typerule{4-8}
 fixture shop:
     clock 2026-11-02 09:00
 
@@ -119,7 +119,7 @@ fixture shop:
 Without `as`, a test runs as the system and permission rules are skipped. `as login:` runs a
 statement as that user, with their permissions; `let x = as login: expr` keeps the result.
 
-```quadra
+```typerule
 # Without `as`, a test runs as the system and every rule is skipped.
 # `as login:` runs a statement with the permissions of that user.
 
@@ -173,7 +173,7 @@ test "separation of duties":
 Notice how the error names the rule that refused: `deny run Invoice.cancel (alex)`.
 
 ```bash
-quadra test --filter "rules"
+typerule test --filter "rules"
 ```
 
 ```text
@@ -184,7 +184,7 @@ quadra test --filter "rules"
 ```
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text

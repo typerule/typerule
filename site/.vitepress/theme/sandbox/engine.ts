@@ -1,4 +1,4 @@
-// The Quadra engine compiled to WebAssembly (crates/quadra-wasm), loaded once.
+// The TypeRule engine compiled to WebAssembly (crates/typerule-wasm), loaded once.
 export type Files = Record<string, string>;
 export type Diagnostic = { path: string; from: number; to: number; line: number; severity: "error" | "warning"; message: string };
 export type CheckResult = { diagnostics: Diagnostic[]; fixtures: { name: string; module: string }[]; tests: number; ok: boolean; error?: string };
@@ -29,7 +29,7 @@ export function engine(): Promise<Wasm> {
   loading ??= (async () => {
     // built by `npm run wasm` (scripts/build-wasm.sh); Vite bundles the .wasm next to it
     // @ts-ignore: generated JavaScript
-    const mod = (await import("./wasm/quadra_wasm.js")) as Wasm;
+    const mod = (await import("./wasm/typerule_wasm.js")) as Wasm;
     await mod.default();
     return mod;
   })();
@@ -38,7 +38,7 @@ export function engine(): Promise<Wasm> {
 
 const json = <T>(s: string): T => JSON.parse(s) as T;
 
-export const quadra = {
+export const typerule = {
   check: async (files: Files) => json<CheckResult>((await engine()).check(JSON.stringify(files))),
   test: async (files: Files) => json<{ results?: TestResult[]; diagnostics?: Diagnostic[]; error?: string }>((await engine()).test(JSON.stringify(files))),
   ide: async (files: Files, path: string, offset: number) =>

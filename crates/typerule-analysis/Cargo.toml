@@ -1,0 +1,15 @@
+[package]
+name = "typerule-analysis"
+description = "Whole-program analyses for TypeRule: formula cycles, flows, trace, certified fingerprints, formatting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+typerule-syntax.workspace = true
+typerule-sema.workspace = true
+typerule-ir.workspace = true
+typerule-types.workspace = true
+typerule-tri.workspace = true
+sha2 = "0.10"

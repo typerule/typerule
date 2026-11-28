@@ -1,10 +1,10 @@
 # Introduction
 
-**Quadra is a programming language for business software.** You describe your business once —
-the data, the money, the rules, the processes, who may do what — and Quadra gives you the
+**TypeRule is a programming language for business software.** You describe your business once —
+the data, the money, the rules, the processes, who may do what — and TypeRule gives you the
 database, the HTTP API, a web app to work in, and a complete, verifiable history of every value.
 
-Its motto is *i conti quadrano*: **the books balance**. Quadra is built so that they always do.
+Its motto is *i conti quadrano*: **the books balance**. TypeRule is built so that they always do.
 
 ## Who it is for
 
@@ -13,15 +13,15 @@ Its motto is *i conti quadrano*: **the books balance**. Quadra is built so that 
   cent, a lost update or an unexplained number is a real bug.
 - **Teams that are tired of writing the same layers again and again**: tables, migrations,
   ORM classes, validation, REST endpoints, permission checks, audit logs, admin screens.
-- **People who need to trust the numbers**: accountants, auditors, managers. A Quadra model
+- **People who need to trust the numbers**: accountants, auditors, managers. A TypeRule model
   reads almost like a specification, and every value can explain where it comes from.
 
 ## The mental model
 
-In most stacks, *the code is a program that manipulates a database*. In Quadra, **the code is
+In most stacks, *the code is a program that manipulates a database*. In TypeRule, **the code is
 the model, and everything else is derived from it**:
 
-| You write | Quadra gives you |
+| You write | TypeRule gives you |
 |---|---|
 | `entity`, fields, relations | tables with foreign keys, `UNIQUE` and `CHECK` constraints (SQLite or PostgreSQL) |
 | formulas (`total = subtotal + vat`) | values that are always up to date, also stored as columns for outside readers |
@@ -37,7 +37,7 @@ There is no "database layer" and no "business layer" to keep in sync: they are t
 
 ## A taste
 
-```quadra
+```typerule
 entity Order:
     customer: Customer
     lines: [OrderLine]
@@ -70,7 +70,7 @@ entity OrderLine:
     amount = (qty * price * (1 - discount)).round()
 ```
 
-A few things to notice — they are what makes Quadra different:
+A few things to notice — they are what makes TypeRule different:
 
 - **Money, prices and quantities are types.** `qty * price` multiplies a `Qty<kg>` by a
   `Price<EUR, kg>` and gives money. Adding euros to dollars, or kilograms to pieces, does not
@@ -88,7 +88,7 @@ state machines before anything runs:
 
 ```text
 error: cannot add Money<EUR> and Money<USD>
-   ┌─ tests/types.test.qd:34:17
+   ┌─ tests/types.test.tr:34:17
    │
 34 │     let total = 7.50 EUR + 2.00 USD
    │                 ^^^^^^^^^^^^^^^^^^^
@@ -96,7 +96,7 @@ error: cannot add Money<EUR> and Money<USD>
 
 ## Compared to "framework + ORM + SQL"
 
-| | Framework + ORM + SQL | Quadra |
+| | Framework + ORM + SQL | TypeRule |
 |---|---|---|
 | Schema | SQL migrations, ORM classes, API serializers, form definitions — kept in sync by hand | one model; tables, API and UI are derived |
 | Derived values | computed in code, cached, recomputed by jobs, sometimes stale | formulas, always current, materialized at every commit |
@@ -108,13 +108,13 @@ error: cannot add Money<EUR> and Money<USD>
 | Concurrency | last write wins, unless you add locking | optimistic concurrency: a commit on data changed by others is refused with who, what and when |
 | Schema changes | a migration script that hopes the data is clean | `migration` blocks with dry run on the real data, provisional values and verification |
 
-Quadra is not a low-code tool: it is a typed language with a compiler, a formatter, a language
+TypeRule is not a low-code tool: it is a typed language with a compiler, a formatter, a language
 server, tests and code review in git. It just happens to know what an invoice is.
 
 ## How a project runs
 
 ```text
- .qd files ──▶ quadra check ──▶ quadra test ──▶ quadra db init / migrate ──▶ quadra serve
+ .tr files ──▶ typerule check ──▶ typerule test ──▶ typerule db init / migrate ──▶ typerule serve
  (the model)    names, types,     in memory or     tables, history,            HTTP API +
                 units, cycles     on SQLite        signed commits              web client
 ```
@@ -122,11 +122,11 @@ server, tests and code review in git. It just happens to know what an invoice is
 The source of truth in the database is the **history**: one entry per field per transaction,
 each commit chained to the previous one by a hash. The ordinary tables (`order`, `order_line`…)
 are projections of that history, written in the same transaction, so any SQL tool can read
-them — and `quadra db verify` can prove they were not tampered with.
+them — and `typerule db verify` can prove they were not tampered with.
 
 ## Where to go next
 
-- [Installation](./installation): build the `quadra` command and set up your editor.
+- [Installation](./installation): build the `typerule` command and set up your editor.
 - [Quick start](./quick-start): a running app in five minutes.
 - [Tutorial](/tutorial/): build a small shop step by step — customers, products, orders,
   invoices, stock, permissions, a database and an API.

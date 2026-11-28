@@ -7,15 +7,15 @@ often and sometimes deleted; nobody needs to audit them, and they must not fill 
 - a page deleted goes to the **trash** for thirty days, and comes back with a click;
 - a visitor's basket keeps **only what it holds now**, and is gone two days later.
 
-<SandboxLink project="tutorial-17" file="site.qd" label="Open this step in the Sandbox" />
+<SandboxLink project="tutorial-17" file="site.tr" label="Open this step in the Sandbox" />
 
 ## How much history: `history`
 
 Until now every entity kept every version of every value: an invoice, an order, a payment
 must be audited, and the history is what proves what happened. A page of the site does not:
-ten versions are enough to go back after a mistake. `site.qd`:
+ten versions are enough to go back after a mistake. `site.tr`:
 
-```quadra
+```typerule
 entity Page:
     deletable, trash 30 days
     history last 10
@@ -37,7 +37,7 @@ Once a day the server's sweep takes the versions beyond the last ten out of the 
 
 A basket keeps nothing of its past at all:
 
-```quadra
+```typerule
 entity Basket:
     deletable
     history none
@@ -56,7 +56,7 @@ entity Basket:
 The checker refuses less history where it would change what a record shows: an invoice frozen
 when it was posted reads its customer as it was then, so `Customer` keeps its whole history.
 
-A project where most data is not audited says it once, in `quadra.toml`, and the entities that
+A project where most data is not audited says it once, in `typerule.toml`, and the entities that
 need their history say `history full`:
 
 ```toml
@@ -66,13 +66,13 @@ history = "last 10"
 
 ## Deleting a page: `deletable`
 
-Records in Quadra are not deleted unless their entity says so: an invoice is credited, an
+Records in TypeRule are not deleted unless their entity says so: an invoice is credited, an
 order is cancelled, and both stay. A page may go. `deletable, trash 30 days` sends it to the
 trash first; `deletable` alone deletes for good, as for the baskets.
 
-Who may delete is a permission of its own. In `security.qd`:
+Who may delete is a permission of its own. In `security.tr`:
 
-```quadra
+```typerule
 role Editor is Staff:
     read, create, edit, delete Page
     read, create, edit Section              # deleted with their page
@@ -86,7 +86,7 @@ In the studio the record's panel has **Delete**; the **Trash** lists what was de
 A page in the trash is out of every list and search, its sections with it, and its slug is
 free for a new page. Restored, it comes back with its id and its sections:
 
-```quadra
+```typerule
 test "a page goes to the trash and comes back":
     use shop
     let p = Page(slug="shipping", title="Shipping")
@@ -101,7 +101,7 @@ test "a page goes to the trash and comes back":
 
 Its slug taken meanwhile, it cannot come back:
 
-```quadra
+```typerule
 test "the slug of a page in the trash is free":
     use shop
     let old = Page(slug="about", title="About us")
@@ -115,7 +115,7 @@ Thirty days later the sweep deletes it for good. With `history last 10`, nothing
 is left; with the whole history it would stay, readable as of any earlier moment, as the audit
 of what it was:
 
-```quadra
+```typerule
 test "thirty days later the trash is empty":
     clock 2026-03-01 09:00
     let p = Page(slug="sale", title="Winter sale")
@@ -138,7 +138,7 @@ An optional reference to it becomes `none`, and comes back with a restore.
 
 ### Before it goes: `on Page deleted`
 
-```quadra
+```typerule
 entity Removed:
     slug: Text
     title: Text
@@ -166,7 +166,7 @@ archive_after = "2 years"            # the history older than that, moved to arc
 ## Run it
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -177,7 +177,7 @@ quadra test
 ## Try it
 
 1. Give `Section` a trash of its own, and delete a section alone.
-2. Keep the inquiries of `privacy.qd` with `history none`: what does the checker say?
+2. Keep the inquiries of `privacy.tr` with `history none`: what does the checker say?
 3. Set `[data] history = "last 10"` and see which entities keep their whole history anyway.
 
 ## Recap

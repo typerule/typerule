@@ -1,0 +1,37 @@
+[package]
+name = "typerule-runtime"
+description = "In-memory interpreter and test runner for TypeRule"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rustc-hash = "1"
+typerule-syntax.workspace = true
+typerule-sema.workspace = true
+typerule-ir.workspace = true
+typerule-analysis.workspace = true
+typerule-types.workspace = true
+rust_decimal = "1"
+serde_json = "1"
+# XML documents of records `from xml` (MIT): read without a DTD, see `formats/xml.rs`
+quick-xml = "0.42"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = "0.10"
+# documents of `.trp` files, rendered to PDF by an embedded Typst
+typerule-print = { path = "../typerule-print", optional = true }
+# labels (PDF and ZPL) and barcodes
+typerule-label = { path = "../typerule-label" }
+# signatures of documents (PAdES, CAdES, XAdES, OpenPGP)
+typerule-sign = { path = "../typerule-sign", optional = true }
+base64 = "0.22"
+sha2 = "0.10"
+
+[features]
+default = ["pdf", "sign"]
+# documents rendered to PDF (Typst, with its fonts): the server and the CLI; the sandbox of the
+# website leaves it out (it would be ten times larger) and renders labels only
+pdf = ["dep:typerule-print"]
+# signatures of documents (PAdES, CAdES, XAdES, OpenPGP): the server and the CLI
+sign = ["dep:typerule-sign"]

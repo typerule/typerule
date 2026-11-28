@@ -1,6 +1,6 @@
 # Storage
 
-Quadra stores data in SQLite or PostgreSQL, interchangeably. The truth is an append-only
+TypeRule stores data in SQLite or PostgreSQL, interchangeably. The truth is an append-only
 history of every value, chained by hashes into a signed commit log; readable SQL tables, one
 per entity, are kept up to date next to it in the same transactions. The engine loads what
 it needs on demand, through a shared cache, and commits with optimistic concurrency.
@@ -14,8 +14,8 @@ it needs on demand, through a shared cache, and commits with optimistic concurre
 | `postgres://user@host:5432/db` (or `postgresql://`) | PostgreSQL, without TLS |
 | `postgres://user@host:5432/db#schema=tenant_a` | a PostgreSQL schema, created if needed: one database can hold several projects or tenants |
 
-Commands take `--url`; otherwise `[database] url` in `quadra.toml` (a relative SQLite path is
-resolved from the project root); otherwise `sqlite:<root>/.quadra/data.db`. Any other URL is
+Commands take `--url`; otherwise `[database] url` in `typerule.toml` (a relative SQLite path is
+resolved from the project root); otherwise `sqlite:<root>/.typerule/data.db`. Any other URL is
 refused: ``unsupported database url `x` (use sqlite:… or postgres://…)``.
 
 The same tests produce byte-for-byte the same history, and the same hash chain, on both
@@ -27,20 +27,20 @@ databases.
 
 | Table | Content |
 |---|---|
-| `_quadra_commits` | one row per transaction: `tx`, `at`, `user_id`, `cause`, `prev_hash`, `hash`, and `signature` when the commits are signed |
-| `_quadra_history` | every value written to every field, with its transaction, in order, and its `salt`; an erased value has no value nor salt, only its `digest` |
-| `_quadra_erasures`, `_quadra_erased` | what was erased, by which commit and why; what is left of the records taken away or deleted ([Retention and erasure](/reference/retention)) |
-| `_quadra_trash` | the records of `deletable, trash …` deleted and not yet for good: whole, with their lines and the references they emptied, until when; not part of the commit hash ([Deleting records](/reference/retention#deleting-records-deletable)) |
-| `_quadra_keys`, `_quadra_checkpoints` | the keys that sign the commits; the archives of the history |
-| `_quadra_records` | every record: entity, creation (transaction, time, user), `frozen_tx`, cause, warnings; `last_tx`, the last transaction that changed its row in any way (a field, its metadata, a computed value), and `version_tx`, the last one that wrote its fields when its projection row reads back exactly (0: the record is read from its history) |
-| `_quadra_ledger_rows` | every ledger row: ledger, transaction, date, source, columns |
-| `_quadra_postings` | what each record currently posts to each ledger |
-| `_quadra_counters` | the counters of `next_number` |
-| `_quadra_renames` | the field renames of migrations, with the transaction from which they apply |
-| `_quadra_applied` | the migrations and changes applied, and the reverts |
-| `_quadra_tokens`, `_quadra_idempotency` | API credentials (hashed) and idempotency keys |
-| `_quadra_outbox` | the events emitted by `emit`, written with their commit, and whether they were delivered ([The outbox](/reference/flows-and-actions#the-outbox)); not part of the commit hash |
-| `_quadra_meta` | the schema fingerprint, the catalog of the deployed model (its tables, rules, formulas and indexes: what the next deploy compares with) and the engine's counters |
+| `_typerule_commits` | one row per transaction: `tx`, `at`, `user_id`, `cause`, `prev_hash`, `hash`, and `signature` when the commits are signed |
+| `_typerule_history` | every value written to every field, with its transaction, in order, and its `salt`; an erased value has no value nor salt, only its `digest` |
+| `_typerule_erasures`, `_typerule_erased` | what was erased, by which commit and why; what is left of the records taken away or deleted ([Retention and erasure](/reference/retention)) |
+| `_typerule_trash` | the records of `deletable, trash …` deleted and not yet for good: whole, with their lines and the references they emptied, until when; not part of the commit hash ([Deleting records](/reference/retention#deleting-records-deletable)) |
+| `_typerule_keys`, `_typerule_checkpoints` | the keys that sign the commits; the archives of the history |
+| `_typerule_records` | every record: entity, creation (transaction, time, user), `frozen_tx`, cause, warnings; `last_tx`, the last transaction that changed its row in any way (a field, its metadata, a computed value), and `version_tx`, the last one that wrote its fields when its projection row reads back exactly (0: the record is read from its history) |
+| `_typerule_ledger_rows` | every ledger row: ledger, transaction, date, source, columns |
+| `_typerule_postings` | what each record currently posts to each ledger |
+| `_typerule_counters` | the counters of `next_number` |
+| `_typerule_renames` | the field renames of migrations, with the transaction from which they apply |
+| `_typerule_applied` | the migrations and changes applied, and the reverts |
+| `_typerule_tokens`, `_typerule_idempotency` | API credentials (hashed) and idempotency keys |
+| `_typerule_outbox` | the events emitted by `emit`, written with their commit, and whether they were delivered ([The outbox](/reference/flows-and-actions#the-outbox)); not part of the commit hash |
+| `_typerule_meta` | the schema fingerprint, the catalog of the deployed model (its tables, rules, formulas and indexes: what the next deploy compares with) and the engine's counters |
 
 Nothing in the history is ever updated or deleted, but for erasure: a correction is a new
 write; a rename is a mapping applied when reading, so the signatures of past commits stay
@@ -70,7 +70,7 @@ With a signing key, each commit also carries an Ed25519 signature of its hash
 ([Signed commits](/reference/retention#signed-commits)).
 
 Each commit includes the hash of the previous one, so altering, removing or reordering
-anything in the past breaks the chain. `quadra db verify` recomputes the chain and reports,
+anything in the past breaks the chain. `typerule db verify` recomputes the chain and reports,
 for example, `commit 12: content does not match its hash (history or ledger rows were altered)`.
 
 ### The tables
@@ -112,7 +112,7 @@ that refer to each other.
 | booleans | `INTEGER` | `BOOLEAN` |
 | structured values | `TEXT` | `JSONB` |
 
-`quadra db verify` compares every column of every table, formulas included, with the values
+`typerule db verify` compares every column of every table, formulas included, with the values
 rebuilt from the history, and reports tables changed by hand.
 
 ### Indexes
@@ -121,15 +121,15 @@ Every access path of the engine is an index search, never a scan of the history:
 
 | Table | Indexes |
 |---|---|
-| `_quadra_history` | `(record_id, seq)`: a record's history; `(tx)`: the writes of a transaction |
-| `_quadra_records` | `(entity, id)`: the records of an entity; `(last_tx)`, `(created_tx)`: what changed after a transaction |
-| `_quadra_ledger_rows` | `(ledger, tx)` |
+| `_typerule_history` | `(record_id, seq)`: a record's history; `(tx)`: the writes of a transaction |
+| `_typerule_records` | `(entity, id)`: the records of an entity; `(last_tx)`, `(created_tx)`: what changed after a transaction |
+| `_typerule_ledger_rows` | `(ledger, tx)` |
 | the tables of the model | every reference column; the far side of every many-to-many join table; the fields of a `unique … when`; the fields compared with `==` in row permissions; every stored `Date` and `DateTime` field (pages ordered by date); the ASCII lower case of the `number`, `code`, `name` and `login` text fields (the search, `qx_<table>_lower_<column>`) |
 
 The indexes of the model are named `qx_<table>_<columns>`; they follow the model at every
 deploy (on PostgreSQL, those of existing tables are built `CONCURRENTLY` after the commit). A
 database created by an older version gets the indexes of the system tables when it is opened,
-and those of the model at its next deploy, or when `quadra serve` starts. Indexes are inferred,
+and those of the model at its next deploy, or when `typerule serve` starts. Indexes are inferred,
 not declared: the editor's hints say when a query reads every row of a table for lack of one.
 
 ### Full-text search
@@ -142,11 +142,11 @@ letters and digits, in lower case, accents kept — searched by word prefix (`se
 | Database | Index |
 |---|---|
 | PostgreSQL | a GIN index per field, `qx_<table>_fts_<column>`, on `to_tsvector('simple', regexp_replace(column, '[^[:alnum:]]+', ' ', 'g'))`; queries use the same expression (`@@ to_tsquery('simple', 'word:*')`). `pg_trgm` is not needed |
-| SQLite | one FTS5 table per entity, `qx_<table>_fts` (no copy of the text: `contentless_delete`), its columns the fields' words (`quadra_words(column)`, a function of every connection), by record id; three triggers on the table keep it up to date on every insert, update and delete |
+| SQLite | one FTS5 table per entity, `qx_<table>_fts` (no copy of the text: `contentless_delete`), its columns the fields' words (`typerule_words(column)`, a function of every connection), by record id; three triggers on the table keep it up to date on every insert, update and delete |
 
 Every commit keeps it up to date. A bulk import larger than the database fills it once per
 table at the end; a deploy that adds, renames, removes or retypes a text field rebuilds the
-entity's index (`_quadra_meta` key `search:<table>` holds its fields on SQLite; on PostgreSQL
+entity's index (`_typerule_meta` key `search:<table>` holds its fields on SQLite; on PostgreSQL
 the GIN indexes follow the model like the others). A field hidden from a user is left out of
 that user's searches.
 
@@ -163,7 +163,7 @@ transaction, its `base` (the latest by default):
   version until it is written again), and when a read as of an earlier transaction needs its
   past values. Sets come from their join tables in their order, `per company` values from
   their tables, and a number of another kind than its column says (an integer in a `Decimal`
-  field) as the kind it is (`_quadra_records.kinds`). The record and its row are one query
+  field) as the kind it is (`_typerule_records.kinds`). The record and its row are one query
   when the entity it is of is known (a reference, a page of a query);
 - queries over a whole entity — `Entity.where(…)` with `count`, `any`, `none`, `all`, `first`,
   `last`, `find`, `sum`, `min`, `max`, `last_by`, `sort_by(…).first()`, and `for x in
@@ -231,7 +231,7 @@ Because the history is append-only, reading at a `base` is simply reading the wr
 `tx <= base`: any past state can be read, which is how frozen records see the world as it was
 (a record first read from its projection row loads its history when such a read needs it).
 
-A shared cache keeps recently loaded records (`quadra serve --cache-mb`, 256 MB by default;
+A shared cache keeps recently loaded records (`typerule serve --cache-mb`, 256 MB by default;
 `--prewarm-days` preloads the recent ones at start). The cache never serves stale data: before
 it serves a newer `base`, it drops the records written since it was last synchronized.
 
@@ -239,7 +239,7 @@ Rules are evaluated incrementally: for each formula, check, automatic transition
 reaction, posting and `frozen when`, the engine knows statically which fields it reads, and
 re-evaluates it only on the records a transaction can have affected. What the analysis cannot
 follow is evaluated on every record of the entity: slower, never wrong. Rules that read the
-clock are re-evaluated by the periodic sweep (`quadra db sweep`).
+clock are re-evaluated by the periodic sweep (`typerule db sweep`).
 
 ## Optimistic concurrency
 
@@ -280,8 +280,8 @@ blocks and never reused, even after a rollback.
 | Use | development, tests, demos, small installations | production, several processes |
 | Writers | one at a time (`BEGIN IMMEDIATE`) | concurrent processes, serialized on the commit log |
 | Backups | copy the file, or Litestream | WAL archiving and point-in-time recovery |
-| Tests | `quadra test --db sqlite` | `quadra test --db postgres://…` (a schema per test) |
+| Tests | `typerule test --db sqlite` | `typerule test --db postgres://…` (a schema per test) |
 
-One `quadra serve` process serves one project and one database. Its engine runs on a single
+One `typerule serve` process serves one project and one database. Its engine runs on a single
 thread that owns the model, the cache and the connection, so its commits are queued without
 locks; the database lock protects against other processes.

@@ -1,6 +1,6 @@
 # Step 7: Invoices — frozen and live
 
-<SandboxLink project="tutorial-07" file="invoices.qd" />
+<SandboxLink project="tutorial-07" file="invoices.tr" />
 
 **Goal:** bill confirmed orders. An order may be invoiced in one go or in parts; an invoice is
 posted, then paid in one or more payments. Posted invoices never change — but they must still
@@ -12,9 +12,9 @@ its counterpart: `live`.
 
 ## The invoice
 
-A new module, `invoices.qd`:
+A new module, `invoices.tr`:
 
-```quadra
+```typerule
 # Invoices and payments: documents that arrive after the order is confirmed.
 
 from customers import Customer
@@ -97,7 +97,7 @@ invoice is allowed: it doesn't modify the invoice, it *points to* it.
 On the order side, each line knows how much of it has been invoiced, and the order knows its
 invoices and its invoicing status:
 
-```quadra
+```typerule
 extend OrderLine:
     # The lines are frozen with their order, the invoices come later: these follow the data.
     live invoiced, to_invoice
@@ -128,7 +128,7 @@ extend Order:
 - `.sum(i => i.qty.to(product.uom))` — each invoice line's quantity is in *its* product's
   unit; converting to this line's unit tells the compiler they can be added.
 - `live` can be declared in an `extend`, next to the formulas it concerns: the order is
-  declared in `orders.qd`, which knows nothing about invoices.
+  declared in `orders.tr`, which knows nothing about invoices.
 - The lines of a frozen document are frozen with it: their formulas also read the world as
   it was at confirmation. `invoiced` and `to_invoice` must follow the invoices, so the line
   declares them `live` too; `invoice_status` reads `to_invoice`, which is why both lists are
@@ -139,17 +139,17 @@ extend Order:
 
 ### The compiler tells you when you need `live`
 
-Remove the `live invoices, invoice_status` line and run `quadra check`:
+Remove the `live invoices, invoice_status` line and run `typerule check`:
 
 ```text
 warning: `invoices` reads InvoiceLine (via order_line): records that point to the Order and come after it is frozen. On a frozen Order it would keep the value it had when frozen; if it should follow them, declare `live invoices` in this `extend`
-   ┌─ invoices.qd:70:5
+   ┌─ invoices.tr:70:5
    │
 70 │     invoices = lines.flat_map(l => l.invoice_lines).map(i => i.invoice).distinct()
    │     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 warning: `invoice_status` reads InvoiceLine (via order_line): records that point to the Order and come after it is frozen. On a frozen Order it would keep the value it had when frozen; if it should follow them, declare `live invoice_status` in this `extend`
-   ┌─ invoices.qd:71:5
+   ┌─ invoices.tr:71:5
    │
 71 │     invoice_status: enum(NotInvoiced, ToInvoice, Invoiced) = when:
    │     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -170,7 +170,7 @@ warning: `invoiced` reads InvoiceLine (via order_line): records that point to th
 How many posted invoices does a customer have? Walk from the customer to its orders, their
 lines, the invoice lines that come from them, and their invoices:
 
-```quadra
+```typerule
 extend Customer:
     # four hops: customer → orders → lines → invoice lines → invoices
     posted_invoices = orders
@@ -186,9 +186,9 @@ A line that starts with `.` continues the previous one, so long chains read top 
 
 ## Tests
 
-`tests/invoices.test.qd`:
+`tests/invoices.test.tr`:
 
-```quadra
+```typerule
 test "order → invoice → payments":
     clock 2026-11-21 10:00
     let mug = Product(code="MUG-01", name="Espresso mug", price=7.50 EUR/pcs)
@@ -239,7 +239,7 @@ fully invoiced refuses a new invoice (`Nothing left to invoice`), and that a pai
 cannot be cancelled.
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -260,8 +260,8 @@ quadra test
    so it can't be a formula: write it as a `fn overdue(on: Date) -> Bool`.)
 2. Add `unpaid_total` to `Customer`: the sum of `due` over the posted invoices, using the same
    four hops as `posted_invoices`.
-3. Remove `due` from the `live` list of `Invoice`. What does `quadra check` say? Which
-   expectation fails in `quadra test`, and why?
+3. Remove `due` from the `live` list of `Invoice`. What does `typerule check` say? Which
+   expectation fails in `typerule test`, and why?
 
 ## Recap
 

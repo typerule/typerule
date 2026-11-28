@@ -10,7 +10,7 @@ history to an auditor:
   everywhere, unless invoices keep them;
 - every commit is **signed** with the shop's key.
 
-<SandboxLink project="tutorial-16" file="privacy.qd" label="Open this step in the Sandbox" />
+<SandboxLink project="tutorial-16" file="privacy.tr" label="Open this step in the Sandbox" />
 
 ::: warning Do this on your own machine
 This step builds on step 15, whose PDFs and signatures run on your machine
@@ -21,7 +21,7 @@ This step builds on step 15, whose PDFs and signatures run on your machine
 
 Invoices must be kept ten years after their date. One line in the entity says so:
 
-```quadra{2}
+```typerule{2}
 entity Invoice:
     retain 10 years after date                # art. 2220 of the civil code
     number: Code? unique
@@ -34,9 +34,9 @@ entity Invoice:
 refers to.
 
 The web shop's contact form collects names and emails that nobody needs after a while.
-`privacy.qd`:
+`privacy.tr`:
 
-```quadra
+```typerule
 # The data of people: what the web shop's contact form collects is kept six months; a customer
 # who asks is forgotten (`Customer.forget`), unless invoices keep them.
 
@@ -66,7 +66,7 @@ field: `notes: Text? expire 30 days after created_at`.
 
 Mark the fields that are data about the person as `personal`:
 
-```quadra{4,6}
+```typerule{4,6}
 entity Customer:
     name: Text unique where n => n.len() >= 2
     kind: enum(Person, Business) default Person
@@ -88,9 +88,9 @@ refer to it. An erased value is `none`, so a `personal` field is optional:
 error: `Customer.email` is personal: `erase` empties it, so it must be optional (`email: Email?`)
 ```
 
-Who may erase is a permission of its own. In `security.qd`:
+Who may erase is a permission of its own. In `security.tr`:
 
-```quadra
+```typerule
 # Who answers the requests of people about their data (GDPR art. 15, 17 and 20).
 role Privacy is Staff:
     read Customer, Inquiry
@@ -101,10 +101,10 @@ role Privacy is Staff:
 
 ### What the law keeps
 
-Anna has invoices. Asked to forget her, Quadra refuses, and says until when:
+Anna has invoices. Asked to forget her, TypeRule refuses, and says until when:
 
 ```bash
-quadra erase Customer 38 --reason "she asked on the phone"
+typerule erase Customer 38 --reason "she asked on the phone"
 ```
 
 ```text
@@ -121,7 +121,7 @@ erased. Bea, who never ordered, is forgotten:
 
 The tests say both cases:
 
-```quadra
+```typerule
 test "invoices keep their customer for ten years":
     use demo
     expect_error "cannot be erased before":
@@ -140,7 +140,7 @@ test "a customer without invoices is forgotten":
 
 And the inquiries, with `clock`, which runs the sweep as the server does:
 
-```quadra
+```typerule
 test "an inquiry is still there the day before":
     clock 2026-01-10 09:00
     Inquiry(name="Bea", email="bea@example.com", message="Do you ship to Austria?")
@@ -162,7 +162,7 @@ error: `Invoice.email` is kept 10 years after date, but `Customer.email` is pers
 A person may also ask what you hold about them (art. 15 and 20):
 
 ```bash
-quadra subject export Customer 38 > anna.json
+typerule subject export Customer 38 > anna.json
 ```
 
 ```json
@@ -186,7 +186,7 @@ of the history, with who asked and why.
 
 ## The history stays verifiable
 
-Quadra keeps every value ever written, chained by hashes. How can a value be erased from it?
+TypeRule keeps every value ever written, chained by hashes. How can a value be erased from it?
 The chain covers the **digest** of each value, `sha256(salt | value)`, not the value: erasing
 removes the value and its salt, and keeps the digest. The chain still verifies, and proves
 that nothing else changed:
@@ -205,16 +205,16 @@ The chain shows that the past was not altered. With a key, every commit is also 
 someone who computes the whole chain again without the key is found out:
 
 ```bash
-quadra db key init
+typerule db key init
 ```
 
 ```text
 ✓ commit 2: the commits are signed by the key 535491efc05751560868022157377800cf0d6392f8e35f042eebf80b9a6e510c
-  private key in /srv/shop/.quadra/signing.key (keep it out of the repository and of the database's backups)
+  private key in /srv/shop/.typerule/signing.key (keep it out of the repository and of the database's backups)
 ```
 
 ```bash
-quadra db verify
+typerule db verify
 ```
 
 ```text
@@ -224,8 +224,8 @@ quadra db verify
 ```
 
 Keep the public key somewhere else, and give it to whoever checks a copy of your data:
-`quadra db verify --key 535491…` refuses a chain that is not signed by it. On Quadra Cloud,
-`quadra cloud env sign` makes the key for you.
+`typerule db verify --key 535491…` refuses a chain that is not signed by it. On TypeRule Cloud,
+`typerule cloud env sign` makes the key for you.
 
 ## Years later
 
@@ -234,14 +234,14 @@ database small, without losing the proof:
 
 - `history 1 year` on an entity whose old values nobody needs (stock levels, readings): the
   values replaced more than a year ago leave the history.
-- `quadra db archive --before 2028-01-01` moves the values replaced before that date to an
+- `typerule db archive --before 2028-01-01` moves the values replaced before that date to an
   archive in the store of files; a signed checkpoint names it, and
-  `quadra db verify --full` reads it back to check every commit.
+  `typerule db verify --full` reads it back to check every commit.
 
 ## Run it
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -253,8 +253,8 @@ quadra test
 
 1. Make the phone number of a customer `personal`, and check that `forget` empties it.
 2. Keep the web shop's abandoned carts two weeks: `expire 14 days after updated_at`.
-3. Turn on signed commits on your server, then rotate the key: `quadra db key rotate`, and
-   `quadra db verify`.
+3. Turn on signed commits on your server, then rotate the key: `typerule db key rotate`, and
+   `typerule db verify`.
 
 ## Recap
 
@@ -262,8 +262,8 @@ quadra test
   longer needed, by itself.
 - `personal` marks the data of a person; `erase` empties it everywhere, refused while a
   retention keeps it, with the date.
-- `quadra subject export` gives a person a copy of what you hold about them.
+- `typerule subject export` gives a person a copy of what you hold about them.
 - The history covers the digests of the values: an erasure keeps it verifiable.
-- `quadra db key init` signs every commit; `quadra db verify` checks the signatures.
+- `typerule db key init` signs every commit; `typerule db verify` checks the signatures.
 
 [Step 17: Pages, history and the trash →](./17-pages-history-and-the-trash)

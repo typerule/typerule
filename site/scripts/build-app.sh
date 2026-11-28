@@ -1,5 +1,5 @@
 #!/bin/sh
-# The studio (the web interface of the apps, private: github.com/adileo/quadra-studio) built into
+# The studio (the web interface of the apps, private: github.com/typerule/studio) built into
 # public/app, where the site serves it as a live demo. From STUDIO_SRC, default the checkout next
 # to this repository (../studio). Without it the site is built without the demo.
 set -e

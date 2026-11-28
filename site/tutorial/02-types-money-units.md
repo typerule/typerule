@@ -1,6 +1,6 @@
 # Step 2: Money, quantities and units
 
-<SandboxLink project="tutorial-02" file="shop.qd" />
+<SandboxLink project="tutorial-02" file="shop.tr" />
 
 **Goal:** give products a price. Our shop sells mugs by the piece and coffee by the kilogram,
 and a customer may buy 250 grams. We want the compiler to make sure we never mix euros with
@@ -8,7 +8,7 @@ dollars, kilograms with pieces, or forget to round a cent.
 
 ## Types that know what they measure
 
-Quadra has types for the values business software deals with all day:
+TypeRule has types for the values business software deals with all day:
 
 | Type | Example literals | What it is |
 |---|---|---|
@@ -28,9 +28,9 @@ Numbers are **exact decimals**: `0.10 EUR + 0.20 EUR` is exactly `0.30 EUR`.
 
 ## The code
 
-`shop.qd` gets new fields (highlighted):
+`shop.tr` gets new fields (highlighted):
 
-```quadra{7-9,17-25}
+```typerule{7-9,17-25}
 # Our shop: the people we sell to and the things we sell.
 
 entity Customer:
@@ -71,13 +71,13 @@ they don't change data.
 
 ## Rounding is explicit
 
-`qty * price` is not quite money yet: `0.333 kg * 18.00 EUR/kg` is `5.994 EUR`. Quadra calls it
+`qty * price` is not quite money yet: `0.333 kg * 18.00 EUR/kg` is `5.994 EUR`. TypeRule calls it
 `Exact<Money<EUR>>` and refuses to store or return it until you say how to round. Remove the
-`.round()` from `price_for` and run `quadra check`:
+`.round()` from `price_for` and run `typerule check`:
 
 ```text
 error: Exact<Money<EUR>> must be rounded with .round() before it is stored as Money<EUR>
-   ┌─ shop.qd:25:16
+   ┌─ shop.tr:25:16
    │
 25 │         return qty * price
    │                ^^^^^^^^^^^
@@ -92,13 +92,13 @@ the currency's `rounding` says otherwise.
 
 Try adding euros to dollars anywhere in the project:
 
-```quadra
+```typerule
 let total = 7.50 EUR + 2.00 USD
 ```
 
 ```text
 error: cannot add Money<EUR> and Money<USD>
-   ┌─ tests/types.test.qd:34:17
+   ┌─ tests/types.test.tr:34:17
    │
 34 │     let total = 7.50 EUR + 2.00 USD
    │                 ^^^^^^^^^^^^^^^^^^^
@@ -117,9 +117,9 @@ Other mistakes it catches, with the messages you get:
 
 You can turn those compiler errors into tests with `expect_compile_error`: the test passes
 only if the code inside does **not** compile, with that message. Create
-`tests/types.test.qd`:
+`tests/types.test.tr`:
 
-```quadra
+```typerule
 test "prices, quantities and units":
     let beans = Product(code="BEANS-01", name="House blend", uom=kg, price=18.00 EUR/kg, vat=10%)
     let mug = Product(code="MUG-01", name="Espresso mug", price=7.50 EUR/pcs)
@@ -153,11 +153,11 @@ test "the compiler catches unit and currency mistakes":
         let c = Customer(name="Bob", credit_limit=500)
 ```
 
-`Product` now needs a price, so the product in `tests/shop.test.qd` gets one:
+`Product` now needs a price, so the product in `tests/shop.test.tr` gets one:
 `Product(code="MUG-01", name="Espresso mug", price=7.50 EUR/pcs)`.
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -180,7 +180,7 @@ the statement.
 
 1. Add a product sold by the litre (`uom=l`) and test `price_for(500 ml)`.
 2. Give the mug a `weight=200 g` and test that `mug.weight == 0.2 kg`. Then try
-   `weight=1 pcs`: what does `quadra check` say?
+   `weight=1 pcs`: what does `typerule check` say?
 3. Write an `expect_compile_error` for `1.00 EUR * 2 kg + 3.00 USD`.
 
 ## Recap

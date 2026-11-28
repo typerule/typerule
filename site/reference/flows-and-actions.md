@@ -5,7 +5,7 @@ invoiced. A **flow** declares which moves are possible and what triggers them; *
 are the operations users and programs run on a record; **reactions** run automatically when
 something happens; **events** carry messages to the outside world.
 
-```quadra
+```typerule
 entity SalesOrder is Document:
     customer: Partner
     lines: [SalesLine]
@@ -40,7 +40,7 @@ an inline `enum(…)` with a default (the initial state).
 | `A -> B by act unless cond` | refused while `cond` holds |
 | `A -> B when cond` | **automatic**: the record moves as soon as `cond` holds |
 
-```quadra
+```typerule
 flow state:
     Draft -> Sent                                       by send
     Draft | Sent -> ToApprove                           by confirm  when needs_approval
@@ -113,7 +113,7 @@ and the `on … enters Draft` reactions can write the record and its lines.
 
 A state that only summarizes the lines is a formula, not a flow:
 
-```quadra
+```typerule
 state: enum(Empty, Cancelled, Done, Ready, Waiting) = when:
     moves.count() == 0                                    => Empty
     moves.all(m => m.state is Cancelled)                  => Cancelled
@@ -124,7 +124,7 @@ state: enum(Empty, Cancelled, Done, Ready, Waiting) = when:
 
 ## Actions
 
-```quadra
+```typerule
 action reverse(on: Date = today()) -> JournalEntry:
     require state is Posted and not reversed, "Only a posted entry can be reversed, once"
     let r = JournalEntry(journal=journal, date=on, source=source, reversal_of=self,
@@ -158,7 +158,7 @@ unit of permission.
 
 ## Events
 
-```quadra
+```typerule
 event SendEmail(to: Email, template: Text, document: Document)
 
 action send:
@@ -173,7 +173,7 @@ declaration, [`outbound`](/reference/connections#how-an-event-goes-out). Argumen
 
 Emitted events are collected in the transaction's outbox and dropped if the transaction is
 undone, so nothing leaves the system for a transaction that did not happen. With a database,
-the events of a transaction are written to the system table `_quadra_outbox` **in the same
+the events of a transaction are written to the system table `_typerule_outbox` **in the same
 database transaction as its commit**: an event exists if and only if its transaction was
 committed.
 
@@ -188,27 +188,27 @@ committed.
 | `attempts`, `next_at`, `error`, `failed_at` | the delivery attempts of an event with an `outbound`, the time of the next, the last error, and when it failed for good |
 
 An event with an [`outbound`](/reference/connections#outbound) is delivered by the server
-through a connection of `quadra.toml`: a signed webhook or an email, tried again when the
+through a connection of `typerule.toml`: a signed webhook or an email, tried again when the
 receiver is unavailable:
 
-```quadra
+```typerule
 outbound SendEmail via mail
 ```
 
-The others are left to an integration outside Quadra: a program that takes them through the
+The others are left to an integration outside TypeRule: a program that takes them through the
 API with a lease and settles each ([`/v1/outbox`](/reference/connections#without-outbound-an-integration-takes-them)),
 or, on the machine of the database, the CLI, which reads the pending events and marks them
 delivered:
 
 ```bash
-quadra outbox list --pending --json      # one JSON object per line, oldest first
-quadra outbox delivered 41 42            # after they were handed on
+typerule outbox list --pending --json      # one JSON object per line, oldest first
+typerule outbox delivered 41 42            # after they were handed on
 ```
 
 Delivery is **at least once**: an integration that stops between handing an event on and
 marking it delivered sends it again at the next run, so the receiver should ignore an `id`
 it has already seen. In memory (tests, the sandbox) there is no outbox table: the events are
-dropped after the commit. See [`quadra outbox`](/reference/cli#events-quadra-outbox).
+dropped after the commit. See [`typerule outbox`](/reference/cli#events-typerule-outbox).
 
 ## Reactions
 
@@ -227,8 +227,8 @@ f:`, run in a transaction of their own when the delivery ends: see
 
 The record is bound to the name after `as`.
 
-```quadra
-# sales.qd: confirming an order creates its delivery
+```typerule
+# sales.tr: confirming an order creates its delivery
 on SalesOrder enters Confirmed as o:
     let goods = o.lines.where(l => l.product.type is not Service)
     if goods.any():
@@ -236,14 +236,14 @@ on SalesOrder enters Confirmed as o:
             moves=goods.map(l => StockMove(product=l.product, qty=l.qty, uom=l.uom,
                 source=o.warehouse.stock, dest=virtual_location(Customer), origin=o, sale_line=l)))
 
-# invoicing.qd: a precondition added by a higher module
+# invoicing.tr: a precondition added by a higher module
 before SalesOrder.confirm as o:
     if let limit = o.customer.as_customer?.credit_limit:
         let limit_company = convert(limit, to=o.company.currency, on=o.date).round()
         let exposure = credit_exposure(o.customer, o.company, o.date) + o.total_company
         require exposure <= limit_company, f"Credit limit exceeded: exposure {exposure}, limit {limit_company}"
 
-# planning.qd: reorder when the forecast drops below the minimum
+# planning.tr: reorder when the forecast drops below the minimum
 on ReorderRule becomes to_order > 0 as r converges:
     match r.route:
         Buy =>
@@ -268,7 +268,7 @@ on ReorderRule becomes to_order > 0 as r converges:
 The name after `before` must be an action of the entity (`` `A` has no member `go` ``); the
 state after `enters` must be one of its states (`` `A` has no state `Done` ``).
 
-```quadra
+```typerule
 on Invoice created as i:
     emit InvoiceCreated(invoice=i)
 
@@ -282,7 +282,7 @@ A process that waits for several things, or for time to pass, is a record that c
 state and `becomes` reactions on it: there is no separate workflow engine, and nothing to
 schedule or unschedule.
 
-```quadra
+```typerule
 entity Order:
     lines: [Line]
     payments: [Payment]
@@ -357,7 +357,7 @@ shows the chain as text:
 
 ```text
 P P#22 created
-  because P.n changed by test statement at main.qd:15  (system, 2026-01-01 09:00)
+  because P.n changed by test statement at main.tr:15  (system, 2026-01-01 09:00)
 ```
 
 The [history endpoint](/reference/http-api#reading) of the API returns the same information

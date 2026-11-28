@@ -1,15 +1,15 @@
 # Documents, labels and signatures
 
 An app produces documents: the invoices it sends, the delivery notes, the labels on the
-parcels, files signed for the tax authority or encrypted for the bank. In Quadra they are
-written in **`.qdp` files** (Quadra print) beside the code, with the same lexer, comments
-and expressions as `.qd`. They are checked with the model and rendered by the server,
+parcels, files signed for the tax authority or encrypted for the bank. In TypeRule they are
+written in **`.trp` files** (TypeRule print) beside the code, with the same lexer, comments
+and expressions as `.tr`. They are checked with the model and rendered by the server,
 with no browser and no external program. The same data and the same code always give the
 same bytes.
 
 ```text
-documents/invoice.qdp      document InvoicePdf(inv: Invoice), attach … to Invoice.pdf
-documents/label.qdp        label ParcelLabel(o: Order)
+documents/invoice.trp      document InvoicePdf(inv: Invoice), attach … to Invoice.pdf
+documents/label.trp        label ParcelLabel(o: Order)
 ```
 
 | What | Declared | Gives |
@@ -21,8 +21,8 @@ documents/label.qdp        label ParcelLabel(o: Order)
 
 ## A document
 
-```quadra
-# documents/invoice.qdp: the invoice as the customer receives it.
+```typerule
+# documents/invoice.trp: the invoice as the customer receives it.
 
 from invoices import Invoice
 
@@ -61,7 +61,7 @@ document InvoicePdf(inv: Invoice):
 
 A document is a function of its parameters. Its body is a list of **elements**, one per
 line: the element, its value, its options, and for some a block or a `:` and what it shows.
-Values are shown as everywhere in Quadra: `46.30 EUR`, `5 kg`, `18.00 EUR/kg`, a date
+Values are shown as everywhere in TypeRule: `46.30 EUR`, `5 kg`, `18.00 EUR/kg`, a date
 `2026-11-02`, a record by its number or name.
 
 | Element | Value | Options | |
@@ -91,7 +91,7 @@ Lengths are millimetres (`margin 18`, `width 40`), sizes points (`size 10`), col
 `"#1f4e79"`. A table goes on to the next page with its header repeated.
 
 **Checked with the model.** Every expression is typed with the parameters: rename
-`Invoice.subtotal` and the document is an error at its line, in `quadra check` and in the
+`Invoice.subtotal` and the document is an error at its line, in `typerule check` and in the
 editor, not a blank on a printed page. An element that does not exist, an option it does not
 take, a table without `as`, a barcode without `type`: errors, with what is expected.
 
@@ -105,7 +105,7 @@ elements do not cover.
 
 ### `render(…)`
 
-```quadra
+```typerule
 let pdf = render(InvoicePdf(inv))
 ```
 
@@ -130,7 +130,7 @@ What depends on the clock is what the document shows (`today()`).
 In an outbound block, a rendered document can be attached to an email, written as a file,
 or printed ([printers](/reference/connections#printers-kind-printer): `print(zpl(ParcelLabel(e.order)))`):
 
-```quadra
+```typerule
 outbound InvoicePosted via mail as e:
     let pdf = render(InvoicePdf(e.invoice))
     email(to=e.invoice.customer.email ?? "", subject="Your invoice " + e.number,
@@ -142,13 +142,13 @@ outbound InvoicePosted via archive as e:
 
 ### `attach`: kept with the record
 
-```quadra
-# in documents/invoice.qdp
+```typerule
+# in documents/invoice.trp
 attach InvoicePdf to Invoice.pdf signed "company" when state is Posted
 ```
 
-```quadra
-# in invoices.qd
+```typerule
+# in invoices.tr
 entity Invoice:
     # …
     pdf: File?                              # the invoice as sent, once posted
@@ -157,19 +157,19 @@ entity Invoice:
 | Rule | Detail |
 |---|---|
 | When | after each commit, each record of the entity for which `when` holds and whose field is still empty is rendered, from the data as it is then |
-| Kept | the bytes once in the store of files ([Files](/reference/types#files), by their SHA-256), what they are in `_quadra_files`, the field set to `sha256:<hex>` in a transaction of its own, as the system (`attach:InvoicePdf Invoice#45`) |
+| Kept | the bytes once in the store of files ([Files](/reference/types#files), by their SHA-256), what they are in `_typerule_files`, the field set to `sha256:<hex>` in a transaction of its own, as the system (`attach:InvoicePdf Invoice#45`) |
 | Frozen | the field is filled after the record is frozen: an `attach` field is an exception of `frozen when` by itself |
 | `signed "company"` | the PDF is signed (PAdES) by that signer before it is kept |
 | Once | the field, once filled, is never rendered again: the record keeps the document as it was sent, with its hash, even when the document's code changes later |
 | A server that stops | between the render and the write, nothing is lost: the next pass finds the same records |
 | A document that fails | (a bug, an image missing) said in the server's log and not tried again until the code changes |
-| Where | `attach` goes in the `.qdp` file of its document (or a `.qd` module that imports the document and the entity: not the entity's own module, which the document imports) |
+| Where | `attach` goes in the `.trp` file of its document (or a `.tr` module that imports the document and the entity: not the entity's own module, which the document imports) |
 
 The document is downloaded by whoever may read the field:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -o invoice.pdf \
-  https://shop.quadra.run/v1/records/Invoice/45/files/pdf
+  https://shop.typerule.app/v1/records/Invoice/45/files/pdf
 ```
 
 with its type, its name (`Content-Disposition`) and its hash (`ETag`). Rendered again a year
@@ -177,8 +177,8 @@ later with the same code, the document gives the same hash as the one in the rec
 
 ## Labels
 
-```quadra
-# documents/label.qdp: the label on each parcel, for the thermal printer.
+```typerule
+# documents/label.trp: the label on each parcel, for the thermal printer.
 
 from orders import Order
 
@@ -238,7 +238,7 @@ digit of 4006381333932 should be 1`.
 
 ## Signatures
 
-The keys are in `quadra.toml`, from secret variables: never in the code, never readable by
+The keys are in `typerule.toml`, from secret variables: never in the code, never readable by
 it.
 
 ```toml
@@ -269,7 +269,7 @@ pgp_public = """-----BEGIN PGP PUBLIC KEY BLOCK-----
 | `pgp_sign(x, "treasury")` | a document or text | the detached OpenPGP signature, armored |
 | `pgp_encrypt(x, "bank")` | a document or text | `name.pgp`, encrypted for the bank's key |
 
-```quadra
+```typerule
 record FatturaPa from xml(root="p:FatturaElettronica"):
     ns p "http://ivaservizi.agenziaentrate.gov.it/docs/xsd/fatture/v1.2"
     number: Text at "FatturaElettronicaBody/DatiGenerali/DatiGeneraliDocumento/Numero"
@@ -289,7 +289,7 @@ outbound InvoicePosted via sdi as e:
 
 ## In tests
 
-```quadra
+```typerule
 from documents.invoice import InvoicePdf
 from documents.label import ParcelLabel
 

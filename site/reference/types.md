@@ -1,6 +1,6 @@
 # Types
 
-Quadra's types know about money and measures: an amount carries its currency, a quantity its
+TypeRule's types know about money and measures: an amount carries its currency, a quantity its
 unit, a price both. The type checker refuses what makes no sense in accounting (adding euros
 to dollars, kilograms to pieces, storing an unrounded amount), and the engine converts what
 can be converted exactly.
@@ -45,7 +45,7 @@ database: they are in the store of files (a folder, or an S3 bucket: [`[files]`]
 and the field holds `sha256:<hex>`, the SHA-256 of the bytes. The same file uploaded twice is
 kept once.
 
-```quadra
+```typerule
 entity Expense:
     receipt: File<pdf, image>? max 10 MB
     photos: [File<image>] max 2 MB
@@ -97,7 +97,7 @@ Two kinds of time, never mixed up:
   with other systems;
 - a **`Date` is a day of the calendar**, in no zone: a due date, a birthday, a holiday.
 
-The **project's zone** turns one into the other. Set it in `quadra.toml` (an IANA name; without
+The **project's zone** turns one into the other. Set it in `typerule.toml` (an IANA name; without
 it, `UTC`):
 
 ```toml
@@ -118,7 +118,7 @@ It is used only where an instant becomes a date or an hour, and back:
 
 Another zone is always written out, also taken from a record (`customer.timezone`):
 
-```quadra
+```typerule
 entity Reminder:
     customer: Customer
     at: DateTime
@@ -138,7 +138,7 @@ zone is an error, one from a field fails when it is used.
 `+ N weeks`, written out) moves to the same time of the next day in the project's zone;
 `+ 24 hours` moves 24 exact hours. On the night the clocks go back (25 hours long in Rome):
 
-```quadra
+```typerule
 let nine = datetime(2026-10-24, "09:00")
 nine + 1 day        # 2026-10-25 09:00
 nine + 24 hours     # 2026-10-25 08:00
@@ -252,7 +252,7 @@ An amount, price or quantity that comes out of a multiplication or a division is
 `Exact<…>`: it keeps every decimal. It must be rounded before it is stored in a field, as a
 default, a typed formula, an assignment or a constructor argument:
 
-```quadra
+```typerule
 amount = (qty * price * (1 - discount)).round()              # ok: inferred Money<EUR>
 net_price: Price<order.currency, uom> default price * (1 - discount)
 # error: Exact<Price<order.currency, uom>> must be rounded with .round() before it is stored as Price<order.currency, uom>
@@ -287,7 +287,7 @@ To split an amount into parts that add up exactly, use
 An untyped formula keeps its exact type: `avg = total / count` is `Exact<Money>`. Declare
 `Exact<T>` when you want to keep the precision on purpose:
 
-```quadra
+```typerule
 avg_cost: Exact<Price<company.currency, uom>> per company =
     stock_value / stock_qty if stock_qty > 0 else standard_cost
 ```
@@ -321,7 +321,7 @@ currencies or units on purpose, for example as weights:
 
 Summing amounts over records is allowed only if they are in one currency:
 
-```quadra
+```typerule
 untaxed = lines.sum(l => l.subtotal)            # ok: every line is in the order's currency
 all = SalesLine.all().sum(l => l.subtotal)      # error
 ```

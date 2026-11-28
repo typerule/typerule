@@ -1,10 +1,10 @@
 # Step 13: Talking to other systems
 
-<SandboxLink project="tutorial-13" file="webshop.qd" />
+<SandboxLink project="tutorial-13" file="webshop.tr" />
 
 **Goal:** the shop does not live alone. It now has:
 
-- a **web shop** that takes orders online: each one must arrive in Quadra as a confirmed order,
+- a **web shop** that takes orders online: each one must arrive in TypeRule as a confirmed order,
   and the web shop must always show our current products and prices;
 - a **carrier**: when an order ships, a parcel is booked through its API, and the tracking
   number it answers is kept on the order;
@@ -15,7 +15,7 @@ log of what happened to it. None is lost if the server stops halfway, and none i
 
 ## Variables and connections
 
-The code never holds an address or a password. `quadra.toml` declares the **variables**, whose
+The code never holds an address or a password. `typerule.toml` declares the **variables**, whose
 values depend on where the app runs, and the **connections**, the systems we talk to:
 
 ```toml
@@ -50,12 +50,12 @@ password = { var = "SMTP_PASSWORD" }
 from = "Beans & Leaves <shop@beans.example.com>"
 ```
 
-- A **secret** cannot be written in `quadra.toml`, which is in the repository, and the code
+- A **secret** cannot be written in `typerule.toml`, which is in the repository, and the code
   cannot read one. Only a connection uses it, for its credentials. Its value comes from the
-  environment, a `.env` file next to the project, or `quadra cloud env set` on Quadra Cloud.
+  environment, a `.env` file next to the project, or `typerule cloud env set` on TypeRule Cloud.
 - A variable that is not secret can be read by actions and reactions as `env.SHOP_EMAIL`.
   Tests use its `test` value.
-- `rate = "5/s"` respects the carrier's limit: Quadra never sends faster than that.
+- `rate = "5/s"` respects the carrier's limit: TypeRule never sends faster than that.
 
 ## Messages in: `inbound`
 
@@ -63,7 +63,7 @@ The web shop calls a URL of ours with each new order, as JSON (a *webhook*). Its
 own names: `name` for the order number, a nested `customer`, `line_items`. A **record
 `from json`** describes it once: each field, its type, and where it is in the document.
 
-```quadra
+```typerule
 record WebLine from json:
     sku: Code
     quantity: Decimal
@@ -78,7 +78,7 @@ record WebOrder from json:
 
 An `inbound` says where messages arrive and what to do with each one:
 
-```quadra
+```typerule
 # The web shop POSTs each new order to https://<our app>/in/webshop/orders.
 inbound WebOrderIn via webshop path "/orders" as m: WebOrder:
     key m.id                                # sent twice? handled once
@@ -114,9 +114,9 @@ Going out takes two steps. A transaction decides **what** happened, with `emit`.
 decides **how** it is sent. The event leaves only **after** the transaction commits. An
 order cancelled by an error halfway never books a parcel.
 
-`shipping.qd` books a parcel when an order ships:
+`shipping.tr` books a parcel when an order ships:
 
-```quadra
+```typerule
 event ParcelRequested(order: Order, number: Text, name: Text, street: Text, city: Text, zip: Text)
 
 on Order enters Shipped as o:
@@ -127,7 +127,7 @@ on Order enters Shipped as o:
 
 The carrier wants its own JSON, and answers with a tracking number:
 
-```quadra
+```typerule
 record CarrierParcel from json:
     reference: Text
     name: Text at "recipient.name"
@@ -152,9 +152,9 @@ The first lines are the **policy**: retry for two days if the carrier is down, a
 **request**. The block cannot write anything: it only builds what is sent.
 
 What came back is handled by a reaction, in a transaction of its own. `tracking` is a new
-field of `Order` (in `orders.qd`), editable after the order is frozen:
+field of `Order` (in `orders.tr`), editable after the order is frozen:
 
-```quadra
+```typerule
 on ParcelRequested delivered as d:
     d.event.order.tracking = d.reply?.tracking
 
@@ -162,7 +162,7 @@ on ParcelRequested failed as f:
     f.event.order.notes = f"the carrier refused the parcel: {f.error}"
 ```
 
-```quadra{2,6}
+```typerule{2,6}
     notes: Text?
     tracking: Text?                         # the carrier's tracking number, once it has one
     lines: [OrderLine]
@@ -175,7 +175,7 @@ on ParcelRequested failed as f:
 `Order.ship` has emitted a `ShippingNotice` since step 6, and so far nothing sent it. Now it
 goes through the mail server:
 
-```quadra
+```typerule
 outbound ShippingNotice via mail as e:
     expires after 2 days                    # an email that late is not worth sending
     let number = e.order.number ?? ""
@@ -186,9 +186,9 @@ outbound ShippingNotice via mail as e:
 ### Keeping a catalog in step: `publish`
 
 The web shop must always have our current products. There is no event to write for that.
-`publish` says which records go and how, and Quadra sends one each time it changes:
+`publish` says which records go and how, and TypeRule sends one each time it changes:
 
-```quadra
+```typerule
 record WebProduct from json:
     sku: Code
     name: Text
@@ -217,7 +217,7 @@ Tests send nothing and receive nothing:
 - `expect sent` checks what was emitted;
 - `deliver` plays the answer of the other side.
 
-```quadra
+```typerule
 const WEB_ORDER = """
 {"id": "820982911946154508", "name": "#1001",
  "customer": {"name": "Bruno Neri", "email": "bruno@example.com"},
@@ -274,7 +274,7 @@ The message is one transaction.
 ## Run it
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -282,7 +282,7 @@ quadra test
 46 passed, 0 failed
 ```
 
-On your machine, put the secrets in a `.env` file next to `quadra.toml` (and keep it out of
+On your machine, put the secrets in a `.env` file next to `typerule.toml` (and keep it out of
 git):
 
 ```text
@@ -292,7 +292,7 @@ CARRIER_KEY=dev-carrier-key
 SMTP_PASSWORD=dev-smtp
 ```
 
-Start the server (`quadra serve --dev-login`, on port 8080) and play the web shop with
+Start the server (`typerule serve --dev-login`, on port 8080) and play the web shop with
 `curl`: sign the body with the shared secret, as the web shop does.
 
 ```bash
@@ -321,8 +321,8 @@ And with a wrong signature, as someone pretending to be the web shop:
 Every message is in the **inbox**, with its log:
 
 ```bash
-quadra inbox list
-quadra inbox log 1
+typerule inbox list
+typerule inbox log 1
 ```
 
 ```text
@@ -337,8 +337,8 @@ Every event going out is in the **outbox**. The products of the demo data are wa
 the web shop, which does not exist on your machine:
 
 ```bash
-quadra outbox list
-quadra outbox log 1
+typerule outbox list
+typerule outbox log 1
 ```
 
 ```text
@@ -349,7 +349,7 @@ quadra outbox log 1
 #1  2026-11-27T18:40:15  attempt  pending     via webshop  24 ms  beans.example.com: failed to lookup address information: nodename nor servname provided, or not known
 ```
 
-They are tried again, waiting longer each time, for a day. `quadra outbox retry`, `skip` and
+They are tried again, waiting longer each time, for a day. `typerule outbox retry`, `skip` and
 `inbox replay --dry-run` are there for the day something goes wrong
 ([CLI](/reference/cli)). The studio shows the same thing under **Integrations**.
 
@@ -364,7 +364,7 @@ They are tried again, waiting longer each time, for a day. `quadra outbox retry`
 
 ## Recap
 
-- `quadra.toml` declares **variables** (secrets never in the code) and **connections**
+- `typerule.toml` declares **variables** (secrets never in the code) and **connections**
   (`http`, `smtp`…).
 - A **record `from json`** describes another system's document: names, paths, types.
 - `inbound` receives messages: the sender is checked, the message is kept, duplicates are

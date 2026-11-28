@@ -1,6 +1,6 @@
 # Variables and connections
 
-A project talks to the outside through what it declares in `quadra.toml`: **variables**,
+A project talks to the outside through what it declares in `typerule.toml`: **variables**,
 whose values depend on where the app runs (an address, a rate, a token), and **connections**,
 the systems it sends to (an HTTP endpoint, an SMTP server). The code names them; it never
 holds a value that belongs to an environment, and it never reads a secret.
@@ -27,7 +27,7 @@ password = { var = "SMTP_PASSWORD" }
 from = "Acme <noreply@example.com>"
 ```
 
-```quadra
+```typerule
 entity Order:
     number: Text
     customer_email: Email
@@ -53,7 +53,7 @@ Three declarations, each with one job:
 |---|---|---|
 | `event OrderShipped(number: Text)` | the code | the **shape**: the fields every event of this kind carries, with their types |
 | `emit OrderShipped(number=number)` | an action or a reaction | the **content**: the values of those fields, computed from the data in the transaction that emits it |
-| `outbound OrderShipped via shop path "/hooks/orders"` | the code, naming a connection of `quadra.toml` | the **delivery**: where it goes and how (the url, the credentials, the signature), after the commit |
+| `outbound OrderShipped via shop path "/hooks/orders"` | the code, naming a connection of `typerule.toml` | the **delivery**: where it goes and how (the url, the credentials, the signature), after the commit |
 
 The content is made once, at `emit`, and written to the outbox with the commit: what goes out
 is exactly what the transaction decided, even if the data changes before the delivery or an
@@ -62,7 +62,7 @@ fields into the message the connection sends. Through HTTP, the fields become th
 the JSON body ([Webhooks](#webhooks)); through SMTP, the event's `to`, `subject` and `body`
 become the email ([Emails](#emails)). To send something different, emit different values:
 
-```quadra
+```typerule
 entity Shipment:
     order: Text
     carrier: Text
@@ -91,7 +91,7 @@ Each key of `[vars]` is a variable, in capitals, digits and `_` (`SHOP_TOKEN`):
 |---|---|
 | `type` | `Text` (when not given), `Integer`, `Decimal` or `Boolean`: the values are checked against it, and `env.NAME` has that type |
 | `default` | the value where the environment gives none. A variable without a default must have a value wherever the app runs |
-| `secret` | `true`: a credential. The code cannot read it; only a connection uses it. It has no default, since `quadra.toml` is in the repository |
+| `secret` | `true`: a credential. The code cannot read it; only a connection uses it. It has no default, since `typerule.toml` is in the repository |
 | `test` | the value in the project's tests (see [Testing](#in-tests)); without it, the default |
 | `description` | shown by the editor next to `env.NAME` |
 
@@ -99,25 +99,25 @@ Each key of `[vars]` is a variable, in capitals, digits and `_` (`SHOP_TOKEN`):
 
 The code reads a variable that is not secret as `env.NAME`:
 
-```quadra
+```typerule
 action ship():
     note = f"shipped by {env.SHOP_NAME}"
 ```
 
 | Error | Why |
 |---|---|
-| `` `env.NOPE`: quadra.toml declares no variable NOPE ([vars]) `` | every variable is declared |
-| `SHOP_TOKEN is a secret: the code cannot read it (a connection of quadra.toml uses it for its credentials)` | a secret goes only to a connection: it cannot end up in a field, an event or a log |
+| `` `env.NOPE`: typerule.toml declares no variable NOPE ([vars]) `` | every variable is declared |
+| `SHOP_TOKEN is a secret: the code cannot read it (a connection of typerule.toml uses it for its credentials)` | a secret goes only to a connection: it cannot end up in a field, an event or a log |
 | `` `env.SHOP_NAME` is not allowed here: its value depends on where the app runs, … `` | formulas, checks, functions and constants must give the same result in every environment and when the history is replayed. Read variables in actions, reactions and scripts, where what they produce is written to the history |
 
 ### Where the values come from
 
 | Where the app runs | Values |
 |---|---|
-| `quadra serve` | the process's environment, then a `.env` file at the project root for what the environment does not have. A variable without a default and without a value stops it from starting: `error: a variable is not set: SHOP_TOKEN (declared in quadra.toml, [vars], without a default)` |
-| `quadra dev` | the same; a missing value is a warning, and the events with an `outbound` wait in the outbox |
-| `quadra test` | the `test` values, else the defaults: never the environment |
-| Quadra Cloud | the values of the environment ([`quadra cloud env`](#on-quadra-cloud)); previews and forks do not inherit production's |
+| `typerule serve` | the process's environment, then a `.env` file at the project root for what the environment does not have. A variable without a default and without a value stops it from starting: `error: a variable is not set: SHOP_TOKEN (declared in typerule.toml, [vars], without a default)` |
+| `typerule dev` | the same; a missing value is a warning, and the events with an `outbound` wait in the outbox |
+| `typerule test` | the `test` values, else the defaults: never the environment |
+| TypeRule Cloud | the values of the environment ([`typerule cloud env`](#on-typerule-cloud)); previews and forks do not inherit production's |
 
 A `.env` file holds `NAME=value` lines (`#` starts a comment, quotes are removed). Keep it out
 of the repository.
@@ -130,7 +130,7 @@ written as text or taken from a variable with `{ var = "NAME" }`; a credential (
 a **secret** variable:
 
 ```text
-quadra.toml, [connections.shop]: bearer is a credential: not written in quadra.toml (it is in the repository) but `{ var = "NAME" }`, a secret variable
+typerule.toml, [connections.shop]: bearer is a credential: not written in typerule.toml (it is in the repository) but `{ var = "NAME" }`, a secret variable
 ```
 
 ### `kind = "http"`
@@ -152,7 +152,7 @@ quadra.toml, [connections.shop]: bearer is a credential: not written in quadra.t
 One authentication at most: `bearer`, `api_key`, `user` and `password`, or OAuth2. A
 certificate and a signature go with any of them.
 
-**OAuth2.** With `oauth2_token_url`, Quadra asks the token itself (the *client credentials*
+**OAuth2.** With `oauth2_token_url`, TypeRule asks the token itself (the *client credentials*
 grant: `grant_type=client_credentials`, with `scope` when given), keeps it until a minute
 before it expires (`expires_in`, an hour when not said), and sends it as
 `Authorization: Bearer <token>`. The client's id and secret go as basic authentication, or in
@@ -171,7 +171,7 @@ client_certificate = { var = "ERP_CLIENT_PEM" }    # if the ERP asks for one
 ```
 
 **A signature in the receiver's format.** Without `signature_header`, `signing_secret` writes
-Quadra's own `Quadra-Signature` ([Webhooks](#webhooks)). A receiver that checks a signature of
+TypeRule's own `TypeRule-Signature` ([Webhooks](#webhooks)). A receiver that checks a signature of
 its own says how it wants it:
 
 | Key | Meaning |
@@ -231,7 +231,7 @@ password = { var = "PEC_PASSWORD" }
 | `insecure` | `true` allows `imap://` without TLS: for a local test server such as GreenMail |
 | `location` | `"agent:<name>"`: read by an on-premise agent, in the network of the mail server (with a password only) |
 
-```quadra
+```typerule
 entity Invoice:
     number: Text
     supplier: Text
@@ -408,7 +408,7 @@ into it and not listed among the attachments.
 A receipt links to the PEC it is about by `pec.message_id`: the `Message-ID` the app gave the
 PEC it sent (keep it on the record that sent it, as `SentPec` above). The signature
 `smime.p7s` is not verified: the mailbox is the provider's, read over TLS, and the provider is
-who signs; keep the mailbox's `Quadra/processed` folder (or the provider's archive) where the
+who signs; keep the mailbox's `TypeRule/processed` folder (or the provider's archive) where the
 law asks for the messages as received.
 
 **Where the mails go.** A mail is never deleted, and taking it does not mark it read
@@ -416,10 +416,10 @@ law asks for the messages as received.
 
 | State of the message | Moved to |
 |---|---|
-| `done`, `skipped`, `superseded` | `Quadra/processed` |
-| `rejected` | `Quadra/rejected` (the error stays in its log, `quadra inbox log`) |
+| `done`, `skipped`, `superseded` | `TypeRule/processed` |
+| `rejected` | `TypeRule/rejected` (the error stays in its log, `typerule inbox log`) |
 
-The folders are created when missing, with the server's separator (`Quadra.processed` where
+The folders are created when missing, with the server's separator (`TypeRule.processed` where
 it is `.`). The move is `UID MOVE` where the server has it, else a copy, the original flagged
 `\Deleted` and expunged (`UID EXPUNGE` with UIDPLUS; a server without it expunges every mail
 flagged `\Deleted` in that mailbox). A mail someone moved meanwhile counts as settled.
@@ -438,7 +438,7 @@ flagged `\Deleted` in that mailbox). A mail someone moved meanwhile counts as se
 Some systems are reached only with the consent of one of their users: an app of a shop
 (Shopify), a mailbox of Gmail or Microsoft 365. The connection says where to ask
 (`oauth2_grant = "authorization_code"`); an admin of the app gives the consent once, in the
-provider's page, and Quadra keeps the tokens and refreshes them.
+provider's page, and TypeRule keeps the tokens and refreshes them.
 
 ```toml
 [vars]
@@ -479,7 +479,7 @@ scope = "https://mail.google.com/"
 | `scope` | what the consent covers, in the provider's words: `https://mail.google.com/` for Gmail, `https://outlook.office.com/IMAP.AccessAsUser.All offline_access` for Microsoft 365 (`offline_access` gives the refresh token) |
 
 Register `https://<app>/oauth/<connection>/callback` with the provider as the redirect URL
-(`https://shop.quadra.run/oauth/shop/callback`).
+(`https://shop.typerule.app/oauth/shop/callback`).
 
 | Step | What happens |
 |---|---|
@@ -491,20 +491,20 @@ Register `https://<app>/oauth/<connection>/callback` with the provider as the re
 | Not connected | the same wait, with `` `shop` is not connected: an admin gives the consent at /v1/connections/shop/authorize `` |
 | Disconnect | `POST /v1/connections/<name>/disconnect` forgets the tokens (revoke the app at the provider too) |
 
-**Where the tokens are.** In the app's database (`_quadra_oauth`, one row per connection),
-encrypted with AES-256-GCM under the key `QUADRA_TOKEN_KEY` of the server's environment, bound
+**Where the tokens are.** In the app's database (`_typerule_oauth`, one row per connection),
+encrypted with AES-256-GCM under the key `TYPERULE_TOKEN_KEY` of the server's environment, bound
 to the connection's name. They go with the database (backups, its log) and never in the clear;
 they never appear in the logs, the API or the studio. Without the key a connection with consent
 waits, saying so, and nothing is kept:
 
 ```bash
-export QUADRA_TOKEN_KEY=$(openssl rand -base64 32)    # 32 bytes, base64 or hex; quadra serve reads it
+export TYPERULE_TOKEN_KEY=$(openssl rand -base64 32)    # 32 bytes, base64 or hex; typerule serve reads it
 ```
 
 | Where | The key |
 |---|---|
-| `quadra serve`, `quadra dev` | the process's environment (keep it with the server's other secrets: a lost key means connecting again) |
-| Quadra Cloud | the platform's servers have it: nothing to set |
+| `typerule serve`, `typerule dev` | the process's environment (keep it with the server's other secrets: a lost key means connecting again) |
+| TypeRule Cloud | the platform's servers have it: nothing to set |
 
 **What is shown.** `GET /v1/integrations` (the studio's page "Integrations") and
 `GET /v1/connections` list each connection, and for one with consent:
@@ -523,20 +523,20 @@ on-premise agent`). Tests never ask for tokens: they send and receive nothing.
 
 ## `outbound`
 
-```quadra
+```typerule
 outbound OrderShipped via shop path "/hooks/orders"
 outbound SendEmail via mail
 ```
 
 `outbound Event via connection` sends every event of that kind through the connection,
 **after its transaction has committed** and the commit is confirmed where it is kept (on
-Quadra Cloud, as the plan's durability says): an event emitted by a transaction that is undone,
+TypeRule Cloud, as the plan's durability says): an event emitted by a transaction that is undone,
 or whose commit could still be lost, never leaves. An event has at most one `outbound`.
 
 | Error | Why |
 |---|---|
 | `` no event `Nope` (declare it with `event Nope(…)`) `` | |
-| `` no connection `ftp` in quadra.toml ([connections.ftp]) `` | |
+| `` no connection `ftp` in typerule.toml ([connections.ftp]) `` | |
 | `` `OrderShipped` already has an outbound: an event goes out by one connection `` | |
 | ``an email event has `to`, `subject` and `body`: `Bad` has no `subject` `` | an SMTP connection sends the event's `to`, `subject` and `body` (Text or Email) |
 | ``the path `x` is a path of the connection's url: from `/`, no spaces, no `..` `` | |
@@ -547,7 +547,7 @@ Without a block, an event goes out as the webhook below (or, by SMTP, as the ema
 `subject` and `body`). With a block, the code builds the request in the shape the receiver
 wants, from the event and the data:
 
-```quadra
+```typerule
 record ErpShipment from json:
     order: Text at "order.number"
     weight: Decimal at "parcel.weight_kg"
@@ -583,7 +583,7 @@ as for a webhook.
 The first lines of an `outbound … as e:` block say how it is delivered. They are all optional;
 a block may have only them (then the request is the usual webhook or email):
 
-```quadra
+```typerule
 outbound ShippedEmail via mail as e:
     expires after 1 days                          # an email a day late is not worth sending
     unless e.order.state is Cancelled             # nor one about an order cancelled meanwhile
@@ -624,7 +624,7 @@ event, the last three on the data as it was at the emit. Every decision (`expire
 
 An API that takes many items in one call gets them in batches:
 
-```quadra
+```typerule
 outbound StockChanged via shop path "/inventory/bulk" batch 50 within 30 seconds as e:
     latest by e.product
     post("", ShopBulk(levels=e.map(x => ShopLevel(sku=x.product.code, available=x.available))))
@@ -635,16 +635,16 @@ outbound StockChanged via shop path "/inventory/bulk" batch 50 within 30 seconds
 | When | a batch goes once it has `50` events, or once its oldest has waited `30 seconds` (without `within`, at once with what is there) |
 | `e` | in the lines of policy, each event (they decide which events wait, expire or are superseded); in the code, the list of the batch's events, oldest first |
 | The data | read as it was at the last of the batch's emits |
-| The outcome | the same for each of its events: each is delivered or failed, with its own reactions; the `Idempotency-Key` is the batch's (`quadra-batch-…`), the same at every attempt |
+| The outcome | the same for each of its events: each is delivered or failed, with its own reactions; the `Idempotency-Key` is the batch's (`typerule-batch-…`), the same at every attempt |
 | Not with | `ordered by`, `key`, `reply`: a batch's events go together |
 
 ### `publish`: keeping a record in step with another system
 
 When another system must always have the current state of a kind of record (the products of a
 shop, the customers of a CRM), there is no event to write: `publish` says which records go and
-how, and Quadra sends a record each time it is created or changes.
+how, and TypeRule sends a record each time it is created or changes.
 
-```quadra
+```typerule
 publish Product to shop as p:
     when p.sellable                               # only these records
     on price, stock, name                         # only a change of these fields sends it again
@@ -659,7 +659,7 @@ publish Product to shop as p:
 | `debounce D` | it waits `D` after the change; a newer change of the same record in the meantime supersedes it |
 | the code | builds the request from `p`, the record as it was at the change, like the block of an `outbound` |
 
-What it means is an `outbound`: Quadra makes an event per record (`PublishProductToShop`, with
+What it means is an `outbound`: TypeRule makes an event per record (`PublishProductToShop`, with
 the field `record`), emits it when the record is created or changes, and delivers it with
 `latest by` the record and `delay` the debounce. So everything about an outbound holds:
 attempts, the log, retry and skip, the policy lines of [above](#the-policy-how-long-when-in-what-order)
@@ -677,14 +677,14 @@ each other in step). A change made by anyone else, or through another connection
 
 ### Who owns a field
 
-When both systems change a record (the shop and Quadra each edit products), say which side
+When both systems change a record (the shop and TypeRule each edit products), say which side
 owns each field, and let each side send only what it owns: `publish … on` lists the fields
-Quadra owns, and the `inbound` writes only the fields the other system owns. A change of the
-shop's fields that comes in is then never sent back, and the shop never overwrites Quadra's:
+TypeRule owns, and the `inbound` writes only the fields the other system owns. A change of the
+shop's fields that comes in is then never sent back, and the shop never overwrites TypeRule's:
 
-```quadra
+```typerule
 publish Product to shop as p:
-    on price, name                      # Quadra owns price and name
+    on price, name                      # TypeRule owns price and name
     put(f"/products/{p.sku}", ShopProduct(sku=p.sku, price=p.price, name=p.name))
 
 inbound StockIn via shop path "/inventory" as m: ShopStock:
@@ -698,7 +698,7 @@ inbound StockIn via shop path "/inventory" as m: ShopStock:
 Another system has its own id for each record. Keep it in a field of the record, one per
 system, set from its answer:
 
-```quadra
+```typerule
 entity Product:
     sku: Text unique
     price: Decimal
@@ -754,10 +754,10 @@ The headers:
 
 | Header | Value |
 |---|---|
-| `Quadra-Event` | the event's name |
-| `Quadra-Delivery` | its `id` |
-| `Idempotency-Key` | `quadra-<commit>-<id>` (the first 16 characters of the hash of the commit that emitted it, and its `id`): the same on every attempt of the same event, never the same for two events |
-| `Quadra-Signature` | with a `signing_secret`: `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">` |
+| `TypeRule-Event` | the event's name |
+| `TypeRule-Delivery` | its `id` |
+| `Idempotency-Key` | `typerule-<commit>-<id>` (the first 16 characters of the hash of the commit that emitted it, and its `id`): the same on every attempt of the same event, never the same for two events |
+| `TypeRule-Signature` | with a `signing_secret`: `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">` |
 
 A receiver checks the signature by computing the HMAC of the timestamp, a dot and the raw
 body with the shared secret, comparing it in constant time, and refusing a timestamp more than
@@ -786,7 +786,7 @@ When a delivery ends, delivered or failed for good, the code can react to it in 
 of its own, as the system, with the cause `outbound:Event#id delivered` (or `failed`): the
 outcome is then in the history like any other write.
 
-```quadra
+```typerule
 entity Order:
     number: Text
     note: Text?
@@ -817,7 +817,7 @@ on OrderPlaced failed as f:
 
 The event must have an `outbound`: `` `Orphan` has no `outbound`: nothing delivers it, so it is
 never delivered or failed ``. A reaction that fails does not change the outcome (the receiver
-got the event, or not): the error goes to the event's log (`quadra outbox log`), as a step
+got the event, or not): the error goes to the event's log (`typerule outbox log`), as a step
 `reaction`.
 
 An event that is not sent has reactions too: `on OrderPlaced expired as x:` (its `expires
@@ -829,7 +829,7 @@ A message rejected for good, as it came (not its record) or by its code (once `r
 passed), runs `on OrderIn rejected as r:`: the place to tell someone, or to open a task for the
 person who fixes it.
 
-```quadra
+```typerule
 on OrderIn rejected as r:
     let t = Task(title=f"Shop order not taken: {r.error}", detail=r.message, team=sales)
 ```
@@ -858,14 +858,14 @@ good), `skipped` (by `unless`, or by hand with a reason), `expired` (`expires af
 `superseded` (`latest by`). Every attempt is written to the event's **log**
 with the date and time, the connection, how long it took, the HTTP status or SMTP reply, the
 error and the beginning of the answer; so is every `retry` and `skip`, with who asked and why.
-The log is kept with the data (on Quadra Cloud, in the bucket like any write) and never
+The log is kept with the data (on TypeRule Cloud, in the bucket like any write) and never
 changed:
 
 ```bash
-quadra outbox list --state failed
-quadra outbox log 41
-quadra outbox retry 41                                  # failed or skipped: pending again
-quadra outbox skip 42 --reason "the order was cancelled"
+typerule outbox list --state failed
+typerule outbox log 41
+typerule outbox retry 41                                  # failed or skipped: pending again
+typerule outbox skip 42 --reason "the order was cancelled"
 ```
 
 ```text
@@ -875,7 +875,7 @@ quadra outbox skip 42 --reason "the order was cancelled"
         {"ok":true}
 ```
 
-([CLI](/reference/cli#events-quadra-outbox)). Delivery is **at least once**: if the
+([CLI](/reference/cli#events-typerule-outbox)). Delivery is **at least once**: if the
 server stops between sending and recording the answer, the event is sent again with the same
 `Idempotency-Key`, which the receiver should use to ignore what it has already seen.
 
@@ -900,7 +900,7 @@ inbox = "1 year"
 outbox = "30 days, then archive"   # written to an archive in the store of files first
 ```
 
-```quadra
+```typerule
 inbound OrderIn via shop path "/orders" as m: ShopOrder:
     keep 10 years                   # or `keep forever`, `keep 30 days, then archive`
     …
@@ -909,9 +909,9 @@ inbound OrderIn via shop path "/orders" as m: ShopOrder:
 An archive is a file of JSON lines, compressed, in the project's store of files
 (`archive/messages-<when>.jsonl.gz`); the pruning waits while it cannot be written.
 
-On Quadra Cloud connections only reach public addresses: a name that resolves to a private,
+On TypeRule Cloud connections only reach public addresses: a name that resolves to a private,
 loopback or link-local address (the clouds' metadata, `169.254.169.254`) is refused, and so
-is a redirect. Previews and forks deliver nothing ([On Quadra Cloud](#on-quadra-cloud)).
+is a redirect. Previews and forks deliver nothing ([On TypeRule Cloud](#on-typerule-cloud)).
 
 ## `inbound`: messages in
 
@@ -930,7 +930,7 @@ inbound_signature = "shopify"
 inbound_secret = { var = "SHOP_WEBHOOK_SECRET" }
 ```
 
-```quadra
+```typerule
 record ShopOrder from json:
     id: Text
     number: Text at "name"
@@ -957,7 +957,7 @@ The shop sends to `POST https://<app>/in/shop/orders` (`/in/<connection>` and th
 
 | `inbound_signature` | What the sender adds, with `inbound_secret` |
 |---|---|
-| `quadra` | `Quadra-Signature: t=…,v1=…` (Quadra's own webhooks: [Webhooks](#webhooks)) |
+| `typerule` | `TypeRule-Signature: t=…,v1=…` (TypeRule's own webhooks: [Webhooks](#webhooks)) |
 | `stripe` | `Stripe-Signature: t=…,v1=…` |
 | `hmac` | `X-Signature: <hex HMAC-SHA256 of the body>` |
 | `shopify` | `X-Shopify-Hmac-Sha256: <base64 HMAC-SHA256 of the body>` |
@@ -973,7 +973,7 @@ also accepted while the sender switches to a new secret; `inbound_max_kb` is the
 Lines after `key`, before the code, say how its messages are handled when they do not come
 as the code expects:
 
-```quadra
+```typerule
 inbound StockIn via shop path "/inventory" as m: ShopStock:
     latest by m.sku using m.updated_at       # an older update arriving late is dropped
     retry for 1 hour                         # a product not here yet: tried again meanwhile
@@ -1003,18 +1003,18 @@ The messages, their states (`received`, `done`, `rejected`, `skipped`, `supersed
 log of each, with the same commands as the outbox:
 
 ```bash
-quadra inbox list --state rejected
-quadra inbox log 12
-quadra inbox retry 12                     # handled again by the code deployed now
-quadra inbox replay 12 --dry-run          # what the code of now would do with it, nothing written
-quadra inbox skip 13 --reason "a test order from the shop"
+typerule inbox list --state rejected
+typerule inbox log 12
+typerule inbox retry 12                     # handled again by the code deployed now
+typerule inbox replay 12 --dry-run          # what the code of now would do with it, nothing written
+typerule inbox skip 13 --reason "a test order from the shop"
 ```
 
 ### Pulled instead of sent
 
 An API that sends nothing is asked, at intervals, for what changed since the last time:
 
-```quadra
+```typerule
 record ShopOrders from json:
     orders: [ShopOrder]
 
@@ -1035,7 +1035,7 @@ inbound OrderPulled via shop as m: ShopOrder:
 Each message pulled is kept and handled as one sent in: the same states, duplicates, log
 and commands. A pull that fails (no answer, not a 2xx, not JSON) is tried again within five
 minutes, or after its `Retry-After`; the error is in the log of message 0 of the inbound. Pulls
-run only where the app delivers its events (production on Quadra Cloud), and a sleeping app is
+run only where the app delivers its events (production on TypeRule Cloud), and a sleeping app is
 woken for the one due. A pull can sit next to webhooks on the same inbound (`path`), to catch
 what a webhook missed.
 
@@ -1053,7 +1053,7 @@ BANK_FTP_PASSWORD = { secret = true }
 [connections.pos]
 kind = "sftp"
 url = "sftp://files.example.com"            # sftp://host:2222/data: another port, a base folder
-user = "quadra"
+user = "typerule"
 password = { var = "POS_SFTP_PASSWORD" }    # or private_key = { var = "POS_SFTP_KEY" }
 known_host = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 
@@ -1080,7 +1080,7 @@ trying again; a server down or slow is tried again at the next pull.
 
 ### Pulled: a folder, then `processed/` and `rejected/`
 
-```quadra
+```typerule
 entity Sale:
     store: Code
     sku: Code
@@ -1141,7 +1141,7 @@ seconds.
 
 ### `write`: files out
 
-```quadra
+```typerule
 event SaleExported(store: Code, sku: Code, qty: Int, amount: Decimal)
 
 record HostRow from fixed(encoding="ibm-1144"):
@@ -1159,13 +1159,13 @@ connection's folder (no `..`, not from `/`); its folders are made when missing. 
 is text (written as UTF-8), a [document](/reference/documents) rendered (its bytes), a record `from json` or `from xml` (its document), or a list of
 rows of a record `from csv` or `from fixed`, written in the record's encoding: latin1, or
 EBCDIC with its packed numbers, byte for byte. The file is written under a hidden name in
-the same folder (`.a.dat.quadra-….part`) and renamed into place once complete: whoever
+the same folder (`.a.dat.typerule-….part`) and renamed into place once complete: whoever
 reads the folder never sees half a file. A file already there is replaced.
 
 ## Databases of other systems
 
 An ERP, a warehouse system, an AS/400 that publishes nothing over HTTP can still be read and
-written where its data is: its database. Quadra reads a table a piece at a time, from where it
+written where its data is: its database. TypeRule reads a table a piece at a time, from where it
 stopped, and writes rows into tables agreed for the exchange; it never runs other SQL there.
 
 ```toml
@@ -1177,20 +1177,20 @@ AS400_PASSWORD = { secret = true }
 [connections.erp_db]
 kind = "postgres"
 url = "postgres://erp-db.example.com:5432/erp"
-user = "quadra"
+user = "typerule"
 password = { var = "ERP_DB_PASSWORD" }
 
 [connections.wms_db]
 kind = "mysql"                                   # or "sqlserver": sqlserver://host:1433/database
 url = "mysql://wms.example.com:3306/wms"
-user = "quadra"
+user = "typerule"
 password = { var = "WMS_DB_PASSWORD" }
 timeout = "60s"
 
 [connections.as400]
 kind = "odbc"
 url = "DSN=AS400;CommitMode=0"                  # the DSN of the agent's machine, or a whole connection string
-user = "QUADRA"
+user = "TYPERULE"
 password = { var = "AS400_PASSWORD" }
 location = "agent:milano"                       # ODBC runs only in an agent
 insecure = true                                 # the agent is in the same network
@@ -1205,12 +1205,12 @@ insecure = true                                 # the agent is in the same netwo
 | `insecure` | `true`: no TLS, for a database in the same network as the agent that reaches it. Without it the connection is TLS, the server's certificate checked against the authorities the system trusts |
 | `location` | `"agent:<name>"`: reached by that on-premise agent, in the database's own network, which holds the credentials |
 
-Give Quadra a user of its own on the database, allowed to read the tables it pulls and to
+Give TypeRule a user of its own on the database, allowed to read the tables it pulls and to
 insert into the exchange tables, and nothing else.
 
 ### Reading a table: `pull "TABLE"`
 
-```quadra
+```typerule
 record ErpOrder from json:
     id: Int at "ORDER_ID"
     number: Text at "ORDER_NO"
@@ -1237,7 +1237,7 @@ inbound OrderIn via erp_db as m: ErpOrder:
 Each row is a JSON object of its columns, read as the inbound's record `from json`: a field
 reads the column of its `at`, else of its name, exactly as the database names it. A field whose
 column is not in the table stops the pull, with the reason in the log of the inbound
-(`quadra inbox log 0`), before any row is kept:
+(`typerule inbox log 0`), before any row is kept:
 
 ```text
 the table erp.orders has no column `CUSTOMER_CODE` (the field `customer` of ErpOrder); its columns: ORDER_ID, ORDER_NO, CUSTOMER, TOTAL, UPDATED_AT
@@ -1264,7 +1264,7 @@ text, a timestamp `"2026-11-27T10:14:03.123456"`).
 
 ### Writing: `insert(table, record)`
 
-```quadra
+```typerule
 record ErpOrderRow from json:
     number: Text at "ORDER_NO"
     customer: Text at "CUSTOMER_CODE"
@@ -1284,7 +1284,7 @@ CREATE TABLE erp.exchange_orders (
     "CUSTOMER_CODE" VARCHAR(20) NOT NULL,
     "TOTAL" NUMERIC(14, 2) NOT NULL,
     "PLACED_AT" TIMESTAMP NOT NULL,
-    quadra_key VARCHAR(100) UNIQUE,        -- each event once
+    typerule_key VARCHAR(100) UNIQUE,        -- each event once
     taken_at TIMESTAMP                     -- set by the other system when it takes the row
 );
 ```
@@ -1292,9 +1292,9 @@ CREATE TABLE erp.exchange_orders (
 | Rule | Detail |
 |---|---|
 | One row | the block ends with `insert`: one `INSERT` of the record's columns (its fields' `at`, else their names) into the table named in the code, its values bound as parameters and read by the database in each column's type (a `Decimal` exactly, a `DateTime` in UTC). The record is `from json`, flat |
-| Each event once | a table with a column `quadra_key` gets the event's idempotency key there. An event sent again (the answer lost, a restart) whose key is already in the table is delivered and not written again; with `UNIQUE` on the column, two attempts at once cannot both write it either. Without the column, an event sent again is a second row |
+| Each event once | a table with a column `typerule_key` gets the event's idempotency key there. An event sent again (the answer lost, a restart) whose key is already in the table is delivered and not written again; with `UNIQUE` on the column, two attempts at once cannot both write it either. Without the column, an event sent again is a second row |
 | Refused | a column the table does not have (with the table's columns in the error), a table that is not there, a value the column does not take: the event fails for good, the reason in its log. A database that does not answer, a timeout, a deadlock: tried again |
-| Credentials refused | for good, like a malformed row: correct them and `quadra outbox retry` |
+| Credentials refused | for good, like a malformed row: correct them and `typerule outbox retry` |
 
 **Only exchange tables.** Write only into tables made for the exchange and agreed with the
 other system, which reads them with its own programs, checks them and takes them in; never into
@@ -1302,7 +1302,7 @@ its application tables. A row written there directly skips the rules, the number
 side effects of the system that owns them. On an AS/400 this is the rule without exception:
 writing into the files of the application bypasses its RPG programs, so the system's own
 checks and updates never happen. Ask for an exchange file (with its library, its columns and
-who clears it), and give Quadra's user the right to insert there only.
+who clears it), and give TypeRule's user the right to insert there only.
 
 ### ODBC and the AS/400
 
@@ -1310,13 +1310,13 @@ who clears it), and give Quadra's user the right to insert there only.
 The driver is installed where the connection runs, so an ODBC connection has
 `location = "agent:<name>"`: the agent on a machine of the company's network, with unixODBC and
 the IBM i Access ODBC Driver, runs its pulls and its inserts. A server built without ODBC
-(Quadra Cloud) leaves them waiting, saying so. On ODBC a page is read with `FETCH FIRST n ROWS ONLY`.
+(TypeRule Cloud) leaves them waiting, saying so. On ODBC a page is read with `FETCH FIRST n ROWS ONLY`.
 A file that is not journaled takes inserts only without commitment control: `CommitMode=0` in
 the connection string of the IBM i Access driver.
 
 ### Where a database is reached
 
-On Quadra Cloud a connection reaches public addresses only: a database name that resolves to a
+On TypeRule Cloud a connection reaches public addresses only: a database name that resolves to a
 private, loopback or link-local address is refused (`… is not a public address`), so is one in
 the url. A database inside a company's network, which is where they nearly always are, is
 reached through an agent there (`location = "agent:<name>"`), with `insecure = true` when the
@@ -1351,7 +1351,7 @@ copies = 2
 | `location` | `"agent:<name>"`: printed by that on-premise agent, in the printer's network |
 | `rate`, `concurrency`, `pause_after` | as for any connection ([Limits](#limits-of-the-other-side)); `concurrency` is 1 when not given: a printer takes one job at a time |
 
-```quadra
+```typerule
 event ParcelReady(order: Order)
 
 outbound ParcelReady via zebra as e:
@@ -1375,7 +1375,7 @@ outbound InvoicePosted via office as e:
 | The printer is off, refuses the connection, does not answer in `timeout` | tried again, like a server down: the event stays pending, each attempt in its log (`the printer 192.168.1.50:9100: Connection refused`) |
 | `lp` not installed, or it fails (an unknown queue) | tried again, with what `lp` said: `` `lp` is not installed where it runs: lp://Office prints with CUPS `` |
 | A url that is not a printer's (from a variable) | fails for good: `` `http://printer.lan`: a printer's url is tcp://host:port (raw printing, port 9100) or lp://NAME `` |
-| Without an agent, on Quadra Cloud | a printer at a private address is refused for good: `` 192.168.1.50 is not a public address … a printer of the company's network is reached by an on-premise agent `` |
+| Without an agent, on TypeRule Cloud | a printer at a private address is refused for good: `` 192.168.1.50 is not a public address … a printer of the company's network is reached by an on-premise agent `` |
 
 A failed attempt after part of the copies were sent sends them all again at the next one: with
 `copies` above 1, a printer that goes off in the middle of a job may print a copy more.
@@ -1385,7 +1385,7 @@ A failed attempt after part of the copies were sent sends them all again at the 
 Some systems ask and wait for the answer: a cash register asks for a price, a checkout for the
 stock. An `endpoint` answers them from the data, at `/in/<connection><path>`:
 
-```quadra
+```typerule
 record PriceQuery from json:
     sku: Text
 
@@ -1441,7 +1441,7 @@ the code, and what is written is text.
 
 ### JSON
 
-```quadra
+```typerule
 record ShopLine from json:
     sku: Text
     quantity: Int
@@ -1462,7 +1462,7 @@ record ErpShipment from json:
     note: Text?
 ```
 
-```quadra
+```typerule
 let o = ShopOrder.parse(text)             # fails with where and why: `ShopOrder.lines[0].quantity: an integer was expected, not "two"`
 let s = ErpShipment(order=o.number, weight=2.5)
 s.json()                                  # {"order":{"number":"#1001"},"parcel":{"weight_kg":2.5}}
@@ -1475,7 +1475,7 @@ s.json()                                  # {"order":{"number":"#1001"},"parcel"
 
 ### XML
 
-```quadra
+```typerule
 record InvoiceLine from xml:
     ns cbc "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
     ns cac "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
@@ -1498,7 +1498,7 @@ record Invoice from xml(root="Invoice"):
     lines: [InvoiceLine] at "cac:InvoiceLine"            # every such element, in order
 ```
 
-```quadra
+```typerule
 let inv = Invoice.parse(text)       # `Invoice/cac:InvoiceLine[2]/cbc:InvoicedQuantity: a number was expected, not `two``
 inv.lines.sum(l => l.amount)
 inv.xml()                           # <?xml version="1.0" encoding="UTF-8"?>\n<Invoice xmlns="urn:…" xmlns:cbc="urn:…" …><cbc:ID>…
@@ -1515,7 +1515,7 @@ inv.xml()                           # <?xml version="1.0" encoding="UTF-8"?>\n<I
 
 ### CSV
 
-```quadra
+```typerule
 enum Payment:
     Cash, Card, Voucher
 
@@ -1535,7 +1535,7 @@ record Movement from csv(header=false):
     reference: Text? at "2"
 ```
 
-```quadra
+```typerule
 let rows = PosRow.parse_rows(text)  # `line 14, column `IMPORTO`: a number with `,` before the decimals was expected, not `3.50``
 rows.where(r => not r.refund).sum(r => r.amount)
 rows.csv()                          # NEGOZIO;DATA;DESCRIZIONE;…\r\nMI01;27/11/2026;"Penna; blu";…\r\n
@@ -1556,7 +1556,7 @@ rows.csv()                          # NEGOZIO;DATA;DESCRIZIONE;…\r\nMI01;27/11
 The files of banks (CBI), of legacy systems and of AS/400: each field has its columns, from 1,
 both included.
 
-```quadra
+```typerule
 record CbiRow from fixed:
     kind: Code at "1..2"
     account: Code at "3..14"
@@ -1567,7 +1567,7 @@ record CbiRow from fixed:
     cro: Int? at "65..74"
 ```
 
-```quadra
+```typerule
 let rows = CbiRow.parse_rows(text)  # `line 3, columns 21..33 (`amount`): digits were expected, not `0000000012,50``
 rows.fixed()                        # 611234567     2711260000000001250CFattura 118 …\r\n
 ```
@@ -1623,18 +1623,18 @@ calls, a system behind a firewall):
 
 ```bash
 # up to 50 events, each leased to you for 60 seconds: no one else gets them meanwhile
-curl -H "Authorization: Bearer $TOKEN" "https://shop.quadra.run/v1/outbox?events=OrderShipped&limit=50&lease=60"
+curl -H "Authorization: Bearer $TOKEN" "https://shop.typerule.app/v1/outbox?events=OrderShipped&limit=50&lease=60"
 ```
 
 ```json
-{"events": [{"id": 41, "key": "quadra-3f9a0c1d2b4e5f60-41", "event": "OrderShipped", "tx": 1207,
+{"events": [{"id": 41, "key": "typerule-3f9a0c1d2b4e5f60-41", "event": "OrderShipped", "tx": 1207,
   "created_at": "2026-11-27T10:14:03Z", "attempts": 0, "data": {"number": "A-1042"}}],
  "lease_until": "2026-11-27T10:15:03Z"}
 ```
 
 ```bash
-curl -X POST -H "Authorization: Bearer $TOKEN" -d '{"ids": [41]}' https://shop.quadra.run/v1/outbox/ack
-curl -X POST -H "Authorization: Bearer $TOKEN" -d '{"id": 42, "error": "the ERP is down", "retry_after": 300}' https://shop.quadra.run/v1/outbox/nack
+curl -X POST -H "Authorization: Bearer $TOKEN" -d '{"ids": [41]}' https://shop.typerule.app/v1/outbox/ack
+curl -X POST -H "Authorization: Bearer $TOKEN" -d '{"id": 42, "error": "the ERP is down", "retry_after": 300}' https://shop.typerule.app/v1/outbox/nack
 ```
 
 | Call | Effect |
@@ -1648,25 +1648,25 @@ seen), the same states and the same log, with `pull:<user>` as the connection. O
 of a user who may edit `User.roles` takes the outbox: its events may carry anything the app
 sends out.
 
-## On Quadra Cloud
+## On TypeRule Cloud
 
 Each environment of a project (production, a preview, a fork) has values of its own, set
 with the CLI:
 
 ```bash
-quadra cloud env set SHOP_NAME Acme
-quadra cloud env set SHOP_TOKEN                     # asks for the value without showing it
-quadra cloud env set SHOP_TOKEN --environment feat-x--shop
-quadra cloud env list                               # names only, and what quadra.toml declares and is not set
-quadra cloud env unset SHOP_NAME
-quadra cloud env pull > .env                        # the values themselves: an owner of the team only
+typerule cloud env set SHOP_NAME Acme
+typerule cloud env set SHOP_TOKEN                     # asks for the value without showing it
+typerule cloud env set SHOP_TOKEN --environment feat-x--shop
+typerule cloud env list                               # names only, and what typerule.toml declares and is not set
+typerule cloud env unset SHOP_NAME
+typerule cloud env pull > .env                        # the values themselves: an owner of the team only
 ```
 
 | Rule | Detail |
 |---|---|
 | Encrypted | each value is encrypted in the platform's database; `list` never shows one, `pull` (owners only) writes them out for local development |
 | Applied | at the app's next start: a running app restarts within seconds |
-| Production | a deploy fails while a variable without a default has no value: `✗ a variable is not set: SHOP_TOKEN (declared in quadra.toml, [vars], without a default)` |
+| Production | a deploy fails while a variable without a default has no value: `✗ a variable is not set: SHOP_TOKEN (declared in typerule.toml, [vars], without a default)` |
 | Previews and forks | they copy production's data but never its values, and they deliver no event: their events stay in the outbox, so a copy of production never sends with production's connections |
 | Egress | connections reach public addresses only: what is in another network goes through an [agent](#on-premise-agents) |
 | Who | people change and read values; a project's token (CI) cannot |
@@ -1674,16 +1674,16 @@ quadra cloud env pull > .env                        # the values themselves: an 
 ## On-premise agents
 
 A database, an SFTP server, a printer or a cash register in a company's network is behind
-its firewall: Quadra cannot reach it, and the company does not want to open a port. An
-**agent** is a program installed in that network (`quadra agent`, the same binary as
-`quadra`, on Linux, Windows or macOS) that opens connections **only outwards**, to the app,
+its firewall: TypeRule cannot reach it, and the company does not want to open a port. An
+**agent** is a program installed in that network (`typerule agent`, the same binary as
+`typerule`, on Linux, Windows or macOS) that opens connections **only outwards**, to the app,
 takes the jobs of the connections it runs, and sends back what came of them.
 
 ```toml
 [connections.erp]
 kind = "postgres"
 url = "postgres://erp.lan:5432/gestionale"   # an address of that network
-user = "quadra"
+user = "typerule"
 password = { var = "ERP_PASSWORD" }
 location = "agent:milano"                    # the agent `milano` runs it
 ```
@@ -1693,9 +1693,9 @@ over SFTP or FTP, a mailbox, a printer, an HTTP service of the network. The app 
 (a pull due, an event to deliver) as for any connection; the agent runs them.
 
 **Its credentials stay with the agent.** The job carries the connection as declared in
-quadra.toml, never the values of its variables: the agent reads them from its own environment
+typerule.toml, never the values of its variables: the agent reads them from its own environment
 (and the `.env` next to its config). A variable used only by connections that agents run is not
-needed where the app runs (`quadra cloud env set` is not asked for it).
+needed where the app runs (`typerule cloud env set` is not asked for it).
 
 ### Install and register
 
@@ -1703,11 +1703,11 @@ In the studio, **Integrations → Agents → Add an agent** (an admin) gives a o
 for an hour. On a machine of that network:
 
 ```bash
-quadra agent run --server https://shop.quadra.run --code K7QD-9XMP-2RTA
+typerule agent run --server https://shop.typerule.app --code K7QD-9XMP-2RTA
 ```
 
-The agent registers with the code and keeps its key in `quadra-agent.toml` in the folder it
-runs in, readable by its user only; the code cannot be used again. Then `quadra agent run` in
+The agent registers with the code and keeps its key in `typerule-agent.toml` in the folder it
+runs in, readable by its user only; the code cannot be used again. Then `typerule agent run` in
 that folder, as a service of the system (systemd, a Windows service, launchd), whenever the
 machine starts. Several agents for one project (one per site), each with its name.
 
@@ -1717,9 +1717,9 @@ machine starts. Several agents for one project (one per site), each with its nam
 | Kept | only the SHA-256 of the code and of the key, never them |
 | Status | the studio shows each agent connected or not, its version and when it was last seen |
 | Not connected | a job waits a little for it (45 s), then fails as a connection that does not answer would: tried again later |
-| Revoked | **Revoke** in the studio (or `quadra agent revoke <name>`): it receives nothing more within 5 s, its key no longer valid; registering the name again needs a new code |
-| Quadra Cloud | an app asleep is not woken by its agent asking for jobs: it wakes when a pull or a delivery falls due, and the agent gets the job at its next request (within 20 s) |
-| Upgrade | `quadra agent upgrade` (the latest release of `quadra`) |
+| Revoked | **Revoke** in the studio (or `typerule agent revoke <name>`): it receives nothing more within 5 s, its key no longer valid; registering the name again needs a new code |
+| TypeRule Cloud | an app asleep is not woken by its agent asking for jobs: it wakes when a pull or a delivery falls due, and the agent gets the job at its next request (within 20 s) |
+| Upgrade | `typerule agent upgrade` (the latest release of `typerule`) |
 | ODBC | the drivers of ODBC (DB2 for i, the AS/400) are installed where the agent runs, not in the cloud |
 
 ## In tests
@@ -1735,7 +1735,7 @@ the test. Tests send nothing and receive nothing: `receive` plays a message comi
 MAX_LINES = { type = "Integer", default = "50", test = "5" }
 ```
 
-```quadra
+```typerule
 test "shipping names the shop":
     let o = Order(number="A1", customer_email="a@example.com")
     o.ship()

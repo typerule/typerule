@@ -1,13 +1,13 @@
 # Step 1: Your first entity
 
-<SandboxLink project="tutorial-01" file="shop.qd" />
+<SandboxLink project="tutorial-01" file="shop.tr" />
 
 **Goal:** describe the two things every shop has — customers and products — and check that
 the description is right.
 
 ## The project
 
-A Quadra project is a folder with a `quadra.toml`:
+A TypeRule project is a folder with a `typerule.toml`:
 
 ```toml
 [project]
@@ -17,9 +17,9 @@ name = "shop"
 ## Entities and fields
 
 An **entity** is a kind of thing your business keeps track of. Each one becomes a table in the
-database, a resource in the API and a sheet in the web client. Create `shop.qd`:
+database, a resource in the API and a sheet in the web client. Create `shop.tr`:
 
-```quadra
+```typerule
 # Our shop: the people we sell to and the things we sell.
 
 entity Customer:
@@ -47,30 +47,30 @@ Blocks are made by indentation, as in Python: four spaces, never tabs.
 
 ::: tip What you don't write
 Every entity also has an `id`, `created_at`, `created_by`, `updated_at`, `updated_by` and a
-`version`, and Quadra keeps the full history of every field, with the cause of each change.
+`version`, and TypeRule keeps the full history of every field, with the cause of each change.
 You never declare them.
 :::
 
 ## Check it
 
 ```bash
-quadra check
+typerule check
 ```
 
 ```text
 ✓ 4 modules checked, 0 warnings
 ```
 
-`quadra check` reads every module of the project — yours plus the standard library, which gives
+`typerule check` reads every module of the project — yours plus the standard library, which gives
 you currencies, units of measure, companies and users — and checks names, types and much more.
 It's what your editor runs while you type.
 
 ## A first test
 
 The fastest way to see a model work is a test. Tests live in `tests/`; create
-`tests/shop.test.qd`:
+`tests/shop.test.tr`:
 
-```quadra
+```typerule
 test "a new customer":
     let anna = Customer(name="Anna Rossi", email="anna@example.com")
     expect anna.name == "Anna Rossi"
@@ -89,7 +89,7 @@ test "new products are active":
 - `Product.count()` counts the records of an entity.
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text
@@ -104,11 +104,11 @@ a click on Save.
 
 ## When something is wrong
 
-Misspell a field in the test — `expect anna.nmae == "Anna Rossi"` — and run `quadra check`:
+Misspell a field in the test — `expect anna.nmae == "Anna Rossi"` — and run `typerule check`:
 
 ```text
 error: `Customer` has no field `nmae`
-  ┌─ tests/shop.test.qd:3:12
+  ┌─ tests/shop.test.tr:3:12
   │
 3 │     expect anna.nmae == "Anna Rossi"
   │            ^^^^^^^^^
@@ -116,13 +116,13 @@ error: `Customer` has no field `nmae`
 ✗ 1 errors, 0 warnings in 5 modules
 ```
 
-And when an expectation is false, `quadra test` shows both sides. With
+And when an expectation is false, `typerule test` shows both sides. With
 `expect mug.active == false`:
 
 ```text
 ✓ a new customer
-✗ new products are active  (tests/shop.test.qd:6)
-    tests/shop.test.qd:8: expectation failed: mug.active == false
+✗ new products are active  (tests/shop.test.tr:6)
+    tests/shop.test.tr:8: expectation failed: mug.active == false
           left:  true
           right: false
 
@@ -145,9 +145,9 @@ Customer.name is required
 
 ## Recap
 
-- A project is a folder with `quadra.toml` and `.qd` modules.
+- A project is a folder with `typerule.toml` and `.tr` modules.
 - `entity` declares a kind of record; fields are required unless they end with `?`.
 - `unique` and `default` are part of the field declaration.
-- `quadra check` checks the model; `quadra test` runs the `test` blocks in `tests/`.
+- `typerule check` checks the model; `typerule test` runs the `test` blocks in `tests/`.
 
 [Next: money, quantities and units →](./02-types-money-units)

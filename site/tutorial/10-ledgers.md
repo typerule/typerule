@@ -1,6 +1,6 @@
 # Step 10: Ledgers
 
-<SandboxLink project="tutorial-10" file="stock.qd" />
+<SandboxLink project="tutorial-10" file="stock.tr" />
 
 **Goal:** know how much stock we have, and how much each customer owes us — numbers that
 accountants and warehouse staff can trust, because nobody types them in.
@@ -11,11 +11,11 @@ The classic mistake in business software is a `stock` column that the code incre
 decrements. Sooner or later someone forgets an update, or two updates race, and the number
 drifts away from reality — with no way to tell why.
 
-In Quadra, a balance is the **sum of movements** in a **ledger**: an append-only register
+In TypeRule, a balance is the **sum of movements** in a **ledger**: an append-only register
 whose rows are written only by the documents that cause them. A goods receipt adds stock; a
 shipment removes it; an invoice adds to what the customer owes; a payment subtracts.
 
-```quadra
+```typerule
 ledger Stock:
     key product: Product
     measure qty: Qty<product.uom>
@@ -30,7 +30,7 @@ ledger Stock:
 
 A document writes to a ledger with `post to`:
 
-```quadra
+```typerule
     post to Stock when state is Received:
         add(product=product, qty=qty)
 ```
@@ -42,10 +42,10 @@ movements.
 
 ## Stock
 
-A new module, `stock.qd`, with the ledger, the receipts of goods from suppliers, and the
+A new module, `stock.tr`, with the ledger, the receipts of goods from suppliers, and the
 quantity on hand:
 
-```quadra
+```typerule
 # Stock is not a field that someone updates: it is the sum of what came in and went out.
 
 from catalog import Product, Supplier
@@ -79,10 +79,10 @@ extend Product:
     on_hand: Qty<uom> = Stock.where(s => s.product == self).sum(s => s.qty)
 ```
 
-In `orders.qd`, shipping an order takes the goods out of stock, and products know what is
+In `orders.tr`, shipping an order takes the goods out of stock, and products know what is
 reserved by confirmed orders:
 
-```quadra{5,12-15}
+```typerule{5,12-15}
 # Orders: a document with lines, a life cycle, and the numbers we compute from them.
 
 from customers import Customer, Address
@@ -100,7 +100,7 @@ from stock import Stock
             add(product=l.product, qty=-l.qty)
 ```
 
-```quadra{5-6}
+```typerule{5-6}
 extend Product:
     order_lines: [OrderLine] via product
     sold = order_lines.sum(l => l.qty)
@@ -113,10 +113,10 @@ A `post to` body can loop and call `add(…)` as many times as needed: one row p
 
 ## Receivables
 
-`receivables.qd` declares what customers owe us:
+`receivables.tr` declares what customers owe us:
 
-```quadra
-# What each customer owes us. Invoices and payments post here (see invoices.qd).
+```typerule
+# What each customer owes us. Invoices and payments post here (see invoices.tr).
 
 from customers import Customer
 
@@ -130,16 +130,16 @@ extend Customer:
     balance: Money<EUR> = Receivables.where(r => r.customer == self).sum(r => r.amount)
 ```
 
-and `invoices.qd` posts to it from invoices and payments (it imports
+and `invoices.tr` posts to it from invoices and payments (it imports
 `from receivables import Receivables`):
 
-```quadra
+```typerule
     # If the invoice leaves Posted (it is cancelled), its rows are reversed automatically.
     post to Receivables when state is Posted:
         add(customer=customer, amount=total)
 ```
 
-```quadra{7-8}
+```typerule{7-8}
 entity Payment:
     invoice: Invoice
     date: Date default today()
@@ -160,9 +160,9 @@ declaration (`extend Order: post to Stock when state is Shipped: …`).
 
 ## Permissions
 
-The warehouse receives goods (`security.qd`):
+The warehouse receives goods (`security.tr`):
 
-```quadra{4-5}
+```typerule{4-5}
 role Warehouse is Staff:
     read Order
     run Order.ship
@@ -174,15 +174,15 @@ role Warehouse is Staff:
 
 The `shop` fixture now receives some stock:
 
-```quadra
+```typerule
     Restock(product=mug, qty=50 pcs).receive()
     Restock(product=beans, supplier=roastery, qty=20 kg).receive()
     Restock(product=sencha, qty=5 kg).receive()
 ```
 
-`tests/ledgers.test.qd`:
+`tests/ledgers.test.tr`:
 
-```quadra
+```typerule
 from tests.fixtures import shop, shop_with_orders
 
 
@@ -236,7 +236,7 @@ The ledger's `check per (product)` is what refuses the shipment of 8 kg of sench
 5: the whole transaction — the state change *and* the postings — is rolled back.
 
 ```bash
-quadra test
+typerule test
 ```
 
 ```text

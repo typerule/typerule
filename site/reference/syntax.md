@@ -1,6 +1,6 @@
 # Syntax
 
-Quadra source files are UTF-8 text with the `.qd` extension. Blocks are delimited by
+TypeRule source files are UTF-8 text with the `.tr` extension. Blocks are delimited by
 indentation, as in Python. This page covers the lexical structure: lines, indentation,
 comments, keywords and literals. Declarations are described in [Entities](/reference/entities),
 expressions in [Expressions](/reference/expressions).
@@ -10,7 +10,7 @@ expressions in [Expressions](/reference/expressions).
 A block starts with `:` at the end of a line and contains the following lines that are
 indented more deeply:
 
-```quadra
+```typerule
 entity Order:
     customer: Customer
     state: enum(Draft, Confirmed) default Draft
@@ -39,7 +39,7 @@ A line break does not end a statement when:
 5. the next line starts with `else` that is not followed by `:` or `=>` (the `a if c else b`
    form).
 
-```quadra
+```typerule
 total = lines
     .where(l => l.qty > 0 pcs)
     .sum(l => l.amount)
@@ -59,7 +59,7 @@ A line that ends with `=` (a formula) or `default` (an initial value) is **not**
 the indented lines that follow form a block, and the value is the block's last expression.
 The block may contain `let` statements.
 
-```quadra
+```typerule
 tax_share =
     let g = invoice.tax_lines.single(t => t.tax == tax)
     g.items.allocate(g.amount, by=l => l.subtotal.raw).single(a => a.item == self).share
@@ -74,7 +74,7 @@ expected: Qty<product.uom> default
 formatter and the editor see them). Comment lines written directly above a declaration, with
 no blank line in between, are its documentation: the editor shows them on hover.
 
-```quadra
+```typerule
 # Payment terms: the instalments always add up to the amount.
 entity PaymentTerm:
     name: Text unique          # "30/60 end of month"
@@ -157,7 +157,7 @@ A number followed by a space and a unit or currency code, on the same line, is a
 value. Whether the code is a currency or a unit of measure depends on what is seeded (see
 [Types](/reference/types#where-currencies-and-units-come-from)):
 
-```quadra
+```typerule
 10.50 EUR          # Money<EUR>
 3 pcs              # Qty<pcs>
 2.5 kg             # Qty<kg>
@@ -166,7 +166,7 @@ value. Whether the code is a currency or a unit of measure depends on what is se
 Two codes joined by `/` **with no spaces** form a price per unit. With spaces, `/` is a
 division:
 
-```quadra
+```typerule
 9.90 EUR/pcs       # Price<EUR, pcs>: 9.90 EUR per piece
 60.00 EUR/h        # Price<EUR, h>
 10.00 EUR / qty    # Money<EUR> divided by the value of `qty`
@@ -193,7 +193,7 @@ not span lines, unless it is triple-quoted.
 Triple-quoted strings (`"""…"""`) span several lines. The common indentation of their
 lines is removed, and blank first and last lines are dropped:
 
-```quadra
+```typerule
 definition: """
     Sum of the net amounts of the posted customer invoices dated in the period,
     minus credit notes, converted at the rate of each invoice.
@@ -206,7 +206,7 @@ definition: """
 application displays them: an amount as `10.50 EUR`, a record by its `number`, `code`,
 `name` or `login` (the first one it has).
 
-```quadra
+```typerule
 require exposure <= limit, f"Credit limit exceeded: exposure {exposure}, limit {limit}"
 fail f"Missing exchange rate {src.code}/{dst.code} on {on}"
 ```

@@ -4,10 +4,10 @@
 </script>
 
 <template>
-  <div class="q-hero-code" aria-label="Quadra code example">
+  <div class="q-hero-code" aria-label="TypeRule code example">
     <div class="q-hero-code__bar">
       <span class="dot" /><span class="dot" /><span class="dot" />
-      <span class="q-hero-code__file">shop.qd</span>
+      <span class="q-hero-code__file">shop.tr</span>
     </div>
     <pre><code><span class="k">entity</span> <span class="t">Customer</span>:
     name: <span class="t">Text</span>

@@ -1,0 +1,43 @@
+[package]
+name = "typerule-cli"
+description = "The typerule command-line tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "typerule"
+path = "src/main.rs"
+
+[dependencies]
+typerule-server.workspace = true
+typerule-api.workspace = true
+chrono = "0.4"
+typerule-syntax.workspace = true
+typerule-sema.workspace = true
+typerule-lsp.workspace = true
+typerule-ir.workspace = true
+typerule-types.workspace = true
+typerule-analysis.workspace = true
+typerule-runtime = { workspace = true, features = ["pdf", "sign"] }
+typerule-store.workspace = true
+typerule-blobs.workspace = true
+typerule-tri.workspace = true
+codespan-reporting = "0.11"
+serde_json = "1"
+ureq = { version = "3", features = ["json"] }
+sha2 = "0.10"
+flate2 = "1"
+tar = "0.4"
+ignore = "0.4"
+toml = { version = "0.9", default-features = false, features = ["parse"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }
+calamine = "0.38"
+rust_decimal = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }

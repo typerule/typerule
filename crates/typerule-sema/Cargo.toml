@@ -1,0 +1,13 @@
+[package]
+name = "typerule-sema"
+description = "Modules, imports and name resolution for TypeRule"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chrono-tz = "0.10"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"] }
+rowan.workspace = true
+typerule-syntax.workspace = true
