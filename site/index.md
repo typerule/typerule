@@ -60,7 +60,7 @@ hero:
   </div>
   <div class="q-gap__item q-gap__item--q">
     <div class="q-gap__icons" aria-hidden="true">
-      <svg class="q-logo" viewBox="0 0 64 64"><rect x="4" y="4" width="26" height="26" rx="6"/><rect x="34" y="4" width="26" height="26" rx="6"/><rect x="4" y="34" width="26" height="26" rx="6"/><rect x="34" y="34" width="26" height="26" rx="6"/></svg>
+      <img src="/logo.svg" alt="">
     </div>
     <div class="q-gap__kind">TypeRule</div>
     <h4>Quick like a sheet, solid by design</h4>

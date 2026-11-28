@@ -1,6 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect x="4" y="4" width="26" height="26" rx="6" fill="#171717"/>
-  <rect x="34" y="4" width="26" height="26" rx="6" fill="#e5e5e5"/>
-  <rect x="4" y="34" width="26" height="26" rx="6" fill="#e5e5e5"/>
-  <rect x="34" y="34" width="26" height="26" rx="6" fill="#fde047"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="8 10 64 64">
+  <path d="M10 22V62A30 8.5 0 0 0 70 62V22Z" fill="#fde047"/>
+  <path d="M56 29.2V69.2A30 8.5 0 0 0 70 62V22A30 8.5 0 0 1 56 29.2Z" fill="#facc15"/>
+  <g stroke="#171717">
+    <path d="M40 30.5v12M25 29.4v12M55 29.4v12M34.8 30.4v7M45.2 30.4v7M29.7 30v7M50.3 30v7" stroke-width="2.1"/>
+    <path d="M20.7 28.5v7M59.3 28.5v7" stroke-width="1.7"/>
+    <path d="M17 27.5v7M63 27.5v7" stroke-width="1.4"/>
+    <path d="M14 26.25v12M66 26.25v12" stroke-width="1"/>
+    <path d="M11.8 24.9v7M68.2 24.9v7" stroke-width="0.6"/>
+  </g>
+  <ellipse cx="40" cy="22" rx="30" ry="8.5" fill="#facc15"/>
+  <path d="M10 22A30 8.5 0 0 0 70 22" fill="none" stroke="#fef08a" stroke-width="1.3"/>
+  <ellipse cx="40" cy="22" rx="8" ry="2.3" fill="#a16207"/>
 </svg>
