@@ -173,7 +173,7 @@ holds:
 | Stored fields | cannot change: `` Invoice is frozen (state is not Draft): `total` cannot change `` |
 | Fields listed in `except` | can still change |
 | The field of a `flow` | still moves with the flow (actions and automatic transitions) |
-| Lines (children with a `parent` field) | frozen with it: `Invoice is frozen (state is not Draft): its InvoiceLine lines cannot change`; their formulas read the same snapshot |
+| Lines (children with a `parent` field) | frozen with it: `Invoice is frozen (state is not Draft): its InvoiceLine lines cannot change`; their formulas read the same snapshot. No line is added to it, created under it or moved there from another document, and none moves out of it |
 | Formulas | read the world **as it was when the record was frozen**: rates, prices, master data, other records |
 | Formulas listed in `live` | keep following the current data |
 | `where` of its fields | not checked again ([where](#where)); `check` rules and required values still are |

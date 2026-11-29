@@ -163,8 +163,13 @@ pub trait Source {
     fn commit(&mut self, _tx: u64) -> Option<(NaiveDateTime, Option<Id>)> {
         None
     }
+    /// When the data was last swept (the rules on the clock evaluated on every record), if
+    /// ever: the clock a `becomes` condition was last read with, for a record not written since.
+    fn last_sweep(&mut self) -> Option<NaiveDateTime> {
+        None
+    }
     /// Reserve `n` record ids for this process; returns the first.
-    fn reserve_ids(&mut self, n: u64) -> Id;
+    fn reserve_ids(&mut self, n: u64) -> Result<Id, String>;
     /// The record `id` in the trash (`_typerule_trash`), if it is there.
     fn trashed(&mut self, _id: Id) -> Option<TrashEntry> {
         None
@@ -334,6 +339,11 @@ pub struct TrashEntry {
     pub until: NaiveDateTime,
 }
 
+/// The ids given to the records of a transaction whose ids could not be reserved, from here
+/// up: far above those of the database (and below 2^53, exact as a JSON number). Such a
+/// transaction fails: they are never written.
+const PROVISIONAL_IDS: Id = 1 << 52;
+
 #[derive(Clone, Default)]
 pub struct Store {
     /// (a hash map: a record is looked up on every read of one of its fields; code that goes
@@ -417,6 +427,9 @@ pub struct Store {
     pub reads: ReadSet,
     complete: HashSet<String>,
     absent: HashSet<Id>,
+    /// The records removed in this transaction (deleted, sent to the trash), as they were:
+    /// what was computed from them (the totals of their parents) is found through them.
+    pub removed: HashMap<Id, Record>,
     row_ids: HashSet<Id>,
     rows_loaded: HashSet<String>,
     postings_loaded: HashSet<Id>,
@@ -425,6 +438,10 @@ pub struct Store {
     id_block: (Id, Id),
     /// how many ids to reserve at a time (0 = 100)
     pub id_block_size: u64,
+    /// The reservation of ids failed (the database's error), and the provisional id given
+    /// next: the transaction fails with the error (`source_error`) and its records, given ids
+    /// no record has, are never written. Gone with the transaction (its snapshot has none).
+    id_error: Option<(String, Id)>,
     /// Records whose field was written in this working set, per (entity, field): `find` adds
     /// those that match now to the source's committed candidates.
     written_by: HashMap<(Rc<str>, String), BTreeSet<Id>>,
@@ -569,8 +586,16 @@ impl Store {
                 } else {
                     self.id_block_size
                 };
-                let first = src.borrow_mut().reserve_ids(n);
-                self.id_block = (first, first + n);
+                let reserved = src.borrow_mut().reserve_ids(n);
+                match reserved {
+                    Ok(first) => self.id_block = (first, first + n),
+                    // the next one tries again; meanwhile an id of no record, never kept
+                    Err(e) => {
+                        let (_, next) = self.id_error.get_or_insert((e, PROVISIONAL_IDS));
+                        *next += 1;
+                        return *next;
+                    }
+                }
             }
             let id = self.id_block.0;
             self.id_block.0 += 1;
@@ -1024,6 +1049,7 @@ impl Store {
             if let Some(ids) = self.by_entity.get_mut(&*r.ent) {
                 ids.remove(&id);
             }
+            self.removed.insert(id, r);
         }
         self.dirty.remove(&id);
         self.absent.insert(id);
@@ -1269,8 +1295,16 @@ impl Store {
         Some(c)
     }
 
+    /// When the source was last swept, if ever (none in memory: the interpreter knows).
+    pub fn source_last_sweep(&mut self) -> Option<NaiveDateTime> {
+        self.src.clone()?.borrow_mut().last_sweep()
+    }
+
     /// The first error met by the source while loading.
     pub fn source_error(&self) -> Option<String> {
+        if let Some((e, _)) = &self.id_error {
+            return Some(e.clone());
+        }
         self.src.as_ref().and_then(|s| s.borrow_mut().error())
     }
 

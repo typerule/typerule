@@ -94,6 +94,19 @@ impl<'m> Interp<'m> {
                 created: r.created_tx == tx,
             });
         }
+        // a record removed in this transaction changed every field it had
+        for (id, r) in &self.store.removed {
+            out.push(Written {
+                id: *id,
+                ent: r.ent.to_string(),
+                fields: r
+                    .history
+                    .iter()
+                    .map(|(_, f, _)| base_name(f).to_string())
+                    .collect(),
+                created: false,
+            });
+        }
         out
     }
 
@@ -243,8 +256,20 @@ impl<'m> Interp<'m> {
                             if let Some(v) = self.store.read(c, back, None) {
                                 out.extend(ref_ids(&v));
                             }
-                            // the value before this transaction (a record moved to another parent)
-                            if let Some(r) = self.store.records.get(&c) {
+                            // a record removed in this transaction: where it was
+                            if let Some(v) =
+                                self.store.removed.get(&c).and_then(|r| r.fields.get(back))
+                            {
+                                out.extend(ref_ids(v));
+                            }
+                            // the value before this transaction (a record moved to another parent,
+                            // or removed from it)
+                            if let Some(r) = self
+                                .store
+                                .records
+                                .get(&c)
+                                .or_else(|| self.store.removed.get(&c))
+                            {
                                 if let Some((_, _, v)) = r
                                     .history
                                     .iter()

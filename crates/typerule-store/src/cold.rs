@@ -22,6 +22,15 @@ use crate::conn::{Conn, Dialect, Sql};
 use crate::schema::{Schema, Source};
 use std::path::{Path, PathBuf};
 
+/// A table of the database in use: `main."t"` on SQLite, where volumes are attached beside it
+/// with tables of the same names; `"t"` on PostgreSQL, which attaches nothing.
+fn main(conn: &Conn, table: &str) -> String {
+    match conn.dialect() {
+        Dialect::Sqlite => format!("\"main\".\"{table}\""),
+        Dialect::Postgres => format!("\"{table}\""),
+    }
+}
+
 pub(crate) const DDL: &[&str] = &[
     "CREATE TABLE \"_typerule_cold\" (\"id\" BIGINT PRIMARY KEY, \"entity\" TEXT NOT NULL, \"volume\" TEXT NOT NULL)",
     // (`max_seq`: the highest number of a row of the history it took: the next ones are higher)
@@ -82,7 +91,10 @@ pub fn volumes(conn: &mut Conn) -> Result<Vec<(String, PathBuf)>, String> {
     };
     Ok(conn
         .query(
-            "SELECT \"name\" FROM \"main\".\"_typerule_volumes\" WHERE \"dropped_tx\" IS NULL ORDER BY \"name\"",
+            &format!(
+                "SELECT \"name\" FROM {} WHERE \"dropped_tx\" IS NULL ORDER BY \"name\"",
+                main(conn, "_typerule_volumes")
+            ),
             &[],
         )?
         .into_iter()
@@ -299,7 +311,7 @@ pub(crate) fn entries(conn: &mut Conn) -> Result<Vec<(i64, String)>, String> {
     }
     Ok(conn
         .query(
-            "SELECT CAST(\"tx\" AS TEXT), \"name\", \"sha256\", CAST(\"records\" AS TEXT) FROM \"main\".\"_typerule_volumes\" ORDER BY \"tx\"",
+            &format!("SELECT CAST(\"tx\" AS TEXT), \"name\", \"sha256\", CAST(\"records\" AS TEXT) FROM {} ORDER BY \"tx\"", main(conn, "_typerule_volumes")),
             &[],
         )?
         .into_iter()
@@ -462,7 +474,10 @@ pub fn fetch(
             .collect();
         let want = c
             .query(
-                "SELECT \"sha256\" FROM \"main\".\"_typerule_volumes\" WHERE \"name\" = ?text",
+                &format!(
+                    "SELECT \"sha256\" FROM {} WHERE \"name\" = ?text",
+                    main(&c, "_typerule_volumes")
+                ),
                 &[Sql::Text(name.clone())],
             )?
             .into_iter()
@@ -487,7 +502,7 @@ pub fn dirty(conn: &mut Conn) -> Result<Vec<String>, String> {
     }
     Ok(conn
         .query(
-            "SELECT v.\"name\" FROM \"main\".\"_typerule_volumes\" v WHERE v.\"dropped_tx\" IS NULL AND v.\"records\" > (SELECT COUNT(*) FROM \"main\".\"_typerule_cold\" c WHERE c.\"volume\" = v.\"name\")",
+            &format!("SELECT v.\"name\" FROM {} v WHERE v.\"dropped_tx\" IS NULL AND v.\"records\" > (SELECT COUNT(*) FROM {} c WHERE c.\"volume\" = v.\"name\")", main(conn, "_typerule_volumes"), main(conn, "_typerule_cold")),
             &[],
         )?
         .into_iter()

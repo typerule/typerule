@@ -369,6 +369,26 @@ fn num(s: &Option<String>) -> i64 {
     s.as_deref().and_then(|x| x.parse().ok()).unwrap_or(0)
 }
 
+/// A PostgreSQL database must know the letters of every language: its `LC_CTYPE` decides what
+/// a letter is and its lower case, for the full-text search (`to_tsvector`, `[[:alnum:]]`) and
+/// `lower()`. In the `C` locale `Å` and `à` are not letters, so `città` would be searched as
+/// `citt`. (Its `LC_COLLATE` may stay `C`: the engine orders text with `COLLATE "C"` itself.)
+fn letters_of(conn: &mut Conn) -> Result<(), String> {
+    if conn.dialect() != Dialect::Postgres {
+        return Ok(());
+    }
+    let rows = conn.query(
+        "SELECT CAST(\"datctype\" AS TEXT) FROM \"pg_database\" WHERE \"datname\" = current_database()",
+        &[],
+    )?;
+    let ctype = rows.first().and_then(|r| r[0].clone()).unwrap_or_default(); // fallback: no row, judged as no locale below
+    let up = ctype.to_uppercase();
+    if up.contains("UTF-8") || up.contains("UTF8") {
+        return Ok(());
+    }
+    Err(format!("the PostgreSQL database has LC_CTYPE `{ctype}`, which knows the letters of no language but English: create it with a UTF-8 one (`CREATE DATABASE … TEMPLATE template0 LC_CTYPE 'C.UTF-8' LC_COLLATE 'C'`, or `en_US.UTF-8`)"))
+}
+
 impl Database {
     /// Salts derived from the position of each value from now on, for tests: the same tests
     /// give the same chain on every run and every database. Never for real data.
@@ -398,7 +418,9 @@ impl Database {
     }
 
     pub fn open(url: &str, model: &Model, report: &Report) -> Result<Database, String> {
-        let conn = Pooled::own(Conn::open(url)?);
+        let mut conn = Conn::open(url)?;
+        letters_of(&mut conn)?;
+        let conn = Pooled::own(conn);
         let mut db = Database::with(conn, Rc::new(schema::build(model, report)));
         db.url = Some(url.to_string());
         db.upgrade()?;
@@ -1868,14 +1890,18 @@ impl Database {
                 vec![Sql::Int(tx as i64)],
             )?;
         }
-        // ledger rows
+        // ledger rows, in the order of their ids: the order `verify` reads them in (each
+        // commit's own, by transaction; ids come from engines' blocks, so a later commit may
+        // hold smaller ones than an earlier one)
         let before_rows: HashSet<u64> = c.before.rows.iter().map(|r| r.id).collect();
-        for row in c
+        let mut new_rows: Vec<&LedgerRow> = c
             .after
             .rows
             .iter()
             .filter(|r| r.tx == local && !before_rows.contains(&r.id))
-        {
+            .collect();
+        new_rows.sort_by_key(|r| r.id);
+        for row in new_rows {
             let mut row = row.clone();
             row.tx = tx;
             let cols: serde_json::Map<String, J> = row
@@ -3539,15 +3565,34 @@ impl<'m> CommitSink for Sink<'m> {
             db.write_tx(model, c, tx, stored_next).map_err(f)?;
             Ok(tx)
         })();
-        match r {
-            Ok(tx) => {
-                db.conn.batch("COMMIT").map_err(CommitError::Failed)?;
-                Ok(tx)
+        // a `COMMIT` the database refuses (a deferred constraint, a full disk, an I/O error)
+        // leaves the transaction open: rolled back like any other failure, or the connection
+        // would keep it (and its lock) for whoever takes it next
+        let r = r.and_then(|tx| {
+            db.conn
+                .batch("COMMIT")
+                .map(|_| tx)
+                .map_err(CommitError::Failed)
+        });
+        if let Err(e) = r {
+            // (SQLite may have rolled back by itself: a full disk, an I/O error)
+            if db.dialect() == Dialect::Sqlite && db.conn.idle() {
+                return Err(e);
             }
-            Err(e) => {
-                let _ = db.conn.batch("ROLLBACK");
-                Err(e)
-            }
+            return Err(match db.conn.batch("ROLLBACK") {
+                Ok(()) => e,
+                // the connection's state is unknown: the pool must not hand it out again
+                Err(rb) => {
+                    db.conn.discard();
+                    match e {
+                        CommitError::Failed(m) => {
+                            CommitError::Failed(format!("{m} (and the rollback failed: {rb})"))
+                        }
+                        conflict => conflict,
+                    }
+                }
+            });
         }
+        r
     }
 }

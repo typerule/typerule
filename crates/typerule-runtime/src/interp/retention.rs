@@ -529,12 +529,17 @@ impl<'m> Interp<'m> {
                 .map(|f| f.name.clone())
                 .collect();
             // each value written none first: the indexes of the references forget it
+            // the record as it was: what was computed from it is found through it
+            let before = self.store.get(gid).cloned();
             for f in &stored {
                 if self.store.read(gid, f, None).is_some_and(|v| !v.is_none()) {
                     self.store.write(gid, f, V::None);
                 }
             }
             self.store.remove_record(gid);
+            if let Some(r) = before {
+                self.store.removed.insert(gid, r);
+            }
             self.store.erasures.push(Erasure {
                 id: gid,
                 ent: Rc::from(ge.as_str()),
@@ -685,12 +690,17 @@ impl<'m> Interp<'m> {
                 .filter(|f| f.formula.is_none())
                 .map(|f| f.name.clone())
                 .collect();
+            // the record as it was: what was computed from it is found through it
+            let before = self.store.get(gid).cloned();
             for f in &stored {
                 if self.store.read(gid, f, None).is_some_and(|v| !v.is_none()) {
                     self.store.write(gid, f, V::None);
                 }
             }
             self.store.remove_record(gid);
+            if let Some(r) = before {
+                self.store.removed.insert(gid, r);
+            }
             // `history none` deleted for good: nothing left but its commit's entry
             let traceless = trash.is_none() && ge_e.keep == Keep::None;
             self.store.erasures.push(Erasure {

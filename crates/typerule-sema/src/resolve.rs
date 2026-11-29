@@ -1068,8 +1068,10 @@ impl<'p> Resolver<'p> {
                 let paths: Vec<SyntaxNode> = ast::children(node, PATH).collect();
                 let rename = ast::ctx_keyword(node).as_deref() == Some("rename");
                 for (i, path) in paths.iter().enumerate() {
-                    // the old name of a rename no longer exists
-                    let check_member = !(rename && i == 0);
+                    // the old name of a rename no longer exists; the new one may have been
+                    // renamed again by a later migration (`a -> b`, then `b -> c`)
+                    let check_member =
+                        !(rename && (i == 0 || self.renamed_later(&ast::path_text(path))));
                     self.check_member_path(file, path, check_member);
                 }
             }
@@ -1148,6 +1150,19 @@ impl<'p> Resolver<'p> {
     }
 
     /// `Entity.member…` paths (roles, migrations). Lower-case single names are built-ins.
+    /// Some migration of the project renames `Entity.field` to something else.
+    fn renamed_later(&self, path: &str) -> bool {
+        self.project.files().any(|f| {
+            f.parse.syntax().descendants().any(|n| {
+                n.kind() == MIGRATION_STEP
+                    && ast::ctx_keyword(&n).as_deref() == Some("rename")
+                    && ast::children(&n, PATH)
+                        .next()
+                        .is_some_and(|p| ast::path_text(&p) == path)
+            })
+        })
+    }
+
     fn check_member_path(&mut self, file: FileId, path: &SyntaxNode, check_member: bool) {
         let segs = ast::path_segments(path);
         let Some(first) = segs.first() else { return };

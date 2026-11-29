@@ -84,6 +84,11 @@ The history is never rewritten: `rename` records that, from this transaction on,
 `old` is called `new`. Values written before are read under the new name, and the signatures
 of past commits stay valid.
 
+A field renamed again later keeps its first migration: `rename Product.kind -> Product.type`,
+then in a later migration `rename Product.type -> Product.category`. A database that ran
+neither runs both, in order; the first one's `Product.type` is allowed although the model no
+longer has it, since a later migration renames it.
+
 ### `convert`
 
 The arms are [`match`](/reference/expressions#match) arms over the old value: literals,

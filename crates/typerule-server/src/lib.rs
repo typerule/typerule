@@ -1468,7 +1468,13 @@ async fn tx(
             return r;
         }
     }
-    let r = call(&t, who, Req::Tx { body, key }).await;
+    let mut r = call(&t, who, Req::Tx { body, key }).await;
+    // the first request with the key not yet kept, or not confirmed in time: the same request
+    // again, shortly, gets its answer
+    if r.status() == StatusCode::SERVICE_UNAVAILABLE {
+        r.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    }
     // `typerule dev`: the records that kept the saved code from applying may be fixed now
     if r.status().is_success() {
         if let Some(Some(ev)) = t.ask(|reply| Job::DevRetry { reply }).await {

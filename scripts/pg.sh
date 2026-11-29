@@ -49,11 +49,29 @@ start() {
         } >>"$DATA/postgresql.conf"
     fi
     if ! running; then
-        "$BIN/pg_ctl" -D "$DATA" -l "$DATA/server.log" -w start >/dev/null
+        # the socket in the cluster's own folder, wherever the checkout is now (a cluster made
+        # before it moved names the old one in its postgresql.conf)
+        "$BIN/pg_ctl" -D "$DATA" -l "$DATA/server.log" -o "-k '$DATA'" -w start >/dev/null
     fi
-    if ! "$BIN/psql" -h localhost -p "$PORT" -U "$USER_NAME" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'typerule'" | grep -q 1; then
-        "$BIN/createdb" -h localhost -p "$PORT" -U "$USER_NAME" typerule
-    fi
+    # the letters of every language (LC_CTYPE UTF-8: the full-text search, lower case), text
+    # ordered byte by byte (LC_COLLATE C); a test database made without them is made again
+    local ctype
+    ctype=$("$BIN/psql" -h localhost -p "$PORT" -U "$USER_NAME" -d postgres -tAc "SELECT datctype FROM pg_database WHERE datname = 'typerule'")
+    case "$ctype" in
+        *UTF-8* | *UTF8* | *utf8* | *utf-8*) ;;
+        *)
+            [ -n "$ctype" ] && "$BIN/dropdb" -h localhost -p "$PORT" -U "$USER_NAME" typerule
+            local made=""
+            for loc in C.UTF-8 en_US.UTF-8; do
+                if "$BIN/createdb" -h localhost -p "$PORT" -U "$USER_NAME" --template=template0 \
+                    --encoding=UTF8 --lc-collate=C --lc-ctype="$loc" typerule 2>/dev/null; then
+                    made=1
+                    break
+                fi
+            done
+            [ -n "$made" ] || { echo "pg.sh: no UTF-8 locale (C.UTF-8, en_US.UTF-8) for the test database" >&2; exit 1; }
+            ;;
+    esac
     echo "$URL"
 }
 

@@ -64,6 +64,10 @@ ledger rows and a commit row with
 hash = sha256(prev_hash | tx | at | user | cause | the digests of the values, the ledger rows written)
 ```
 
+The ledger rows of a commit come in the order of their ids. Ids are reserved in blocks by
+each engine, so a later commit may hold smaller ids than an earlier one: `typerule db verify`
+matches the rows to their commit by its transaction.
+
 The digest of a value is `sha256(salt | value)`, with a random salt per value: an erased value
 keeps its digest, and the chain stays valid ([The digests in the chain](/reference/retention#the-digests-in-the-chain)).
 With a signing key, each commit also carries an Ed25519 signature of its hash
@@ -151,6 +155,11 @@ letters and digits, in lower case, accents kept — searched by word prefix (`se
 |---|---|
 | PostgreSQL | a GIN index per field, `qx_<table>_fts_<column>`, on `to_tsvector('simple', regexp_replace(column, '[^[:alnum:]]+', ' ', 'g'))`; queries use the same expression (`@@ to_tsquery('simple', 'word:*')`). `pg_trgm` is not needed |
 | SQLite | one FTS5 table per entity, `qx_<table>_fts` (no copy of the text: `contentless_delete`), its columns the fields' words (`typerule_words(column)`, a function of every connection), by record id; three triggers on the table keep it up to date on every insert, update and delete |
+
+A PostgreSQL database must be made with a UTF-8 `LC_CTYPE` (its `LC_COLLATE` may be `C`): the
+words of the index and their lower case come from it, and in the `C` locale `à` and `Å` are
+not letters (`città` would be the word `citt`). The engine refuses another one when it opens it:
+`CREATE DATABASE app TEMPLATE template0 ENCODING 'UTF8' LC_CTYPE 'C.UTF-8' LC_COLLATE 'C'`.
 
 Every commit keeps it up to date. A bulk import larger than the database fills it once per
 table at the end; a deploy that adds, renames, removes or retypes a text field rebuilds the
@@ -284,6 +293,14 @@ reads again and retries from the new `base`.
 
 Transaction numbers are assigned by the database at commit. Record ids are reserved in
 blocks and never reused, even after a rollback.
+
+A commit the database itself refuses (a full disk, an I/O error, a constraint checked at
+`COMMIT`) is rolled back whole: the transaction fails with the database's error
+(`database: …`), nothing of it is written or kept by the engine, and the next transaction
+commits once the database works again. The same holds when the reservation of ids fails: the
+transaction fails with that error, never with ids that were not reserved. A transaction
+numbered by the server and then refused by the database conflicts with no other: the
+transactions after it on the same records are not refused because of it.
 
 ## SQLite or PostgreSQL
 

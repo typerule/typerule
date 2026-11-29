@@ -195,6 +195,10 @@ Then it runs the rules that read the clock on every record, as the server's swee
 their time comes: a `becomes now() >= shipped_at + 24 hours` that the new time makes true
 fires at the `clock` statement, in a transaction of its own, before the statements that
 follow ([Waits, joins, timeouts](/reference/flows-and-actions#waits-joins-timeouts-and-cancellations)).
+A `clock` that moves past the times of several waits runs them in the order of their times,
+each seeing what the earlier ones did: the same as moving the clock to each of them in turn.
+A reaction that fails there fails the `clock` statement, and the next `clock` too while its
+condition holds; the statements that do not write its record go on as on the server.
 The retentions that end are applied there too: a field whose `expire` came is emptied, a
 record whose entity's `expire` came goes away ([Retention and erasure](/reference/retention#when-a-retention-ends)),
 and the records whose time in the trash is over are deleted for good
@@ -297,7 +301,9 @@ With the `run Order.ship` rule missing from `Clerk`, the run reports:
 ```
 
 The project is checked first; if it has errors, they are printed and no test runs. The exit
-code is 0 when every test passes.
+code is 0 when every test passes. The tests run with as much stack as the server's engines
+have: a cycle of reactions or a recursion too deep ends there with the same error as on the
+server (`recursion too deep: more than 200 nested calls …`), not with a crash.
 
 With `--db`, every test gets a new database (a temporary SQLite file, or a new schema on
 PostgreSQL), statements load what they need from it as an API request would, and at the end

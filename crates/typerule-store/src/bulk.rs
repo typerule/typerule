@@ -336,10 +336,10 @@ impl Source for Mem {
         Some((self.time, None))
     }
 
-    fn reserve_ids(&mut self, n: u64) -> Id {
+    fn reserve_ids(&mut self, n: u64) -> Result<Id, String> {
         // records created by the evaluation would be lost: the import refuses them
         self.created = true;
-        u64::MAX / 2 - n
+        Ok(u64::MAX / 2 - n)
     }
 
     fn error(&mut self) -> Option<String> {

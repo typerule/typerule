@@ -484,11 +484,13 @@ again on it by itself (a few times at most, then `409`). See
 | Request | Answer |
 |---|---|
 | a new key | the transaction runs |
-| the same key and the same body | the first answer, with `"replayed": true`; nothing runs again |
+| the same key and the same body | the first answer, whole (`tx`, `base`, `created`), with `"replayed": true`; nothing runs again |
+| the same key and the same body while the first is still being saved (sent at the same moment, or before its commit is kept) | `503` with `Retry-After: 1`: send it again, it gets the first answer (the request does not conflict with itself: no `409` because of the first one) |
 | the same key and a different body | `422 this Idempotency-Key was already used for a different request` |
 
 The key is stored in the same database transaction as the commit, so a retry after a network
-error is always safe. Keys are per user.
+error is always safe. Keys are per user. A first request the database refused (it failed
+writing it) holds no key: the same request sent again runs.
 
 ### Answers
 
@@ -500,6 +502,7 @@ error is always safe. Keys are per user.
 | `403` | not allowed, with the rule's message (`permission denied: giulia cannot run SalesOrder.lock`), or a read-only token |
 | `409` | conflict |
 | `422` | refused by the model (a `check`, a `require`, a frozen record, the field of a flow, a wrong value), with its message: ``Product.hs_code = 1: does not satisfy its `where` `` |
+| `503` | try again shortly (`Retry-After`): the first request with the same key is being saved, or the commit was not confirmed in time (send it again with the same key: it is applied once) |
 
 A permission refused by the engine is a failure of its own kind: it answers `403`, and every
 failure of the program answers `422`, whatever its message says. A program's own

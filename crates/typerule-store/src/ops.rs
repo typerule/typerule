@@ -40,12 +40,37 @@ pub fn loaded<'m>(
 /// Create the tables and commit the seeds as the first transaction. Every migration of the
 /// project counts as applied: the schema is born migrated. On failure the database is left
 /// empty. Returns the number of tables.
+/// A model the checker found errors in is still made (the editor shows what it means), but
+/// never becomes a database: its code could compute what the language forbids.
+fn refuse_errors(report: &Report) -> Result<(), String> {
+    let errors: Vec<&str> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == typerule_sema::Severity::Error)
+        .map(|d| d.message.as_str())
+        .collect();
+    if errors.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the code has {} error(s), it is not deployed: {}",
+        errors.len(),
+        errors
+            .iter()
+            .take(3)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ")
+    ))
+}
+
 pub fn init(
     url: &str,
     model: &Model,
     report: &Report,
     time: NaiveDateTime,
 ) -> Result<usize, String> {
+    refuse_errors(report)?;
     let mut db = Database::open(url, model, report)?;
     db.init()?;
     crate::deploy::Catalog::of(model, &db.schema, None).write(&mut db)?;
@@ -390,6 +415,7 @@ pub fn deploy(
     dry: bool,
     label: &str,
 ) -> Result<MigrateReport, String> {
+    refuse_errors(report)?;
     Ok(migrate_with(url, model, report, root, time, dry, true, Some(label))?.unwrap_or_default())
 }
 
@@ -435,6 +461,7 @@ pub fn deploy_full(
     dry: bool,
     label: &str,
 ) -> Result<MigrateReport, String> {
+    refuse_errors(report)?;
     Ok(migrate_full(url, model, report, root, time, dry, true, Some(label))?.unwrap_or_default())
 }
 

@@ -277,7 +277,11 @@ impl<'m> Interp<'m> {
         while s.cursor < self.store.wlog.len() {
             let (wid, wfield) = self.store.wlog[s.cursor].clone();
             s.cursor += 1;
-            let went = self.ent_of(wid);
+            // a record removed in this transaction is still of its entity here
+            let went = match self.store.removed.get(&wid) {
+                Some(r) => r.ent.clone(),
+                None => self.ent_of(wid),
+            };
             // the record's own fields (a record created or moved, or a read of its own field)
             if self.is_a(&went, ent) && s.ids.insert(wid) {
                 added.push(wid);
@@ -1012,6 +1016,14 @@ impl<'m> Interp<'m> {
         let mut add: Vec<V> = Vec::new();
         let mut sub: Vec<V> = Vec::new();
         for c in changed {
+            // a child removed in this transaction took its contribution with it: computed
+            // again from the children left (its value before cannot be read from it any more)
+            if let Some(gone) = self.store.removed.get(&c) {
+                if holds(&gone.fields.get(&r.back).cloned(), id) {
+                    return Ok(None);
+                }
+                continue;
+            }
             if !self.store.exists(c, None) {
                 continue;
             }

@@ -62,7 +62,8 @@ fn main() -> ExitCode {
         },
         Some("certify") => certify(&args[1..]),
         Some("fmt") => fmt(&args[1..]),
-        Some("test") => test(&args[1..]),
+        // on a stack as large as an engine's: a cycle of reactions ends with its error there
+        Some("test") => typerule_runtime::limits::on_job_stack(|| test(&args[1..])),
         Some("db") => db(&args[1..]),
         Some("change") => change(&args[1..]),
         Some("serve") => serve(&args[1..]),

@@ -1136,6 +1136,10 @@ struct Run<'m> {
     overlay: BTreeSet<Id>,
     /// records whose history entries were written already
     emitted: HashSet<Id>,
+    /// the values written to the history, by record and field: a record a later pass visits
+    /// again (rules and formulas over a whole entity) still holds them, and they are not
+    /// written twice; another value of the same field is still a second write
+    written: HashSet<(Id, String, String)>,
     stager: Stager,
     hist: Vec<Vec<Sql>>,
     ord: i64,
@@ -1784,6 +1788,11 @@ impl<'m> Run<'m> {
                 .history
                 .iter()
                 .filter(|(t, _, _)| *t == tx)
+                .filter(|(_, f, v)| {
+                    !self
+                        .written
+                        .contains(&(id, f.clone(), to_json(v).to_string()))
+                })
                 .map(|(_, f, v)| (f.clone(), v.clone()))
                 .collect();
             if r.created_tx == tx {
@@ -1806,19 +1815,20 @@ impl<'m> Run<'m> {
                     continue;
                 }
                 if self.emitted.contains(&id) {
-                    return Err("a record was written by two batches of the deploy".into());
+                    return Err(format!("a record was written by two batches of the deploy ({ent}#{id}, written by a batch it is not in: {entries:?})"));
                 }
                 self.overlay.insert(id);
                 continue;
             }
             if !entries.is_empty() && !self.emitted.insert(id) {
-                return Err("a record was written by two batches of the deploy".into());
+                return Err(format!("a record was written by two batches of the deploy ({ent}#{id}, written again: {entries:?})"));
             }
             let frozen = frozen_changed.contains(&id)
                 || self.interp.store.thawed.contains(&id)
                 || r.frozen_at == Some(tx);
             let warnings_changed = warned.get(&id).is_some_and(|w| *w != r.warnings);
             for (f, v) in &entries {
+                self.written.insert((id, f.clone(), to_json(v).to_string()));
                 self.ord += 1;
                 self.hist.push(vec![
                     Sql::Int(id as i64),
@@ -2266,6 +2276,52 @@ fn fill_ledger(conn: &mut Conn, t: &Table) -> Result<(), String> {
     }
 }
 
+/// The kinds noted on the records (`_typerule_records.kinds`: the values of a field of another
+/// kind than its column) are by field: a rename moves them to the new name, as the rebuild
+/// of the tables writes them (`field`, and `field@company` for a field per company).
+fn rename_kinds(conn: &mut Conn, renames: &[(String, String, String)]) -> Result<(), String> {
+    for (ent, old, new) in renames {
+        let rows = conn.query(
+            "SELECT CAST(\"id\" AS TEXT), \"kinds\" FROM \"_typerule_records\" WHERE \"entity\" = ?text AND \"kinds\" LIKE ?text",
+            &[Sql::Text(ent.clone()), Sql::Text(format!("%\"{old}%"))],
+        )?;
+        for r in rows {
+            let (Some(id), Some(text)) = (&r[0], &r[1]) else {
+                continue;
+            };
+            let J::Object(map) =
+                crate::source::strict_json(Some(text), "{}", "_typerule_records", "kinds", id)?
+            else {
+                continue;
+            };
+            let mut changed = false;
+            let moved: serde_json::Map<String, J> = map
+                .into_iter()
+                .map(|(k, v)| {
+                    let renamed = if k == *old {
+                        Some(new.clone())
+                    } else {
+                        k.strip_prefix(&format!("{old}@"))
+                            .map(|c| format!("{new}@{c}"))
+                    };
+                    changed |= renamed.is_some();
+                    (renamed.unwrap_or(k), v)
+                })
+                .collect();
+            if changed {
+                conn.exec(
+                    "UPDATE \"_typerule_records\" SET \"kinds\" = ?text WHERE \"id\" = ?bigint",
+                    &[
+                        Sql::Text(J::Object(moved).to_string()),
+                        Sql::Int(id.parse::<i64>().map_err(|e| e.to_string())?),
+                    ],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The changes of the tables, before the data: renames, new tables and columns, drops.
 /// Returns the tables created or rebuilt (their indexes are built in the transaction) and
 /// the SQLite tables to copy at the end (to their exact definition).
@@ -2681,6 +2737,7 @@ pub(crate) fn deploy(
             &old,
             &mut steps,
         )?;
+        rename_kinds(&mut db.conn, &renames)?;
         fill_traits(&mut db.conn, &tables, &new)?;
         // a field whose columns now read back as another kind of value, an entity without
         // its table: its records are read from the history until written again
@@ -2750,6 +2807,7 @@ pub(crate) fn deploy(
             plan,
             overlay: BTreeSet::new(),
             emitted: HashSet::new(),
+            written: HashSet::new(),
             stager: Stager::default(),
             hist: Vec::new(),
             ord: 0,

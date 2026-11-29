@@ -1277,13 +1277,31 @@ impl Source for DbSource {
         Some((at, row[1].as_deref().and_then(|u| u.parse().ok())))
     }
 
-    fn reserve_ids(&mut self, n: u64) -> Id {
-        let r = match &self.sequencer {
+    fn last_sweep(&mut self) -> Option<chrono::NaiveDateTime> {
+        let r = self.conn.query(
+            "SELECT \"value\" FROM \"_typerule_meta\" WHERE \"key\" = 'last_sweep'",
+            &[],
+        );
+        let row = self.note(r)?.into_iter().next()?;
+        match chrono::NaiveDateTime::parse_from_str(row[0].as_deref()?, "%Y-%m-%dT%H:%M:%S%.f") {
+            Ok(at) => Some(at),
+            Err(e) => {
+                self.error
+                    .get_or_insert(format!("the time of the last sweep: {e}"));
+                None
+            }
+        }
+    }
+
+    /// (an error is the caller's: the store fails the transaction with it and tries again at
+    /// the next id; it is not kept as this source's error, the next transaction may commit)
+    fn reserve_ids(&mut self, n: u64) -> Result<Id, String> {
+        self.queries += 1;
+        match &self.sequencer {
             Some(s) if !self.in_tx => s.ids(n),
             _ if self.in_tx => reserve_in(&mut self.conn, n),
             _ => reserve_ids(&mut self.conn, n),
-        };
-        self.note(r).unwrap_or(0)
+        }
     }
 
     fn error(&mut self) -> Option<String> {
@@ -1511,16 +1529,14 @@ pub fn reserve_ids(conn: &mut Conn, n: u64) -> Result<Id, String> {
         conn.exec("INSERT INTO \"_typerule_meta\" (\"key\", \"value\") VALUES ('id_reserved', ?text) ON CONFLICT (\"key\") DO UPDATE SET \"value\" = excluded.\"value\"", &[Sql::Text(to.to_string())])?;
         Ok(from + 1)
     })();
-    match r {
-        Ok(v) => {
-            conn.batch("COMMIT")?;
-            Ok(v)
-        }
-        Err(e) => {
-            let _ = conn.batch("ROLLBACK");
-            Err(e)
+    // (a `COMMIT` refused leaves the transaction open: rolled back too)
+    let r = r.and_then(|v| conn.batch("COMMIT").map(|_| v));
+    if let Err(e) = &r {
+        if let Err(rb) = conn.batch("ROLLBACK") {
+            return Err(format!("{e} (and the rollback failed: {rb})"));
         }
     }
+    r
 }
 
 /// A row of `_typerule_trash` (entity, data, deleted_at, user_id, until_at) read back: a

@@ -58,7 +58,22 @@ pub fn run_tests(
     run_tests_with(project, filter, None)
 }
 
+/// `run_tests` with a database under the tests. Without one, the tests run on a thread with
+/// the stack of an engine (`limits::JOB_STACK`): a cycle of reactions then ends with its error
+/// (`recursion too deep`), as on the server, whatever the stack of the caller. A backend stays
+/// on the caller's thread: its caller gives it the stack (the CLI's `typerule test`).
 pub fn run_tests_with(
+    project: &Project,
+    filter: Option<&str>,
+    backend: Option<&mut dyn TestBackend>,
+) -> Result<Vec<TestResult>, Vec<Diagnostic>> {
+    match backend {
+        None => crate::limits::on_job_stack(|| run_tests_here(project, filter, None)),
+        Some(b) => run_tests_here(project, filter, Some(b)),
+    }
+}
+
+fn run_tests_here(
     project: &Project,
     filter: Option<&str>,
     mut backend: Option<&mut dyn TestBackend>,
@@ -260,7 +275,11 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
                 });
                 interp.system -= 1;
                 interp.sweep = false;
-                interp.last_sweep = Some(interp.clock);
+                // a sweep that failed is not one (as on the server: what it should have fired
+                // is still to fire, and fails the next sweep again)
+                if r.is_ok() {
+                    interp.last_sweep = Some(interp.clock);
+                }
                 r.map_err(|e| format!("{at}: {}", describe(&e)))?;
                 // and the retentions that ended: values emptied, records taken away, each in a
                 // transaction of its own (as the server's sweep does)

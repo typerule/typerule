@@ -355,6 +355,9 @@ pub struct Statics {
     pub(crate) deps: std::cell::RefCell<HashMap<String, Rc<deps::Deps>>>,
     pub(crate) trusted: std::cell::RefCell<HashMap<(String, String), bool>>,
     pub(crate) trusted_ptr: std::cell::RefCell<HashMap<(usize, usize), bool>>,
+    /// how the model changes with time alone (`typerule_analysis::clock`): where a sweep
+    /// stops on its way (`sweep_in_steps`)
+    pub(crate) schedule: std::cell::OnceCell<typerule_analysis::clock::Schedule>,
 }
 
 /// The most elements a list made at once holds (a range), whatever the job's own limit.
@@ -406,6 +409,12 @@ pub struct Interp<'m> {
     pub sent: Option<Vec<(V, bool)>>,
     /// when the previous sweep ran: what a `becomes` condition that reads the clock was then
     pub last_sweep: Option<NaiveDateTime>,
+    /// `last_sweep` when it is not set, as the source knows it (read once)
+    source_sweep: Option<Option<NaiveDateTime>>,
+    /// a sweep stopped on its way at an instant a threshold passes (`sweep_in_steps`): the
+    /// records due then, the only ones (with those the step wrote) the rules on the clock are
+    /// read on there
+    step_due: Option<HashSet<Id>>,
     /// checking every existing record against a new model (a deploy): the broken rules are
     /// collected with every record that breaks them, since nobody is editing those records
     pub whole_data: bool,
@@ -563,6 +572,8 @@ impl<'m> Interp<'m> {
             read_only: None,
             sent: None,
             last_sweep: None,
+            source_sweep: None,
+            step_due: None,
             whole_data: false,
             violations: Vec::new(),
             formula_memo: None,
@@ -1502,6 +1513,7 @@ impl<'m> Interp<'m> {
             }
             None => {}
         }
+        self.no_line_under_frozen(&actual, f, &v)?;
         self.check_permission("edit", &actual, Some(name), Some(rec))?;
         self.write_field(&actual, *id, f, v, company)?;
         // what the commit follows from a write: up the references (rollups, checks), loaded
@@ -1521,6 +1533,28 @@ impl<'m> Interp<'m> {
             self.thaw(*id);
         }
         Ok(())
+    }
+
+    /// A line given to a frozen document (created under it, or moved there): refused, as any
+    /// change of its lines is; it would read the document's snapshot, taken without it.
+    fn no_line_under_frozen(&mut self, ent: &str, f: &Field, v: &V) -> R<()> {
+        if !f.parent {
+            return Ok(());
+        }
+        let Some(target) = v.as_ref_id() else {
+            return Ok(());
+        };
+        let Some((owner, _)) = self.frozen_owner(target) else {
+            return Ok(());
+        };
+        let pe = self.ent_of(owner);
+        match self.m.entity(&pe).and_then(|x| x.frozen.as_ref()) {
+            Some(fr) => fail(format!(
+                "{pe} is frozen ({}): its {ent} lines cannot change",
+                print::expr(&fr.when)
+            )),
+            None => Ok(()),
+        }
     }
 
     /// The record whose freezing `id` follows, with the transaction it was frozen at: the
@@ -1853,6 +1887,7 @@ impl<'m> Interp<'m> {
                     return fail(format!("`{ent}.{name}` changes only through its flow: a new {ent} starts in {initial}"));
                 }
             }
+            self.no_line_under_frozen(ent, f, &v)?;
             self.write_field(ent, id, f, v, None)?;
         }
         if self.store.lazy() {
@@ -5262,6 +5297,163 @@ impl<'m> Interp<'m> {
         Ok(found.len())
     }
 
+    /// When the data was last swept: `last_sweep`, else what the source says (read once).
+    fn swept(&mut self) -> Option<NaiveDateTime> {
+        if self.last_sweep.is_some() {
+            return self.last_sweep;
+        }
+        if let Some(s) = self.source_sweep {
+            return s;
+        }
+        let s = self.store.source_last_sweep();
+        self.source_sweep = Some(s);
+        s
+    }
+
+    /// When record `id` was last written before this transaction (its creation, else the
+    /// last commit that changed it), if the store knows.
+    fn written_before_tx(&mut self, id: Id) -> Option<NaiveDateTime> {
+        let tx = self.store.tx;
+        let version = self.store.records.get(&id).map(|r| {
+            r.history
+                .iter()
+                .map(|(t, _, _)| *t)
+                .filter(|t| *t < tx)
+                .fold(r.created_tx, u64::max)
+        })?;
+        self.store.commit_info(version).map(|c| c.0)
+    }
+
+    /// The records a rule is read on in `settle`. At a step of a sweep (`sweep_in_steps`), a
+    /// rule on the clock is read on the records due at that instant and on those the steps
+    /// wrote, as after a write: the others have nothing new to tell before the sweep's own
+    /// instant (in memory every record is read, as always).
+    fn step_candidates(&mut self, ent: &str, deps: &deps::Deps) -> Vec<Id> {
+        let due = match &self.step_due {
+            Some(due) if deps.time && self.store.lazy() => due.clone(),
+            _ => return self.candidates(ent, deps),
+        };
+        let sweep = std::mem::replace(&mut self.sweep, false);
+        let mut ids = self.candidates(ent, deps);
+        self.sweep = sweep;
+        for id in due {
+            if self.store.exists(id, None) && {
+                let e = self.ent_of(id);
+                *e == *ent || self.m.entity(&e).is_some_and(|x| self.m.implements(x, ent))
+            } {
+                ids.push(id);
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    /// The instants a threshold of the model passes for record `id` (`typerule_analysis::
+    /// clock`), after `after` and before `until`, rounded up to the second after (as
+    /// `next_due`: at that instant the condition reads it passed, whichever its comparison).
+    fn due_instants(
+        &mut self,
+        thresholds: &[typerule_analysis::clock::Threshold],
+        id: Id,
+        after: Option<NaiveDateTime>,
+        until: NaiveDateTime,
+        out: &mut std::collections::BTreeSet<(NaiveDateTime, Id)>,
+    ) {
+        if !self.store.exists(id, None) {
+            return;
+        }
+        let ent = self.ent_of(id);
+        let Some(e) = self.m.entity(&ent) else {
+            return;
+        };
+        for t in thresholds {
+            if *t.entity != *ent && !self.m.implements(e, &t.entity) {
+                continue;
+            }
+            let at = match self.store.read(id, &t.field, None) {
+                Some(V::DateTime(at)) if !t.date => {
+                    crate::time::add_days(at, t.days, self.tz)
+                        + chrono::Duration::seconds(t.secs + 1)
+                }
+                Some(V::Date(d)) if t.date => {
+                    let midnight =
+                        (d + chrono::Duration::days(t.days)).and_time(chrono::NaiveTime::MIN);
+                    crate::time::instant(midnight, self.tz) + chrono::Duration::seconds(1)
+                }
+                // no value: no instant
+                _ => continue,
+            };
+            if at < until && after.is_none_or(|a| at > a) {
+                out.insert((at, id));
+            }
+        }
+    }
+
+    /// A sweep that comes after several instants at which the rules on the clock turn (the
+    /// waits of `on … becomes now() >= at + 4 hours`; the server asleep, or a `clock` moved
+    /// by days): the clock stops at each of them in turn, in the order of the instants, and
+    /// what is due there runs and settles before the next, as if the clock had been moved in
+    /// steps. A wait that cancels its record before the time of another wait of it is then
+    /// the first to run, and the other never fires (flows-and-actions.md). The sweep's own
+    /// instant comes last (`settle`). Only for a model whose clock is read through thresholds:
+    /// for one swept periodically there are no instants to stop at.
+    fn sweep_in_steps(&mut self) -> R<()> {
+        if !self.sweep {
+            return Ok(());
+        }
+        let m = self.m;
+        let thresholds = match self
+            .statics
+            .schedule
+            .get_or_init(|| typerule_analysis::clock::schedule(m))
+        {
+            typerule_analysis::clock::Schedule::At(t) => t.clone(),
+            _ => return Ok(()),
+        };
+        let end = self.clock;
+        let swept = self.swept();
+        let mut due = std::collections::BTreeSet::new();
+        let mut entities: Vec<&str> = thresholds.iter().map(|t| t.entity.as_str()).collect();
+        entities.dedup();
+        for ent in entities {
+            for id in self.ids(ent, None) {
+                let mut found = std::collections::BTreeSet::new();
+                self.due_instants(&thresholds, id, swept, end, &mut found);
+                if found.is_empty() {
+                    continue;
+                }
+                // an instant the record had already passed when it was last written was seen
+                // then
+                let written = self.written_before_tx(id);
+                due.extend(
+                    found
+                        .into_iter()
+                        .filter(|(at, _)| written.is_none_or(|w| *at > w)),
+                );
+            }
+        }
+        let r = (|| {
+            while let Some(&(at, _)) = due.iter().next() {
+                let later = due.split_off(&(at + chrono::Duration::nanoseconds(1), 0));
+                let step: HashSet<Id> = due.iter().map(|(_, id)| *id).collect();
+                due = later;
+                self.clock = at;
+                self.step_due = Some(step);
+                let r = self.settle();
+                self.step_due = None;
+                r?;
+                // what the step wrote may be due later on (a record created, a time set)
+                for id in self.store.dirty.clone() {
+                    self.due_instants(&thresholds, id, Some(at), end, &mut due);
+                }
+            }
+            Ok(())
+        })();
+        self.clock = end;
+        r
+    }
+
     /// Automatic transitions, `becomes` reactions and ledger postings, until stable.
     pub fn settle(&mut self) -> R<()> {
         for _ in 0..20 {
@@ -5278,7 +5470,7 @@ impl<'m> Interp<'m> {
                         .filter(|(_, t)| t.by.is_none() && t.when.is_some())
                     {
                         let deps = self.transition_deps(e, fi, ti);
-                        for id in self.candidates(&e.name, &deps) {
+                        for id in self.step_candidates(&e.name, &deps) {
                             if *self.ent_of(id) != *e.name {
                                 continue;
                             }
@@ -5312,13 +5504,29 @@ impl<'m> Interp<'m> {
                     continue;
                 };
                 let deps = self.deps(&format!("becomes:{i}"), &r.entity, &[cond], &[]);
-                for id in self.candidates(&r.entity, &deps) {
+                for id in self.step_candidates(&r.entity, &deps) {
                     let rec = V::Ref {
                         ent: Rc::from(r.entity.as_str()),
                         id,
                     };
                     let mut ctx = Ctx::for_record(&rec, &r.entity);
                     let now = self.eval(cond, &mut ctx)?.truthy();
+                    // in memory every record is a candidate: one this transaction did not write,
+                    // whose condition only the clock turned, is the sweep's (on a database it is
+                    // no candidate of a write): a wait whose sweep failed fails that sweep again,
+                    // not every statement after it
+                    if deps.time
+                        && !self.sweep
+                        && !self.store.lazy()
+                        && !self.store.dirty.contains(&id)
+                        && self.store.becomes.get(&(i, id)).is_some_and(|b| *b != now)
+                    {
+                        let mut c2 = Ctx::for_record(&rec, &r.entity);
+                        c2.as_of = Some(self.store.tx - 1);
+                        if self.eval(cond, &mut c2)?.truthy() == now {
+                            continue;
+                        }
+                    }
                     let before = match self.store.becomes.insert((i, id), now) {
                         Some(b) => b,
                         // first time seen in this working set: the value before this transaction
@@ -5331,18 +5539,16 @@ impl<'m> Interp<'m> {
                         {
                             let mut c2 = Ctx::for_record(&rec, &r.entity);
                             c2.as_of = Some(self.store.tx - 1);
-                            // a sweep: the condition was last evaluated when the record was last
-                            // written or at the previous sweep, whichever came later, and with the
-                            // clock of then (`becomes at <= now()` turns true between two sweeps)
+                            // the condition was last evaluated when the record was last written
+                            // (before this transaction) or at the previous sweep, whichever came
+                            // later, and with the clock of then (`becomes at <= now()` turns true
+                            // between two sweeps): so for a sweep, and for a write that comes
+                            // after the time and before the sweep (else neither would fire it)
                             let saved = self.clock;
-                            if self.sweep {
-                                let version = self.store.records.get(&id).map(|r| r.version());
-                                let written =
-                                    version.and_then(|t| self.store.commit_info(t)).map(|c| c.0);
-                                if let Some(then) = written.into_iter().chain(self.last_sweep).max()
-                                {
-                                    self.clock = then.min(saved);
-                                }
+                            let written = self.written_before_tx(id);
+                            let swept = self.swept();
+                            if let Some(then) = written.into_iter().chain(swept).max() {
+                                self.clock = then.min(saved);
                             }
                             let before = self
                                 .eval(cond, &mut c2)
@@ -6530,9 +6736,11 @@ impl<'m> Interp<'m> {
         self.store.erasures.clear();
         self.store.trashed.clear();
         self.store.untrashed.clear();
+        self.store.removed.clear();
         self.store.checkpoint = None;
         self.store.cold_move = None;
         let r = f(self).and_then(|v| {
+            self.sweep_in_steps()?;
             self.settle()?;
             self.thaw_records()?;
             self.check_all()?;
@@ -6551,9 +6759,15 @@ impl<'m> Interp<'m> {
                 && self.store.cold_move.is_none()
             {
                 let (next, block) = (self.store.next_id, self.store.id_block());
+                // what the conditions were found to be at this clock is kept: they were read on
+                // the data as it is, which did not change
+                let becomes = std::mem::take(&mut self.store.becomes);
                 self.store = snapshot.clone();
                 self.store.next_id = next;
                 self.store.set_id_block(block);
+                self.store.becomes = becomes;
+                // the snapshot holds the events of the transaction before: this one sent none
+                self.store.outbox.clear();
                 return Ok(v);
             }
             if self.sink.is_some() {

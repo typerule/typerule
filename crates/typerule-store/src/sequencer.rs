@@ -523,6 +523,19 @@ impl Sequencer {
     }
 }
 
+/// What the conflict of a request whose idempotency key is being saved by another says it
+/// read (`is_being_saved`).
+fn idempotency_what(key: &str) -> String {
+    format!("idempotency key {key}")
+}
+
+/// The commit was refused because the same request (`key`, the caller's own) is being saved
+/// by another engine: not a conflict of data, the first one's answer is the answer.
+pub fn is_being_saved(conflicts: &[Conflict], key: &str) -> bool {
+    let what = idempotency_what(key);
+    conflicts.iter().any(|c| c.what.contains(&what))
+}
+
 struct Pending {
     at: String,
     user: Option<u64>,
@@ -644,11 +657,17 @@ impl Window {
     }
 
     /// Whether anything in the window after `base` touches what `reads` read: a quick test
-    /// on the indexes (the details come from `describe`).
-    fn touches(&self, base: u64, whole: bool, reads: &ReadSet) -> bool {
+    /// on the indexes, which may say yes for a transaction in `void` (the details come from
+    /// `describe`, which leaves those out).
+    fn touches(&self, base: u64, whole: bool, reads: &ReadSet, void: &HashSet<u64>) -> bool {
         let after = |t: Option<&u64>| t.is_some_and(|t| *t > base);
         if whole {
-            return self.seen.back().is_some_and(|s| s.tx > base);
+            return self
+                .seen
+                .iter()
+                .rev()
+                .take_while(|s| s.tx > base)
+                .any(|s| !void.contains(&s.tx));
         }
         reads.records.iter().any(|id| after(self.fields.get(id)))
             || reads
@@ -685,15 +704,22 @@ impl Window {
     }
 
     /// What each transaction after `base` changed that `reads` read, as the database's check
-    /// says it (`Database::find_conflicts`).
+    /// says it (`Database::find_conflicts`). Those in `void` (given up, refused by the
+    /// database) changed nothing: they stay in the window until it is pruned past them, but
+    /// conflict with no one.
     fn describe(
         &self,
         base: u64,
         whole: bool,
         reads: &ReadSet,
+        void: &HashSet<u64>,
     ) -> BTreeMap<u64, (Vec<String>, &Seen)> {
         let mut out: BTreeMap<u64, (Vec<String>, &Seen)> = BTreeMap::new();
-        for s in self.seen.iter().filter(|s| s.tx > base) {
+        for s in self
+            .seen
+            .iter()
+            .filter(|s| s.tx > base && !void.contains(&s.tx))
+        {
             let mut what = Vec::new();
             if whole {
                 what.push("data read by this transaction".to_string());
@@ -1237,7 +1263,7 @@ impl State {
                     at: String::new(),
                     user: None,
                     cause: "the same request (its idempotency key) is being saved".into(),
-                    what: vec![format!("idempotency key {}", k.1)],
+                    what: vec![idempotency_what(&k.1)],
                 }]));
             }
         }
@@ -1251,10 +1277,10 @@ impl State {
             };
             conflicts.extend(found.map_err(f)?);
         }
-        if self.window.touches(r.base, r.whole, &r.reads) {
+        if self.window.touches(r.base, r.whole, &r.reads, &self.void) {
             let described: Vec<(u64, Vec<String>, String, Option<u64>, String)> = self
                 .window
-                .describe(r.base, r.whole, &r.reads)
+                .describe(r.base, r.whole, &r.reads, &self.void)
                 .into_iter()
                 .map(|(tx, (what, s))| (tx, what, s.at.clone(), s.user, s.cause.clone()))
                 .collect();
@@ -1460,7 +1486,7 @@ impl State {
         }
         for (tx, p) in &items {
             if p.submitted.is_none() {
-                self.void.insert(*tx);
+                self.void_tx(*tx);
             }
         }
         let submitted: Vec<(u64, Pending)> = items
@@ -1529,6 +1555,19 @@ impl State {
         self.after_flush(clock, waited, n);
     }
 
+    /// A transaction numbered that will never be written (given up, or refused by the
+    /// database): it conflicts with no one from now on, and its idempotency key is free (the
+    /// same request sent again runs).
+    fn void_tx(&mut self, tx: u64) {
+        self.void.insert(tx);
+        // (taken out of what the window remembers of it: pruning it later must not free the
+        // key of the request that runs again)
+        let seen = self.window.seen.iter_mut().find(|s| s.tx == tx);
+        if let Some(k) = seen.and_then(|s| s.writes.idempotency.take()) {
+            self.window.idempotency.remove(&k);
+        }
+    }
+
     fn after_flush(&mut self, clock: Instant, waited: Duration, n: u64) {
         if let Some((batches, txs, writing, waiting, since)) = &mut self.stats {
             *batches += 1;
@@ -1590,7 +1629,7 @@ impl State {
                     Ok(tx)
                 }
                 Err(Failure::Db(e)) => {
-                    self.void.insert(tx);
+                    self.void_tx(tx);
                     Err(CommitError::Failed(e))
                 }
                 Err(Failure::Foreign) => Err(CommitError::Failed(

@@ -274,6 +274,11 @@ pub struct Reply {
     pub session: Option<String>,
 }
 
+/// The answer of `POST /v1/tx` that committed `tx`: the same when the request is replayed.
+fn tx_answer(tx: u64, created: J) -> J {
+    json!({ "tx": tx, "base": tx, "created": created })
+}
+
 /// The answer to a request whose commit failed after it was handed to the sequencer.
 fn committed_late(e: typerule_runtime::CommitError) -> Reply {
     match e {
@@ -4437,8 +4442,15 @@ impl Engine {
                     return Err((503, "the first request with this Idempotency-Key is not kept yet: send it again in a moment".into()));
                 }
             }
-            let mut r: J = serde_json::from_str(&resp).unwrap_or(json!({}));
-            r["tx"] = json!(tx);
+            // the first answer, whole: its `tx` and `base` are the commit's, known only once it
+            // was numbered (the row keeps what the transaction made)
+            let kept: J = serde_json::from_str(&resp).map_err(|e| {
+                (
+                    500,
+                    format!("the answer kept for this Idempotency-Key: {e}"),
+                )
+            })?;
+            let mut r = tx_answer(tx, kept["created"].clone());
             r["replayed"] = json!(true);
             return Ok(reply(200, r));
         }
@@ -4493,6 +4505,15 @@ impl Engine {
             if let Some(b) = base {
                 let conflicts = self.changed_since(model, &targets, b)?;
                 if !conflicts.is_empty() {
+                    // changed by the same request, sent before and committed meanwhile (by
+                    // another engine): its answer, not a conflict
+                    drop(i);
+                    if auth::idempotent(&mut self.conn, who.user_id, key)
+                        .map_err(|e| (500, e))?
+                        .is_some()
+                    {
+                        return self.tx(who, body, key);
+                    }
                     return Ok(reply(
                         409,
                         json!({ "error": "changed by others since you read it: review their changes and try again", "conflicts": conflicts }),
@@ -4526,10 +4547,18 @@ impl Engine {
                             eprintln!("uploads: not marked used: {e}");
                         }
                     }
-                    Ok(reply(
-                        200,
-                        json!({ "tx": tx, "base": tx, "created": J::Object(created.into_inner()) }),
-                    ))
+                    Ok(reply(200, tx_answer(tx, J::Object(created.into_inner()))))
+                }
+                // the same request sent again while the first is being saved (by another
+                // engine): its answer is the first one's, once it is in the database
+                Err(Flow::Conflict(c)) if typerule_store::sequencer::is_being_saved(&c, key) => {
+                    drop(i);
+                    match auth::idempotent(&mut self.conn, who.user_id, key)
+                        .map_err(|e| (500, e))?
+                    {
+                        Some(_) => self.tx(who, body, key),
+                        None => Err((503, "the first request with this Idempotency-Key is being saved: send it again in a moment".into())),
+                    }
                 }
                 Err(Flow::Conflict(_)) if attempt < 5 => continue,
                 Err(Flow::Conflict(c)) => {

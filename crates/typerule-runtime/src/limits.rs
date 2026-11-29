@@ -139,6 +139,50 @@ pub fn take_usage() -> Usage {
     }
 }
 
+/// The stack a job needs: a user's function may call itself up to the interpreter's limit
+/// (`MAX_DEPTH`, 200 calls deep), reactions may trigger each other as deep, and every call is
+/// several frames of the interpreter, more than the 8 MB of a main thread. An overflow cannot
+/// be caught: it ends the process. Only the pages actually used take memory. (The engines of
+/// the server have as much: `ENGINE_STACK`.)
+pub const JOB_STACK: usize = 256 << 20;
+
+/// Runs `f` on a thread with `JOB_STACK` bytes of stack (the tests of `typerule test`, which
+/// would otherwise run on the stack of whoever calls them), and waits for it. The new thread
+/// has the limits of this one; what it used and the limit it hit come back to this one.
+pub fn on_job_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    // (no threads in WebAssembly: there the stack is the browser's)
+    if cfg!(target_arch = "wasm32") {
+        return f();
+    }
+    let limits = current();
+    let mut f = Some(f);
+    let out = std::thread::scope(|s| {
+        let job = std::thread::Builder::new()
+            .stack_size(JOB_STACK)
+            .spawn_scoped(s, || {
+                let _g = begin(limits);
+                let r = (f.take().expect("taken once"))();
+                (r, take_usage(), take_hit())
+            });
+        match job {
+            Ok(h) => Some(h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))),
+            // no thread to be had: on this one, with its stack
+            Err(_) => None,
+        }
+    });
+    let Some((r, usage, hit_there)) = out else {
+        let f = f.take().expect("not run");
+        return f();
+    };
+    STEPS.with(|c| c.set(c.get().wrapping_add(usage.steps)));
+    count_read(usage.rows_read);
+    count_written(usage.rows_written);
+    if let Some(m) = hit_there {
+        hit(m);
+    }
+    r
+}
+
 /// The job's deadline has passed.
 pub fn expired() -> bool {
     current().deadline.is_some_and(|d| Instant::now() > d)

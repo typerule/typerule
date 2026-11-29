@@ -161,6 +161,108 @@ impl Stream {
     }
 }
 
+/// The rows of one ledger in the order of (transaction, id), a page at a time (on the index
+/// of (ledger, tx)).
+struct LedgerStream {
+    ledger: String,
+    after: (i64, i64),
+    /// (transaction, id, entry)
+    buf: VecDeque<(i64, i64, String)>,
+    done: bool,
+}
+
+impl LedgerStream {
+    fn front(&mut self, conn: &mut Conn) -> Result<Option<i64>, String> {
+        if self.buf.is_empty() && !self.done {
+            let n = page() * 10;
+            let rows = conn.query(
+                "SELECT CAST(\"tx\" AS TEXT), CAST(\"id\" AS TEXT), \"cols\" FROM \"_typerule_ledger_rows\" WHERE \"ledger\" = ?text AND \"tx\" >= ?bigint AND (\"tx\" > ?bigint OR \"id\" > ?bigint) ORDER BY \"_typerule_ledger_rows\".\"tx\", \"_typerule_ledger_rows\".\"id\" LIMIT ?bigint",
+                &[
+                    Sql::Text(self.ledger.clone()),
+                    Sql::Int(self.after.0),
+                    Sql::Int(self.after.0),
+                    Sql::Int(self.after.1),
+                    Sql::Int(n as i64),
+                ],
+            )?;
+            self.done = rows.len() < n;
+            for r in rows {
+                let (tx, id) = (num(&r[0]), num(&r[1]));
+                self.after = (tx, id);
+                let entry = json!(["r", id, self.ledger, r[2].clone().unwrap_or_default()]);
+                self.buf.push_back((tx, id, entry.to_string()));
+            }
+        }
+        Ok(self.buf.front().map(|(tx, _, _)| *tx))
+    }
+}
+
+/// The ledger rows, commit by commit. A commit hashes its rows in the order of their ids
+/// (`Database::write_effects`), and an id comes from the block of the engine that made the
+/// row: a later commit may hold smaller ids than an earlier one. So the rows are matched to
+/// their commit by its transaction, never by the order of their ids.
+struct LedgerRows(Vec<LedgerStream>);
+
+impl LedgerRows {
+    fn open(conn: &mut Conn) -> Result<LedgerRows, String> {
+        let ledgers = conn.query(
+            "SELECT DISTINCT \"ledger\" FROM \"_typerule_ledger_rows\" ORDER BY \"ledger\"",
+            &[],
+        )?;
+        Ok(LedgerRows(
+            ledgers
+                .into_iter()
+                .map(|r| LedgerStream {
+                    ledger: r[0].clone().unwrap_or_default(),
+                    after: (i64::MIN, i64::MIN),
+                    buf: VecDeque::new(),
+                    done: false,
+                })
+                .collect(),
+        ))
+    }
+
+    /// The rows of commit `tx` to its hash; those of earlier transactions have no commit.
+    fn feed(
+        &mut self,
+        conn: &mut Conn,
+        tx: i64,
+        hasher: &mut CommitHasher,
+        orphans: &mut BTreeSet<i64>,
+    ) -> Result<(), String> {
+        let mut rows: Vec<(i64, String)> = Vec::new();
+        for s in &mut self.0 {
+            while let Some(t) = s.front(conn)? {
+                if t > tx {
+                    break;
+                }
+                let (t, id, entry) = s.buf.pop_front().unwrap();
+                if t < tx {
+                    orphans.insert(t);
+                } else {
+                    rows.push((id, entry));
+                }
+            }
+        }
+        rows.sort_by_key(|(id, _)| *id);
+        for (_, entry) in rows {
+            hasher.entry(&entry);
+        }
+        Ok(())
+    }
+
+    /// The transactions of the rows left (after the last commit): none has a commit.
+    fn rest(&mut self, conn: &mut Conn, orphans: &mut BTreeSet<i64>) -> Result<(), String> {
+        for s in &mut self.0 {
+            while let Some(t) = s.front(conn)? {
+                orphans.insert(t);
+                s.buf.pop_front();
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The hash chain, commit by commit (`commit_hash`), streaming what each commit wrote.
 fn chain(
     conn: &mut Conn,
@@ -224,13 +326,7 @@ fn chain(
             )
         },
     };
-    let mut ledger = Stream {
-        sql: "SELECT CAST(\"id\" AS TEXT), CAST(\"tx\" AS TEXT), \"ledger\", \"cols\" FROM \"_typerule_ledger_rows\" WHERE \"id\" > ?bigint ORDER BY \"_typerule_ledger_rows\".\"id\" LIMIT ?bigint",
-        after: i64::MIN,
-        buf: VecDeque::new(),
-        done: false,
-        row: |r| (num(&r[0]), num(&r[1]), json!(["r", num(&r[0]), r[2].clone().unwrap_or_default(), r[3].clone().unwrap_or_default()]).to_string()),
-    };
+    let mut ledger = LedgerRows::open(conn)?;
     // applied migrations and renames: a few rows per migration
     let mut applied: BTreeMap<i64, Vec<String>> = BTreeMap::new();
     let mut keys: Vec<(i64, String)> = conn
@@ -332,12 +428,11 @@ fn chain(
             prev = r[5].clone().unwrap_or_default();
         }
     }
-    for s in [&mut hist, &mut ledger] {
-        while let Some(t) = s.front(conn)? {
-            orphans.insert(t);
-            s.buf.pop_front();
-        }
+    while let Some(t) = hist.front(conn)? {
+        orphans.insert(t);
+        hist.buf.pop_front();
     }
+    ledger.rest(conn, &mut orphans)?;
     orphans.extend(applied.keys().chain(renames.keys()));
     for tx in orphans {
         problems.push(format!("writes of transaction {tx} have no commit row"));
