@@ -50,7 +50,17 @@ pub fn check(project: &Project) -> Checked {
     model.zeros = zeros(&model, &report);
     model.row_records = report.row_records.clone();
     diagnostics.extend(report.diagnostics.iter().cloned());
-    diagnostics.extend(cycles(&model, &report));
+    let cyc = cycles(&model, &report);
+    // a formula in a cycle needs no second error for its type
+    let in_cycle = |m: &str| {
+        cyc.iter().any(|c| {
+            m.split('`')
+                .nth(1)
+                .is_some_and(|name| c.message.contains(&format!("{name} ")))
+        })
+    };
+    diagnostics.retain(|d| !(d.message.contains("depends on itself") && in_cycle(&d.message)));
+    diagnostics.extend(cyc);
     // warnings about a declaration point at its first line
     let mut declarations = flows(&model);
     declarations.extend(frozen_reads(&model));

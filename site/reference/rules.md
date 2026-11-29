@@ -325,8 +325,9 @@ Recursion over data is allowed when the data is guaranteed acyclic: if the entit
 entity Category:
     name: Text
     parent: Category?
-    path = f"{parent.path}/{name}" if parent != none else name
+    path: Text = f"{parent.path}/{name}" if parent != none else name
     check not self.closure(c => c.parent).contains(self), "Cyclic category tree"
 ```
 
-Without the `check`: `formula cycle: Category.path → Category.path (…)`.
+Without the `check`: `formula cycle: Category.path → Category.path (…)`. Such a formula
+declares its type (`path: Text`): its type cannot come from its own value.

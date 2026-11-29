@@ -161,8 +161,11 @@ unit of permission.
 ```typerule
 event SendEmail(to: Email, template: Text, document: Document)
 
-action send:
-    emit SendEmail(to=customer.email ?? fail "The customer has no email", template="quotation", document=self)
+entity Quotation is Document:
+    customer: Customer
+
+    action send:
+        emit SendEmail(to=customer.email ?? fail "The customer has no email", template="quotation", document=self)
 ```
 
 `event Name(field: Type, …)` declares a typed message; `emit Name(field=value, …)` queues

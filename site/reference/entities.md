@@ -93,7 +93,10 @@ entity Location:
     name: Text
     parent: Location?
     full_name: Text = f"{parent.full_name}/{name}" if parent != none else name
+    check not self.closure(l => l.parent).contains(self), "A location inside itself"
 ```
+
+The `check` proves that the recursion ends: without it the formula is a cycle.
 
 ```typerule
 entity OrderLine:
