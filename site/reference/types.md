@@ -190,6 +190,11 @@ A name that is both (a field `g` and the unit `g`, a field `EUR`) is an error,
 `` `g` is a unit or a currency and a field here too, so the type is ambiguous ``: rename the
 field.
 
+When the field that gives the unit changes (`uom = g` on a product in `kg`), the quantities
+and prices stored in that unit are converted at the commit (`500 g`, `0.002 EUR/g`); to a
+unit of another kind (`uom = pcs`) the change is refused:
+`Product.min_order = 500 g: expected a quantity in pcs`.
+
 Path-based currencies make the type checker's job harder, but they model multi-currency
 data faithfully: each sales order in its own currency, each company in its own.
 

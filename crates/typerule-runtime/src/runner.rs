@@ -97,6 +97,16 @@ pub fn run_tests_with(
         if outcome.is_ok() {
             outcome = runner.run(test);
         }
+        // what the test left is data the commit accepted: it keeps the invariants
+        if outcome.is_ok() {
+            let broken = runner.interp.verify_store();
+            if !broken.is_empty() {
+                outcome = Err(format!(
+                    "the stored data breaks its invariants (the engine let a wrong value through):\n      {}",
+                    broken.join("\n      ")
+                ));
+            }
+        }
         let Runner {
             mut interp,
             backend: b,

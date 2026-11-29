@@ -23,6 +23,7 @@ mod query;
 mod retention;
 pub use retention::COLD_FORCE as retention_cold_force;
 mod scripts;
+mod verify;
 mod viewer;
 pub use query::{Groups, KeyVal, Page, Spec};
 pub use retention::{expire_terms, term_key, Due};
@@ -2112,12 +2113,42 @@ impl<'m> Interp<'m> {
                         ent: ent.clone(),
                         id,
                     };
-                    let (amt, cur) = match self.store.read(id, &f.name, None) {
-                        Some(V::Money { amt, cur }) => (amt, cur),
-                        Some(V::Price { amt, cur, .. }) => (amt, cur),
+                    let (amt, cur, per) = match self.store.read(id, &f.name, None) {
+                        Some(V::Money { amt, cur }) => (amt, cur, None),
+                        Some(V::Price { amt, cur, per }) => (amt, cur, Some(per)),
                         _ => continue,
                     };
-                    if let Some(Some(want)) = self.expected_units(&rec, args).into_iter().next() {
+                    let units = self.expected_units(&rec, args);
+                    // a price per a unit the field no longer has: per the new one, when of the
+                    // same kind
+                    if let (Some(per), Some(Some(want))) = (&per, units.get(1)) {
+                        if **per != **want {
+                            let Ok(per_want) = self.convert_qty(Decimal::ONE, want, per) else {
+                                let shown = self.display(&V::Price {
+                                    amt,
+                                    cur: cur.clone(),
+                                    per: per.clone(),
+                                });
+                                return fail(format!(
+                                    "{ent}.{} = {shown}: expected a price per {want}",
+                                    f.name
+                                ));
+                            };
+                            let Some(a) = amt.checked_mul(per_want) else {
+                                return fail(format!("{ent}.{}: the price is too large", f.name));
+                            };
+                            self.store.write(
+                                id,
+                                &f.name,
+                                V::Price {
+                                    amt: a,
+                                    cur: cur.clone(),
+                                    per: Rc::from(want.as_str()),
+                                },
+                            );
+                        }
+                    }
+                    if let Some(Some(want)) = units.into_iter().next() {
                         if *cur != *want {
                             return fail(format!(
                                 "{ent}.{} is in {want}, not in {cur}: convert the amount with `convert(…, to={want})`",
@@ -2151,16 +2182,24 @@ impl<'m> Interp<'m> {
                 if *unit == *to {
                     continue;
                 }
-                // another kind of unit is refused by its own check
-                if let Ok(c) = self.convert_qty(v, &unit, &to) {
-                    self.store.write(
+                // the unit of the field changed (`uom = pcs`): converted, or refused when the
+                // quantity is of another kind
+                match self.convert_qty(v, &unit, &to) {
+                    Ok(c) => self.store.write(
                         id,
                         &f.name,
                         V::Qty {
                             v: c,
                             unit: Rc::from(to.as_str()),
                         },
-                    );
+                    ),
+                    Err(_) => {
+                        let shown = self.display(&V::Qty { v, unit });
+                        return fail(format!(
+                            "{ent}.{} = {shown}: expected a quantity in {to}",
+                            f.name
+                        ));
+                    }
                 }
             }
         }
