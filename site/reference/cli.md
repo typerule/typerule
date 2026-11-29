@@ -46,7 +46,7 @@ typerule init
 ```
 
 Creates a project in the folder (default: the current one): `typerule.toml`, a starter model
-`main.tr`, `tests/main.test.tr` with a `demo` fixture and two tests, `.gitignore` (`.typerule/`), `.gitattributes` (GitHub colours the TypeRule files as Python, the closest language it knows; one already there is kept)
+`main.tr`, `tests/main.test.tr` with a `demo` fixture and two tests, `.gitignore` (`.typerule/`), `.gitattributes` (GitHub colours the TypeRule files as Python, the closest language it knows), `AGENTS.md` (for coding agents: what TypeRule is, how to check and test a change, and the links to the documentation, [llms.txt](https://typerule.com/llms.txt) among them); a `.gitattributes` or an `AGENTS.md` already there is kept
 and a `README.md`, then a git repository with a first commit (the browser code editor commits
 to it). It asks, with defaults in brackets:
 

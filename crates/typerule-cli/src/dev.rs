@@ -8,6 +8,7 @@ use std::process::{Command, ExitCode};
 
 const STARTER_MAIN: &str = include_str!("../templates/starter/main.tr");
 const GITATTRIBUTES: &str = include_str!("../templates/starter/gitattributes");
+const AGENTS: &str = include_str!("../templates/starter/AGENTS.md");
 const STARTER_TEST: &str = include_str!("../templates/starter/tests/main.test.tr");
 
 /// Ask on the terminal, with a default (`--yes` or no terminal: the default).
@@ -128,6 +129,8 @@ pub fn init(args: &[String]) -> ExitCode {
         ("tests/main.test.tr", STARTER_TEST.to_string()),
         (".gitignore", ".typerule/\n".to_string()),
         (".gitattributes", GITATTRIBUTES.to_string()),
+        // what TypeRule is and where its documentation is, for coding agents
+        ("AGENTS.md", AGENTS.replace("{name}", &name)),
         (
             "README.md",
             format!(
@@ -138,7 +141,7 @@ pub fn init(args: &[String]) -> ExitCode {
     for (path, text) in &files {
         let p = dir.join(path);
         // one the folder already has is the user's: kept as it is
-        if p.exists() && *path == ".gitattributes" {
+        if p.exists() && matches!(*path, ".gitattributes" | "AGENTS.md") {
             continue;
         }
         if p.exists() && *path != ".gitignore" {
