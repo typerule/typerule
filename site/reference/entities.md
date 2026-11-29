@@ -79,7 +79,21 @@ history endpoint of the API for the past values).
 | `name: T = expr` | A formula with a declared type, checked against the expression. |
 | `name default expr` | No type: a new initial value for a field inherited from a trait. |
 
-Lists (`[T]`) and sets (`{T}`) are never required: an absent collection is empty.
+Lists (`[T]`) and sets (`{T}`) are never required: an absent collection is empty. A `where`
+on a list or a set holds for each element: `receipts: {Transfer} where t => t.kind is Receipt`.
+
+A formula that depends on itself, over a tree (`full_name` of a parent location) or through
+other records (the cost of a bill of materials, from the costs of its components' bills),
+declares its type: its type cannot come from its own value
+(`` `Location.full_name` depends on itself (through the formulas it reads), so its type
+cannot come from its value: declare it ``).
+
+```typerule
+entity Location:
+    name: Text
+    parent: Location?
+    full_name: Text = f"{parent.full_name}/{name}" if parent != none else name
+```
 
 ```typerule
 entity OrderLine:

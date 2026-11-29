@@ -12,7 +12,7 @@ entity Category:
     parent: Category?
     children: [Category] via parent
     # Formula ricorsiva sui dati: ammessa perché il check sotto garantisce un albero aciclico.
-    path = f"{parent.path}/{name}" if parent != none else name
+    path: Text = f"{parent.path}/{name}" if parent != none else name
     check not self.closure(c => c.parent).contains(self), "Categoria ciclica"
 
 

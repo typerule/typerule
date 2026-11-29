@@ -35,6 +35,9 @@ pub struct Report {
     /// the record of the rows of every `rows.csv()` and `rows.fixed()`, by the span of the
     /// method: the header of an empty list (`Model::row_records`)
     pub row_records: HashMap<Span, String>,
+    /// the expressions whose type the checker does not know, though it reported no error
+    /// there, innermost first, with the kind of expression: where a wrong program could pass
+    pub unknowns: Vec<(Span, String)>,
 }
 
 pub fn analyze_model(model: &Model) -> Report {
@@ -72,7 +75,50 @@ pub fn analyze_model(model: &Model) -> Report {
         sum_types: c.sum_types,
         row_records: c.row_records,
         accesses: c.accesses,
+        unknowns: innermost(c.unknowns),
     }
+}
+
+/// The unknowns that do not merely contain another one: where the type was lost.
+fn innermost(mut v: Vec<(Span, String)>) -> Vec<(Span, String)> {
+    v.sort_by_key(|(s, _)| (s.file, s.range.start(), std::cmp::Reverse(s.range.end())));
+    v.dedup_by(|a, b| a.0 == b.0);
+    let all = v.clone();
+    v.retain(|(s, _)| {
+        !all.iter()
+            .any(|(o, _)| o != s && o.file == s.file && s.range.contains_range(o.range))
+    });
+    v
+}
+
+fn expr_kind(e: &Expr) -> String {
+    let s = match &e.kind {
+        ExprKind::Call { callee, .. } => {
+            return match &callee.kind {
+                ExprKind::Name(n) => format!("call {n}()"),
+                ExprKind::Field { name, .. } => format!("method .{name}()"),
+                _ => "call".into(),
+            }
+        }
+        ExprKind::Field { name, .. } => return format!("field .{name}"),
+        ExprKind::Name(n) => return format!("name {n}"),
+        ExprKind::Lit(_) => "literal",
+        ExprKind::Name(_) => "name",
+        ExprKind::SelfRef => "self",
+        ExprKind::Field { .. } => "field",
+        ExprKind::Index { .. } => "index",
+        ExprKind::Call { .. } => "call",
+        ExprKind::Unary { .. } => "unary",
+        ExprKind::Binary { .. } => "binary",
+        ExprKind::If { .. } => "if",
+        ExprKind::Lambda { .. } => "lambda",
+        ExprKind::Match { .. } => "match",
+        ExprKind::Block(_) => "block",
+        ExprKind::When(_) => "when",
+        ExprKind::Error => "error",
+        _ => "other",
+    };
+    s.into()
 }
 
 #[derive(Clone)]
@@ -116,6 +162,12 @@ struct Checker<'m> {
     accesses: Vec<(Span, Node)>,
     /// `rows.csv()`, `rows.fixed()` → the record of the rows (`Report::row_records`)
     row_records: HashMap<Span, String>,
+    /// expressions typed `Unknown` without an error (`Report::unknowns`)
+    unknowns: Vec<(Span, String)>,
+    /// the types of the constants declared without one, by name
+    const_types: HashMap<String, T>,
+    /// formulas without a type that depend on themselves (`Bom.unit_cost` through its lines)
+    cyclic: HashMap<(String, String), Span>,
     /// checking the posting of an entity to this ledger (`post to`)
     in_post: Option<String>,
 }
@@ -181,6 +233,9 @@ impl<'m> Checker<'m> {
             accesses: Vec::new(),
             row_records: HashMap::new(),
             in_post: None,
+            unknowns: Vec::new(),
+            const_types: HashMap::new(),
+            cyclic: HashMap::new(),
         };
         c.collect_units();
         c
@@ -321,6 +376,14 @@ impl<'m> Checker<'m> {
             }
         }
         self.context = String::new();
+        let mut cyclic: Vec<_> = std::mem::take(&mut self.cyclic).into_iter().collect();
+        cyclic.sort_by_key(|(_, s)| (s.file, s.range.start()));
+        for ((ent, field), span) in cyclic {
+            self.error(
+                span,
+                format!("`{ent}.{field}` depends on itself (through the formulas it reads), so its type cannot come from its value: declare it, `{field}: T = …`"),
+            );
+        }
         self.check_outbounds();
         self.check_inbounds();
         self.check_endpoints();
@@ -602,7 +665,11 @@ impl<'m> Checker<'m> {
                 self.in_formula = false;
             }
             if let Some(w) = &f.where_ {
-                let ft = decl.clone().unwrap_or(T::Unknown);
+                // the rule holds for the value, or for each element of a collection
+                let ft = match decl.clone().unwrap_or(T::Unknown).unopt() {
+                    T::Coll { elem, .. } => (**elem).clone(),
+                    t => t.clone(),
+                };
                 match w {
                     Where::Compare(op, x) => {
                         let xt = self.infer(x);
@@ -614,8 +681,18 @@ impl<'m> Checker<'m> {
                             if let Some(p) = params.first() {
                                 self.bind(p, ft.unopt().clone());
                             }
-                            self.infer(body);
+                            let t = self.infer(body);
+                            self.condition(&t, body.span, "`where`");
                             self.pop();
+                        } else if !matches!(
+                            x.kind,
+                            ExprKind::Binary {
+                                op: BinOp::Range,
+                                ..
+                            }
+                        ) {
+                            let t = self.infer(x);
+                            self.condition(&t, x.span, "`where`");
                         } else {
                             self.infer(x);
                         }
@@ -1693,6 +1770,17 @@ impl<'m> Checker<'m> {
     /// The type of an expression where the tests around it hold: after `if x != none:`, `x`
     /// is not optional any more.
     fn infer(&mut self, e: &Expr) -> T {
+        let before = self.diags.len();
+        let t = self.infer_inner(e);
+        // a type the checker does not know, with no error said: a hole where a wrong program
+        // could pass (`Report::unknowns`)
+        if t.is_unknown() && self.diags.len() == before && !matches!(e.kind, ExprKind::Fail(_)) {
+            self.unknowns.push((e.span, expr_kind(e)));
+        }
+        t
+    }
+
+    fn infer_inner(&mut self, e: &Expr) -> T {
         let t = self.infer_raw(e);
         // a field of the record itself, `required when` a condition the tests prove
         if let (T::Opt(inner), ExprKind::Name(n)) = (&t, &e.kind) {
@@ -2019,11 +2107,26 @@ impl<'m> Checker<'m> {
             return T::Variant(n.to_string());
         }
         if let Some(c) = self.m.constant(n) {
-            return c
-                .ty
-                .as_ref()
-                .map(|t| self.decl_ty(t, &["self".into()]))
-                .unwrap_or(T::Unknown);
+            if let Some(t) = &c.ty {
+                return self.decl_ty(t, &["self".into()]);
+            }
+            // without a type: the type of its value (once, a cycle is unknown)
+            if let Some(t) = self.const_types.get(n) {
+                return t.clone();
+            }
+            self.const_types.insert(n.to_string(), T::Unknown);
+            let scopes = std::mem::replace(&mut self.scopes, vec![Default::default()]);
+            let entity = self.entity.take();
+            let diags = self.diags.len();
+            let unknowns = self.unknowns.len();
+            let t = self.infer(&c.value);
+            // its own errors and holes are reported where it is declared
+            self.diags.truncate(diags);
+            self.unknowns.truncate(unknowns);
+            self.scopes = scopes;
+            self.entity = entity;
+            self.const_types.insert(n.to_string(), t.clone());
+            return t;
         }
         if self.m.function(n).is_some() || self.m.event(n).is_some() || BUILTIN_FNS.contains(&n) {
             return T::Unknown;
@@ -2140,6 +2243,8 @@ impl<'m> Checker<'m> {
             return t.clone();
         }
         if !self.in_progress.insert(key.clone()) {
+            // the formula depends on itself: its type cannot come from its own value
+            self.cyclic.insert(key, f.span);
             return T::Unknown;
         }
         let saved = (
@@ -3940,7 +4045,8 @@ impl<'m> Checker<'m> {
                         self.error(args[1].value.span, if n == "write" { "the content is text, a record with a format, or the rows of a file (a list of a record `from csv` or `from fixed`)" } else { "the row is a record `from json` (its fields, or their `at`, are the columns)" });
                     }
                 }
-                return T::Unknown;
+                // a request sent: no value
+                return T::None;
             }
             // what a printer connection prints: `print(zpl(ParcelLabel(p)))`,
             // `print(render(InvoicePdf(inv)))`, or raw text
@@ -3962,7 +4068,7 @@ impl<'m> Checker<'m> {
                         self.error(args[0].value.span, "what is printed is text (ZPL, or the raw text the printer takes: `zpl(ParcelLabel(p))`) or a document (`render(InvoicePdf(inv))`)");
                     }
                 }
-                return T::Unknown;
+                return T::None;
             }
             "post" | "put" | "patch" | "delete" | "email"
                 if self.context.starts_with("outbound ") =>
@@ -3999,7 +4105,7 @@ impl<'m> Checker<'m> {
                         self.error(a.value.span, format!("`{n}(…)`: the body is a record `from json` or `from xml`, or text; the others are text"));
                     }
                 }
-                return T::Unknown;
+                return T::None;
             }
             // what `publish` generates
             "__from" | "__changed" => {
@@ -4101,14 +4207,15 @@ impl<'m> Checker<'m> {
                 }
                 self.current = saved;
                 self.check_ledger_add(args, span);
-                return T::Unknown;
+                return T::None;
             }
             "login" | "affected" | "count_distinct" | "add" | "provisional" | "sum" => {
                 let ts = self.args(args);
                 return match n {
                     "affected" | "count_distinct" => T::Num(Num::Int),
                     "provisional" | "sum" => ts.first().cloned().unwrap_or(T::Unknown),
-                    _ => T::Unknown,
+                    // `login(…)` in tests, `add(…)`: statements, no value
+                    _ => T::None,
                 };
             }
             "Qty" => {
@@ -4186,9 +4293,10 @@ impl<'m> Checker<'m> {
                 let ret = a.ret.clone();
                 let ts = self.args(args);
                 self.check_args(n, &a.params, args, &ts, span);
+                // an action without a return type gives no value
                 return ret
                     .map(|t| self.decl_ty(&t, &["self".into()]))
-                    .unwrap_or(T::Unknown);
+                    .unwrap_or(T::None);
             }
             if let Some(f) = en.methods.iter().find(|f| f.name == n) {
                 return self.call_fn_at(f, args, span);
@@ -4588,7 +4696,7 @@ impl<'m> Checker<'m> {
                             let d = self.decl_ty(&t, &["self".into()]);
                             self.rebase(d, bpath.as_deref(), None)
                         })
-                        .unwrap_or(T::Unknown);
+                        .unwrap_or(T::None);
                 }
                 if let Some(f) = e.methods.iter().find(|f| f.name == name) {
                     let f = f.clone();
@@ -4600,7 +4708,7 @@ impl<'m> Checker<'m> {
                 if self.is_flow_action(e, name) {
                     let ts = self.args(args);
                     self.check_args(name, &[], args, &ts, span);
-                    return T::Unknown;
+                    return T::None;
                 }
                 match name {
                     "copy" => {

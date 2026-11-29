@@ -13,7 +13,7 @@ entity Location:
     kind: LocationKind
     parent: Location?
     children: [Location] via parent
-    full_name = f"{parent.full_name}/{name}" if parent != none else name
+    full_name: Text = f"{parent.full_name}/{name}" if parent != none else name
     is_internal = kind is Internal
     allow_negative: Bool default not is_internal    # le ubicazioni virtuali possono andare sotto zero
     tree = {self} + self.closure(l => l.children)   # l'ubicazione e tutte le sotto-ubicazioni

@@ -58,7 +58,7 @@ entity BomLine:
     scrap: Percent where 0%..99% default 0%
     gross_qty = (qty * (1 + scrap)).to(product.uom)
     # semilavorato: costo dalla sua distinta; acquistato: costo del prodotto
-    cost = gross_qty * (product.bom?.unit_cost ?? product.cost[bom.company])
+    cost: Exact<Money<bom.company.currency>> = gross_qty * (product.bom?.unit_cost ?? product.cost[bom.company])
     check product != bom.product, "Un prodotto non può essere componente di se stesso"
 
 
