@@ -9,6 +9,7 @@ import AppMock from "./AppMock.vue";
 import Fold from "./Fold.vue";
 import ScreensLive from "./ScreensLive.vue";
 import AgentPrompt from "./AgentPrompt.vue";
+import Mermaid from "./Mermaid.vue";
 import "./custom.css";
 
 // the hero's code window: the home's, unless the page asks for another (`heroCode: ops`, the home; archive/home-v1.md used the default)
@@ -28,6 +29,7 @@ export default {
     app.component("Fold", Fold);
     app.component("ScreensLive", ScreensLive);
     app.component("AgentPrompt", AgentPrompt);
+    app.component("Mermaid", Mermaid);
     // the sandbox is heavy (editor + engine): loaded only on its page
     app.component("Sandbox", defineAsyncComponent(() => import("./sandbox/Sandbox.vue")));
   },

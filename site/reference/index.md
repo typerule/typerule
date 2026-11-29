@@ -34,6 +34,7 @@ need the exact syntax of something, the full list of methods, or what an error m
 | [CLI](/reference/cli) | Every `typerule` command and flag |
 | [HTTP API](/reference/http-api) | Authentication, queries, transactions, idempotency and conflicts, live events, the code-editor endpoints |
 | [Storage](/reference/storage) | The signed commit log, the SQL tables, loading on demand, optimistic concurrency, SQLite and PostgreSQL |
+| [Architecture](/reference/architecture) | How TypeRule is built: the pieces, the compiler's phases, the crates, and what the engine does with a request, a transaction, a read, the history, an event and time |
 
 ## Conventions used here
 

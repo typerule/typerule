@@ -62,6 +62,7 @@ const reference = pages("reference", [
   "http-api",
   "storage",
   "retention",
+  "architecture",
 ]);
 
 const hostname = "https://typerule.com";
@@ -150,6 +151,15 @@ export default defineConfig({
   markdown: {
     languages: [{ ...grammar, name: "typerule", aliases: ["tr"] }],
     theme: { light: typeruleLight, dark: typeruleDark },
+    // ```mermaid blocks are diagrams, drawn in the browser by the theme's <Mermaid> (Mermaid.vue)
+    config: (md) => {
+      const fence = md.renderer.rules.fence!;
+      md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+        const token = tokens[idx];
+        if (token.info.trim() !== "mermaid") return fence(tokens, idx, options, env, self);
+        return `<ClientOnly><Mermaid code="${encodeURIComponent(token.content)}" /></ClientOnly>`;
+      };
+    },
   },
   themeConfig: {
     logo: { light: "/logo.svg", dark: "/logo-dark.svg" },
