@@ -1,0 +1,5 @@
+# GitHub does not know TypeRule yet: its files are coloured as Python (the closest), and are
+# not counted as Python in the languages of the repository
+*.tr  linguist-language=Python linguist-detectable=false
+*.trp linguist-language=Python linguist-detectable=false
+*.tri linguist-language=Python linguist-detectable=false

@@ -46,7 +46,7 @@ typerule init
 ```
 
 Creates a project in the folder (default: the current one): `typerule.toml`, a starter model
-`main.tr`, `tests/main.test.tr` with a `demo` fixture and two tests, `.gitignore` (`.typerule/`)
+`main.tr`, `tests/main.test.tr` with a `demo` fixture and two tests, `.gitignore` (`.typerule/`), `.gitattributes` (GitHub colours the TypeRule files as Python, the closest language it knows; one already there is kept)
 and a `README.md`, then a git repository with a first commit (the browser code editor commits
 to it). It asks, with defaults in brackets:
 
@@ -219,8 +219,9 @@ Prints the syntax tree of one file, and its syntax errors. For debugging the par
 
 ### `typerule lsp`
 
-Starts the language server on standard input and output. Editors start it themselves: the
-VS Code and Cursor extension is in `editors/vscode`. It reports the errors of every phase while
+Starts the language server on standard input and output. Editors start it themselves: see
+[Code editors](/guide/code-editors) for VS Code, Cursor, Zed, Neovim, Helix, the JetBrains IDEs,
+Sublime Text and Emacs. It reports the errors of every phase while
 you type, and offers go to definition, hover with the unified view of an entity (all its
 `extend`s), the outline and semantic colors.
 
