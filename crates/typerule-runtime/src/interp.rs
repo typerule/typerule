@@ -2517,7 +2517,7 @@ impl<'m> Interp<'m> {
             ExprKind::Unary { op, expr } => {
                 let v = self.eval(expr, ctx)?;
                 match op {
-                    UnOp::Not => Ok(V::Bool(!v.truthy())),
+                    UnOp::Not => Ok(V::Bool(!condition(&v, "`not`")?)),
                     UnOp::Neg => neg(v),
                 }
             }
@@ -2855,25 +2855,22 @@ impl<'m> Interp<'m> {
         use BinOp::*;
         match op {
             And => {
-                let l = self.eval(lhs, ctx)?;
-                if !l.truthy() {
+                if !condition(&self.eval(lhs, ctx)?, "`and`")? {
                     return Ok(V::Bool(false));
                 }
-                return Ok(V::Bool(self.eval(rhs, ctx)?.truthy()));
+                return Ok(V::Bool(condition(&self.eval(rhs, ctx)?, "`and`")?));
             }
             Or => {
-                let l = self.eval(lhs, ctx)?;
-                if l.truthy() {
+                if condition(&self.eval(lhs, ctx)?, "`or`")? {
                     return Ok(V::Bool(true));
                 }
-                return Ok(V::Bool(self.eval(rhs, ctx)?.truthy()));
+                return Ok(V::Bool(condition(&self.eval(rhs, ctx)?, "`or`")?));
             }
             Implies => {
-                let l = self.eval(lhs, ctx)?;
-                if !l.truthy() {
+                if !condition(&self.eval(lhs, ctx)?, "`implies`")? {
                     return Ok(V::Bool(true));
                 }
-                return Ok(V::Bool(self.eval(rhs, ctx)?.truthy()));
+                return Ok(V::Bool(condition(&self.eval(rhs, ctx)?, "`implies`")?));
             }
             Coalesce => {
                 let l = self.eval(lhs, ctx)?;
@@ -6752,6 +6749,20 @@ fn end_of_month(d: NaiveDate) -> NaiveDate {
         (d.year(), d.month() + 1)
     };
     NaiveDate::from_ymd_opt(y, m, 1).unwrap() - Duration::days(1)
+}
+
+/// The value of a condition: true or false, never a number, a text or none (`not none` would
+/// be true by accident).
+fn condition(v: &V, what: &str) -> R<bool> {
+    match v {
+        V::Bool(b) => Ok(*b),
+        V::None => fail(format!(
+            "{what} takes a condition, true or false, and this one is none"
+        )),
+        other => fail(format!(
+            "{what} takes a condition, true or false, not {other}"
+        )),
+    }
 }
 
 pub fn lit(l: &Lit) -> V {

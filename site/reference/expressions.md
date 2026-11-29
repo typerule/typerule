@@ -58,9 +58,16 @@ compares each move's product with the record's own `product`.
 | `+ - * /` | arithmetic, with currencies and units: see [Types](/reference/types#arithmetic) |
 | `== !=` | equality; quantities are compared after conversion (`1 kg == 1000 g`); the same operands as `<` (below) |
 | `< <= > >=` | order of numbers, amounts (same currency), quantities, prices, dates, durations, text, tuples (element by element) |
-| `and`, `or` | short-circuit logic |
-| `not a` | negation |
+| `and`, `or` | short-circuit logic, on conditions (`Bool`) only |
+| `not a` | negation of a condition |
 | `a implies b` | `not a or b`; `b` is evaluated only when `a` is true |
+| `-a` | the opposite of a number, an amount, a quantity, a price or a duration (`-date`: `cannot negate Date`) |
+
+A condition is `true` or `false`: `and`, `or`, `not`, `implies`, `if`, `require`, `check`
+and the functions of `where`, `any`, `all`, `none` and `count` refuse anything else. A number
+or a text is never true by itself (`` `and` takes a condition, true or false, not Int ``), and
+a condition that may be none is refused too, since `not none` would be true by accident:
+compare it, `flag == true`, or give it a default, `flag ?? false`.
 | `x in coll`, `x not in coll` | membership in a list or a set; `date in range` for a `DateRange` |
 | `x is Variant`, `x is not Variant` | the value of an enum |
 | `x is Entity`, `x is Trait` | the entity of a reference (also through traits) |

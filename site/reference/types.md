@@ -185,6 +185,11 @@ currency or unit of the record:
 | `Money<amount.currency>` | in a function's return type: the currency of the parameter `amount` |
 | `Money` | any currency (in a parameter: the currency of the argument) |
 
+A single name is a field when the record has one by that name, else a unit or a currency.
+A name that is both (a field `g` and the unit `g`, a field `EUR`) is an error,
+`` `g` is a unit or a currency and a field here too, so the type is ambiguous ``: rename the
+field.
+
 Path-based currencies make the type checker's job harder, but they model multi-currency
 data faithfully: each sales order in its own currency, each company in its own.
 
@@ -260,6 +265,7 @@ on their own: use [`convert`](#conversions).
 | `Price × Int` | `Price` |
 | `Price × Decimal` or `Percent` | `Exact<Price>` |
 | `Duration × number` | `Duration` |
+| `Percent × Percent` | `Percent` (`50% × 20%` is 10%); other products of numbers are `Decimal`, or `Int` for two `Int` |
 | `Money / Money`, `Qty / Qty`, `Price / Price` | `Decimal` (quantities are converted first) |
 | `Money<C> / Qty<U>` | `Exact<Price<C, U>>` |
 | `Money`, `Price` or `Qty` `/ number` | `Exact<…>` of the same type |

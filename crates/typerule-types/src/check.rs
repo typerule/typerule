@@ -477,9 +477,11 @@ impl<'m> Checker<'m> {
                 };
                 self.bind(p, t);
             }
-            self.infer(body);
+            let t = self.infer(body);
+            self.condition(&t, body.span, "a rule");
         } else {
-            self.infer(cond);
+            let t = self.infer(cond);
+            self.condition(&t, cond.span, "a rule");
         }
         self.pop();
     }
@@ -666,14 +668,17 @@ impl<'m> Checker<'m> {
                             },
                         );
                     }
-                    self.infer(body);
+                    let t = self.infer(body);
+                    self.condition(&t, body.span, "`check`");
                 } else {
-                    self.infer(&c.cond);
+                    let t = self.infer(&c.cond);
+                    self.condition(&t, c.cond.span, "`check`");
                 }
                 self.pop();
                 self.group_key = None;
             } else {
-                self.infer(&c.cond);
+                let t = self.infer(&c.cond);
+                self.condition(&t, c.cond.span, "`check`");
             }
             self.in_fstring += 1;
             self.infer(&c.message);
@@ -937,6 +942,17 @@ impl<'m> Checker<'m> {
                 .entity
                 .map_or(false, |e| self.m.find_field(e, first).is_some());
             let is_local = self.local(first).is_some();
+            // `Qty<g>` next to a field `g`: grams, or the unit of the field? Neither silently.
+            if (is_field || is_local)
+                && (self.units.contains_key(first) || self.currencies.contains(first))
+            {
+                let what = if is_field { "a field" } else { "a variable" };
+                self.error(
+                    *span,
+                    format!("`{first}` is a unit or a currency and {what} here too, so the type is ambiguous: rename the {} (`{first}_value`, `{first}_unit`)", if is_field { "field" } else { "variable" }),
+                );
+                return Unit::Unknown;
+            }
             if !is_field && !is_local && first != "company" {
                 if !self.units.contains_key(first) && !self.currencies.contains(first) {
                     self.error(*span, format!("unknown unit or currency `{first}`"));
@@ -1200,16 +1216,14 @@ impl<'m> Checker<'m> {
             } => {
                 let ct = self.infer(cond);
                 // `if x:` on a value that is not true or false would never run its block
-                if binding.is_none()
-                    && matches!(
-                        ct.unopt(),
-                        T::Text(_) | T::Num(_) | T::Ent(_) | T::Date | T::DateTime
-                    )
-                {
-                    self.error(
-                        cond.span,
-                        "`if` takes a condition, true or false: for a value that may be missing, `if let v = x:` (or `if x != none:`)",
-                    );
+                if binding.is_none() {
+                    match ct.unopt() {
+                        T::Bool | T::Unknown => self.condition(&ct, cond.span, "`if`"),
+                        _ => self.error(
+                            cond.span,
+                            "`if` takes a condition, true or false: for a value that may be missing, `if let v = x:` (or `if x != none:`)",
+                        ),
+                    }
                 }
                 let facts = self.facts_true(cond);
                 self.push();
@@ -1262,7 +1276,8 @@ impl<'m> Checker<'m> {
                 }
             }
             StmtKind::Require { cond, message } => {
-                self.infer(cond);
+                let t = self.infer(cond);
+                self.condition(&t, cond.span, "`require`");
                 if let Some(m) = message {
                     self.in_fstring += 1;
                     self.infer(m);
@@ -1782,8 +1797,23 @@ impl<'m> Checker<'m> {
             ExprKind::Unary { op, expr } => {
                 let t = self.infer(expr);
                 match op {
-                    UnOp::Not => T::Bool,
-                    UnOp::Neg => t,
+                    UnOp::Not => {
+                        self.condition(&t, expr.span, "`not`");
+                        T::Bool
+                    }
+                    UnOp::Neg => match t.unopt() {
+                        T::Num(_)
+                        | T::Zero
+                        | T::Duration
+                        | T::Money { .. }
+                        | T::Price { .. }
+                        | T::Qty { .. }
+                        | T::Unknown => t,
+                        other => {
+                            self.error(e.span, format!("cannot negate {other}: `-` takes a number, an amount, a quantity, a price or a duration"));
+                            T::Unknown
+                        }
+                    },
                 }
             }
             ExprKind::Binary { op, lhs, rhs } => self.binary(*op, lhs, rhs, e.span),
@@ -1793,7 +1823,8 @@ impl<'m> Checker<'m> {
                 otherwise,
             } => {
                 let discarded = std::mem::take(&mut self.discard_next);
-                self.infer(cond);
+                let ct = self.infer(cond);
+                self.condition(&ct, cond.span, "`if`");
                 let n = self.narrowed.len();
                 let ft = self.facts_true(cond);
                 self.narrowed.extend(ft);
@@ -3310,7 +3341,17 @@ impl<'m> Checker<'m> {
         self.narrowed.truncate(n);
         match op {
             BinOp::Coalesce => self.unify_at(lt.unopt().clone(), rt, span),
-            BinOp::And | BinOp::Or | BinOp::Implies | BinOp::In | BinOp::NotIn => T::Bool,
+            BinOp::And | BinOp::Or | BinOp::Implies => {
+                let what = match op {
+                    BinOp::And => "`and`",
+                    BinOp::Or => "`or`",
+                    _ => "`implies`",
+                };
+                self.condition(&lt, lhs.span, what);
+                self.condition(&rt, rhs.span, what);
+                T::Bool
+            }
+            BinOp::In | BinOp::NotIn => T::Bool,
             BinOp::Is | BinOp::IsNot => {
                 if let (T::Enum { name, variants }, T::Variant(v)) = (lt.unopt(), &rt) {
                     if !variants.contains(v) {
@@ -3422,7 +3463,7 @@ impl<'m> Checker<'m> {
                     }
                     (T::Money { .. } | T::Qty { .. } | T::Price { .. }, T::Zero) => l.clone(),
                     (T::Zero, T::Money { .. } | T::Qty { .. } | T::Price { .. }) => r.clone(),
-                    (T::Date, T::Duration) | (T::DateTime, T::Duration) => l.clone(),
+                    (T::Date, T::Duration) | (T::DateTime, T::Duration) if !cmp => l.clone(),
                     (T::Date, T::Date) | (T::DateTime, T::DateTime) if op == Sub => T::Duration,
                     (T::Num(a), T::Num(b)) => T::Num(if *a == Num::Int && *b == Num::Int {
                         Num::Int
@@ -3539,8 +3580,11 @@ impl<'m> Checker<'m> {
                     unit: unit.clone(),
                     exact: true,
                 },
+                // a percentage of a percentage is a percentage (22% × 50% = 11%)
                 (T::Num(a), T::Num(b)) => T::Num(if *a == Num::Int && *b == Num::Int {
                     Num::Int
+                } else if *a == Num::Percent && *b == Num::Percent {
+                    Num::Percent
                 } else {
                     Num::Decimal
                 }),
@@ -4727,6 +4771,39 @@ impl<'m> Checker<'m> {
         }
     }
 
+    /// A condition is true or false: never a number, a text, a record, nor a value that may
+    /// be none (`not none` would be true, a filter on it would drop or keep by accident).
+    fn condition(&mut self, t: &T, span: Span, what: &str) {
+        match t {
+            T::Bool | T::Unknown => {}
+            T::Opt(inner) if matches!(**inner, T::Bool | T::Unknown) => self.error(
+                span,
+                format!("{what} takes a condition, and this one may be none: compare it (`x == true`) or give a default (`x ?? false`)"),
+            ),
+            other => self.error(
+                span,
+                format!("{what} takes a condition, true or false, not {other}"),
+            ),
+        }
+    }
+
+    /// The condition of a predicate (`where`, `any`, …): the result of its function.
+    fn predicate(&mut self, args: &[Arg], params: &[T], facts: &[Fact], what: &str) {
+        let t = self.lambda(args, 0, None, params, facts);
+        let arg = args.iter().find(|a| a.name.is_none());
+        if let Some(arg) = arg {
+            let span = match &arg.value.kind {
+                ExprKind::Lambda { body, .. } => body.span,
+                _ => arg.value.span,
+            };
+            let t = match t {
+                T::Fn { ret, .. } => *ret,
+                t => t,
+            };
+            self.condition(&t, span, what);
+        }
+    }
+
     fn unknown_method(&mut self, base: &T, name: &str, span: Span) -> T {
         self.error(span, format!("{base} has no method `{name}`"));
         T::Unknown
@@ -4750,7 +4827,7 @@ impl<'m> Checker<'m> {
         };
         match name {
             "where" => {
-                self.lambda(args, 0, None, &[elem.clone()], &facts);
+                self.predicate(args, &[elem.clone()], &facts, "`where`");
                 let mut f = facts.clone();
                 f.extend(self.where_facts(args));
                 same(f)
@@ -4758,13 +4835,14 @@ impl<'m> Checker<'m> {
             "all" if is_table && args.is_empty() => same(facts),
             "all" | "any" | "none" => {
                 if !args.is_empty() {
-                    self.lambda(args, 0, None, &[elem.clone()], &facts);
+                    let what = format!("`{name}`");
+                    self.predicate(args, &[elem.clone()], &facts, &what);
                 }
                 T::Bool
             }
             "count" => {
                 if !args.is_empty() {
-                    self.lambda(args, 0, None, &[elem.clone()], &facts);
+                    self.predicate(args, &[elem.clone()], &facts, "`count`");
                 }
                 T::Num(Num::Int)
             }

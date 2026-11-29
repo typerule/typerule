@@ -154,6 +154,9 @@ impl PartialEq for V {
             (DateTime(a), DateTime(b)) => a == b,
             (Duration(a), Duration(b)) => a == b,
             (YearMonth(a, b), YearMonth(c, d)) => a == c && b == d,
+            (DateRange(a, b), DateRange(c, d)) => a == c && b == d,
+            (Event { name: a, fields: f }, Event { name: b, fields: g }) => a == b && f == g,
+            (Current, Current) => true,
             (Money { amt: a, cur: c }, Money { amt: b, cur: d }) => a == b && c == d,
             // zero is neutral: `due == 0`
             (Money { amt, .. }, Int(0)) | (Int(0), Money { amt, .. }) => amt.is_zero(),
