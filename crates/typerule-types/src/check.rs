@@ -1158,7 +1158,8 @@ impl<'m> Checker<'m> {
                             );
                         }
                     }
-                    (a, b) if currencies_may_differ(a, b) => {
+                    // a currency read from the data and a fixed one: the same only by chance
+                    (Unit::Const(_), Unit::Path(_)) | (Unit::Path(_), Unit::Const(_)) => {
                         self.error(
                             span,
                             format!("cannot store {value} in {art}{what} of type {target}: they may be in different currencies (convert it with `convert(…, to=…)`)"),

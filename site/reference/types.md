@@ -185,6 +185,12 @@ currency or unit of the record:
 | `Money<amount.currency>` | in a function's return type: the currency of the parameter `amount` |
 | `Money` | any currency (in a parameter: the currency of the argument) |
 
+An amount in a currency read from the data is never stored where a fixed currency is
+expected (a field, a formula, an argument, a return value), even when the data happen to
+agree: `` cannot store Money<currency> in a formula of type Money<EUR>: they may be in
+different currencies (convert it with `convert(…, to=…)`) ``. Comparing or adding them is
+checked when the program runs, and fails when they differ.
+
 A single name is a field when the record has one by that name, else a unit or a currency.
 A name that is both (a field `g` and the unit `g`, a field `EUR`) is an error,
 `` `g` is a unit or a currency and a field here too, so the type is ambiguous ``: rename the
