@@ -1,9 +1,9 @@
 // The code colours of the site: quiet, few hues. Keywords are bold (ink in the light theme,
 // the highlighter yellow in the dark one); types, strings and numbers each get one muted colour.
 
-type Palette = { bg: string; fg: string; kw: string; type: string; fn: string; str: string; num: string; comment: string; punct: string };
+export type Palette = { bg: string; fg: string; kw: string; type: string; fn: string; str: string; num: string; comment: string; punct: string };
 
-function theme(name: string, type: "light" | "dark", p: Palette) {
+export function theme(name: string, type: "light" | "dark", p: Palette) {
   return {
     name,
     type,
@@ -24,7 +24,7 @@ function theme(name: string, type: "light" | "dark", p: Palette) {
   };
 }
 
-export const typeruleLight = theme("typerule-light", "light", {
+export const lightPalette: Palette = {
   bg: "#f5f5f5",
   fg: "#262626",
   kw: "#171717",
@@ -34,9 +34,9 @@ export const typeruleLight = theme("typerule-light", "light", {
   num: "#b45309",
   comment: "#9a9a9a",
   punct: "#8a8a8a",
-});
+};
 
-export const typeruleDark = theme("typerule-dark", "dark", {
+export const darkPalette: Palette = {
   bg: "#1c1d20",
   fg: "#d4d4d4",
   kw: "#fde047",
@@ -46,4 +46,8 @@ export const typeruleDark = theme("typerule-dark", "dark", {
   num: "#fdba74",
   comment: "#6b6b6b",
   punct: "#8a8a8a",
-});
+};
+
+// the same colours in the editors: editors/vscode/themes/ (made by editors/tree-sitter-typerule/scripts/sync-editors.mjs)
+export const typeruleLight = theme("typerule-light", "light", lightPalette);
+export const typeruleDark = theme("typerule-dark", "dark", darkPalette);

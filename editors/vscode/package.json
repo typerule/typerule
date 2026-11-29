@@ -1,15 +1,16 @@
 {
   "name": "typerule",
   "displayName": "TypeRule",
-  "description": "TypeRule language support: syntax highlighting, diagnostics, go to definition, hover, references, rename, completion, outline; interface files (.tri) checked with the code.",
-  "version": "0.4.0",
+  "description": "TypeRule language support: syntax highlighting, diagnostics, go to definition, hover, references, rename, completion, outline; interface files (.tri) checked with the code; the colour themes of typerule.com (TypeRule Dark, TypeRule Light).",
+  "version": "0.5.0",
   "publisher": "typerule-lang",
   "private": true,
   "engines": {
     "vscode": "^1.82.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Themes"
   ],
   "main": "./extension.js",
   "activationEvents": [
@@ -79,7 +80,19 @@
           "description": "Path to the `typerule` binary. Empty: use target/release or target/debug of the open workspace, then `typerule` on PATH."
         }
       }
-    }
+    },
+    "themes": [
+      {
+        "label": "TypeRule Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/typerule-dark.json"
+      },
+      {
+        "label": "TypeRule Light",
+        "uiTheme": "vs",
+        "path": "./themes/typerule-light.json"
+      }
+    ]
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

@@ -61,6 +61,11 @@ The extension looks for the `typerule` binary in this order:
 
 After rebuilding `typerule`, run **Developer: Reload Window** to restart the language server.
 
+The extension also has the colours of this website: **Preferences: Color Theme**
+(<kbd>⌘K</kbd> <kbd>⌘T</kbd>, or <kbd>Ctrl+K</kbd> <kbd>Ctrl+T</kbd>) and choose **TypeRule Dark**
+or **TypeRule Light**. They colour the language server's tokens too (entities, fields,
+formulas, units) the way the website colours the same words.
+
 ## Zed
 
 The extension in `editors/zed` gives the tree-sitter grammar (highlighting, the outline,

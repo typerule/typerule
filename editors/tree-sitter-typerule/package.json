@@ -11,7 +11,7 @@
   },
   "scripts": {
     "generate": "tree-sitter generate",
-    "test": "tree-sitter test && node scripts/check-sources.mjs"
+    "test": "tree-sitter test && node --no-warnings scripts/check-sources.mjs"
   },
   "devDependencies": {
     "tree-sitter-cli": "0.27.1"

@@ -10,6 +10,9 @@
   and `@parameters`, hover, go to definition, find references and rename across `.tr` and
   `.tri`
 - Indentation after `:` and folding by indentation
+- The colours of typerule.com: the themes **TypeRule Dark** and **TypeRule Light**
+  (`themes/`, made from `site/.vitepress/code-themes.ts` by
+  `editors/tree-sitter-typerule/scripts/sync-editors.mjs`)
 
 ## Build and install
 
@@ -22,7 +25,7 @@ cd editors/vscode && npm install && npx @vscode/vsce package --skip-license --al
 ```
 
 ```bash
-cursor --install-extension editors/vscode/typerule-0.4.0.vsix --force
+cursor --install-extension editors/vscode/typerule-0.5.0.vsix --force
 ```
 
 (`code --install-extension …` for VS Code.)

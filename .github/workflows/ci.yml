@@ -33,9 +33,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+      # 24: scripts/sync-editors.mjs reads the website's colours from a .ts file
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - run: npm ci
       - name: The parser is generated from grammar.js
         run: npx tree-sitter generate --abi 14 && git diff --exit-code src/
