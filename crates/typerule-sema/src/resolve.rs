@@ -503,6 +503,34 @@ impl<'p> Resolver<'p> {
                 );
             }
         }
+        // a declaration is named by itself in the model, the database, the API and the
+        // studio: two modules cannot both declare a name
+        let mut first: HashMap<String, DeclId> = HashMap::new();
+        let mut clashes: Vec<(DeclId, DeclId)> = Vec::new();
+        let mut files: Vec<FileId> = self.project.user_files().map(|f| f.id).collect();
+        files.sort_by_key(|id| self.project.file(*id).path.clone());
+        for fid in files {
+            let mut own: Vec<(&String, &DeclId)> = self.a.module_decls[&fid].iter().collect();
+            own.sort_by_key(|(_, id)| self.a.decl(**id).name_range.start());
+            for (name, id) in own {
+                match first.get(name) {
+                    Some(prev) => clashes.push((*prev, *id)),
+                    None => {
+                        first.insert(name.clone(), *id);
+                    }
+                }
+            }
+        }
+        for (prev, id) in clashes {
+            let (p, d) = (self.a.decl(prev), self.a.decl(id));
+            let at = self.location(p.file, p.name_range);
+            let (file, range, name) = (d.file, d.name_range, d.name.clone());
+            self.error(
+                file,
+                range,
+                format!("`{name}` is already declared at {at}: a name is declared once in the project, in one module (the database, the API and the studio name it by itself)"),
+            );
+        }
     }
 
     // ---- 2. imports and scopes --------------------------------------------------------

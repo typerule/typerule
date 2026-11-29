@@ -169,20 +169,74 @@ struct Checker<'m> {
     in_post: Option<String>,
 }
 
-/// The statements that write (an assignment, an `emit`), in a block and the blocks in it.
-fn writes(stmts: &[Stmt], out: &mut Vec<Span>) {
+/// The statements and expressions that write, in a block and the blocks in it: an
+/// assignment of a field, an `emit`, a `delete`, `erase` or `restore`, a record created
+/// (`Order(…)`, not a value of a `record`), an action run (`o.confirm()`).
+fn writes(m: &Model, stmts: &[Stmt], out: &mut Vec<Span>) {
+    fn expr(m: &Model, e: &Expr, out: &mut Vec<Span>) {
+        match &e.kind {
+            ExprKind::Call { callee, .. } => match &callee.kind {
+                ExprKind::Name(n)
+                    if m.entity(n).is_some_and(|x| {
+                        x.kind != EntityKind::Record && x.kind != EntityKind::Trait
+                    }) && m.function(n).is_none() =>
+                {
+                    out.push(e.span)
+                }
+                ExprKind::Field { name, .. }
+                    if m.entities.iter().any(|x| {
+                        x.actions.iter().any(|a| &a.name == name)
+                            || x.flows.iter().any(|f| {
+                                f.transitions.iter().any(|t| t.by.as_deref() == Some(name))
+                            })
+                    }) && !m
+                        .entities
+                        .iter()
+                        .any(|x| x.methods.iter().any(|f| &f.name == name)) =>
+                {
+                    out.push(e.span)
+                }
+                _ => {}
+            },
+            ExprKind::Block(stmts) => writes(m, stmts, out),
+            _ => {}
+        }
+        e.for_each_child(&mut |c| expr(m, c, out));
+    }
     for s in stmts {
         match &s.kind {
-            StmtKind::Assign { .. } | StmtKind::Emit(_) => out.push(s.span),
+            StmtKind::Emit(_)
+            | StmtKind::Delete(_)
+            | StmtKind::Restore(_)
+            | StmtKind::Erase { .. } => out.push(s.span),
+            // a local variable may change; a field may not
+            StmtKind::Assign { target, value, .. } => {
+                if !matches!(&target.kind, ExprKind::Name(_)) {
+                    out.push(s.span);
+                }
+                expr(m, value, out);
+            }
             StmtKind::If {
-                then, otherwise, ..
+                cond,
+                then,
+                otherwise,
+                ..
             } => {
-                writes(then, out);
+                expr(m, cond, out);
+                writes(m, then, out);
                 if let Some(e) = otherwise {
-                    writes(e, out);
+                    writes(m, e, out);
                 }
             }
-            StmtKind::For { body, .. } => writes(body, out),
+            StmtKind::For { iter, body, .. } => {
+                expr(m, iter, out);
+                writes(m, body, out)
+            }
+            StmtKind::Let { value, .. } | StmtKind::Expr(value) | StmtKind::Fail(value) => {
+                expr(m, value, out)
+            }
+            StmtKind::Return(Some(v)) => expr(m, v, out),
+            StmtKind::Require { cond, .. } => expr(m, cond, out),
             _ => {}
         }
     }
@@ -2693,7 +2747,7 @@ impl<'m> Checker<'m> {
         };
         // no write: the block only builds what is sent
         let mut w = Vec::new();
-        writes(stmts, &mut w);
+        writes(self.m, stmts, &mut w);
         for span in w {
             self.error(span, "the block of an `outbound` builds the request: it does not write (do it in the transaction that emits the event, or in `on … delivered`)");
         }
@@ -3045,7 +3099,7 @@ impl<'m> Checker<'m> {
             if ep.method == "GET" {
                 if let ExprKind::Block(stmts) = &ep.body.kind {
                     let mut w = Vec::new();
-                    writes(stmts, &mut w);
+                    writes(self.m, stmts, &mut w);
                     for span in w {
                         self.error(
                             span,

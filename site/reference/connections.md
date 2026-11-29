@@ -570,7 +570,7 @@ on OrderPlaced delivered as d:
 |---|---|
 | `e` | the event: its fields, as they were emitted |
 | The data | read **as it was when the event was emitted**: every attempt builds the same request, even a day later and after the order changed. The content is decided at `emit`; the block decides its shape |
-| No writes | the block builds the request and nothing else: an assignment or an `emit` there is an error (write in the transaction that emits, or in `on … delivered`) |
+| No writes | the block builds the request and nothing else: an assignment of a field, an `emit`, a record created (`Lookup(…)`, not a value of a `record`), an action run, a `delete` there is an error (write in the transaction that emits, or in `on … delivered`) |
 | The request | the block ends with it. HTTP: `post(path, body)`, `put(path, body)`, `patch(path, body)`, `delete(path)`; the path is appended to the connection's url (and to the outbound's `path`), the body is a record `from json` (sent as `application/json`), a record `from xml` (sent as `application/xml`) or text. SMTP: `email(to=…, subject=…, body=…, html=…, attachments=[…])` (with `html`, the email has both versions; `attachments`, the [documents](/reference/documents) rendered) |
 | `reply T` | the first line of the block: the answer of a 2xx, read as a record `from json` or `from xml`, is `d.reply` in `on … delivered` (none when it does not fit, said in the log) |
 | A block that fails | (a bug, a record that no longer exists) the event waits, without a time limit, for a deploy that fixes it; the error is in its log |
@@ -1415,7 +1415,7 @@ endpoint POST "/sales" via pos as s: PosSale -> PosAck:
 | Who | the caller is checked by the connection's `inbound_signature`, as for an `inbound` (for a cash register, `token`) |
 | The request | `GET`: its query (`?sku=A-1`) read as the record; `POST`: its body |
 | The answer | the block's last expression, a record `from json`, sent as JSON with `200`; a `fail` (or a broken rule) answers `422` with the message |
-| `GET` | reads only: a write there is refused by the compiler |
+| `GET` | reads only: a write there (a field assigned, a record created, an action run, an `emit`) is refused by the compiler, and at run time too |
 | `POST` | a transaction of its own (cause `inbound:POST /sales#id handled`), kept in the inbox like a message; with `key`, the same request sent again (a register that did not hear the answer) gets the same answer and is not handled twice |
 | No I/O | nothing goes out from the block; to tell another system, `emit` |
 

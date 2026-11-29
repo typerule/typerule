@@ -117,10 +117,13 @@ A module contains top-level declarations: `entity`, `record`, `trait`, `extend`,
 `deny` / `allow` rules, `view`, `report`, `metric`, `control`, `migration`, `change`,
 `fixture` and `test`. Each is described in its own page.
 
-Two declarations with the same name in one module are an error:
+A name is declared once in the whole project: the database, the API and the studio name an
+entity, a record, an enum, a function or an event by itself, without its module. Two
+declarations with the same name are an error, in one module or in two:
 
 ```text
 error: `Customer` is already declared at sales.tr:3
+error: `Order` is already declared at purchases.tr:3: a name is declared once in the project, in one module (the database, the API and the studio name it by itself)
 ```
 
 ## Imports

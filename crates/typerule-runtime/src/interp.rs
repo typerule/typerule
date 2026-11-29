@@ -398,6 +398,9 @@ pub struct Interp<'m> {
     pub retention_armed: Option<std::collections::HashSet<String>>,
     /// evaluating the block of an `outbound … as e:`: `post(…)`, `email(…)`… build its request
     pub building_request: bool,
+    /// Code that only reads (a `GET` endpoint, the block of an `outbound`): what it would
+    /// write fails with this reason instead of being lost when nothing is committed.
+    pub read_only: Option<&'static str>,
     /// in a test: every event emitted by a committed transaction, in order (`expect sent`,
     /// `deliver`), with whether it is still to be delivered
     pub sent: Option<Vec<(V, bool)>>,
@@ -557,6 +560,7 @@ impl<'m> Interp<'m> {
             sweep: false,
             retention_armed: None,
             building_request: false,
+            read_only: None,
             sent: None,
             last_sweep: None,
             whole_data: false,
@@ -1454,6 +1458,11 @@ impl<'m> Interp<'m> {
         let V::Ref { ent, id } = rec else {
             return fail(format!("cannot assign `{name}` on {rec}"));
         };
+        if let Some(why) = self.read_only {
+            return fail(format!(
+                "{ent}.{name}: a field cannot be changed here ({why})"
+            ));
+        }
         let actual = self.ent_of(*id);
         let e = self.entity(&actual)?;
         let Some(f) = self.m.find_field(e, name) else {
@@ -1761,6 +1770,9 @@ impl<'m> Interp<'m> {
                     return fail(crate::limits::too_many_users(max));
                 }
             }
+        }
+        if let (Some(why), false) = (self.read_only, e.kind == EntityKind::Record) {
+            return fail(format!("{ent}(…): a record cannot be created here ({why})"));
         }
         if self.viewing() && e.kind != EntityKind::Record {
             return fail(format!(
@@ -4959,6 +4971,9 @@ impl<'m> Interp<'m> {
                 return fail(v.to_string());
             }
             StmtKind::Emit(e) => {
+                if let Some(why) = self.read_only {
+                    return fail(format!("`emit` cannot run here ({why})"));
+                }
                 let v = self.eval(e, ctx)?;
                 self.store.outbox.push(v);
             }
@@ -5050,6 +5065,9 @@ impl<'m> Interp<'m> {
             return fail(format!(
                 "{ent}.{name}: an action cannot run in a formula of an app (it only reads)"
             ));
+        }
+        if let Some(why) = self.read_only {
+            return fail(format!("{ent}.{name}: an action cannot run here ({why})"));
         }
         self.check_permission("run", ent, Some(name), Some(rec))?;
         self.enter(&format!("action `{ent}.{name}`"))?;

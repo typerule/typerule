@@ -236,6 +236,9 @@ impl<'m> Interp<'m> {
     /// `erase rec, "why"`: its `personal` fields and its lines' emptied. Refused while a
     /// retention keeps it.
     pub fn erase(&mut self, rec: &V, reason: &str) -> R<Vec<String>> {
+        if let Some(why) = self.read_only {
+            return fail(format!("`erase` cannot run here ({why})"));
+        }
         let V::Ref { id, .. } = rec else {
             return fail(format!("`erase` erases a record, not {rec}"));
         };
@@ -554,6 +557,9 @@ impl<'m> Interp<'m> {
     /// `on E deleted` runs first, while its values are there. What its history keeps of it is
     /// what the entity's history says: all of it (`full`), nothing (`last N`, `none`).
     pub fn delete(&mut self, rec: &V) -> R<()> {
+        if let Some(why) = self.read_only {
+            return fail(format!("`delete` cannot run here ({why})"));
+        }
         let V::Ref { id, .. } = rec else {
             return fail(format!("`delete` takes a record, not {rec}"));
         };
@@ -711,6 +717,9 @@ impl<'m> Interp<'m> {
     /// the references emptied when it went given back (where they are still empty). Refused
     /// when a value of it that is unique was taken meanwhile (by the check of the commit).
     pub fn restore(&mut self, rec: &V) -> R<()> {
+        if let Some(why) = self.read_only {
+            return fail(format!("`restore` cannot run here ({why})"));
+        }
         let V::Ref { id, .. } = rec else {
             return fail(format!("`restore` takes a record, not {rec}"));
         };

@@ -1477,6 +1477,7 @@ pub fn eval_for_event(
     interp.load_units();
     interp.system += 1;
     interp.building_request = true;
+    interp.read_only = Some("the block of an `outbound` builds the request: it does not write");
     let event: Vec<(Option<String>, V)> = fields
         .as_object()
         .map(|o| {
@@ -1523,6 +1524,7 @@ pub fn build_batch_request(
     interp.load_units();
     interp.system += 1;
     interp.building_request = true;
+    interp.read_only = Some("the block of an `outbound` builds the request: it does not write");
     let list: Vec<V> = events
         .iter()
         .map(|(fields, _)| {
@@ -1845,6 +1847,9 @@ pub fn run_endpoint(
     interp.load_units();
     interp.system += 1;
     let what = format!("endpoint {} {}", endpoint.method, endpoint.path);
+    if endpoint.method.eq_ignore_ascii_case("GET") {
+        interp.read_only = Some("a GET endpoint only reads: write in a POST, PUT or DELETE");
+    }
     let Some(cause) = cause else {
         let mut ctx = Ctx::default();
         ctx.bind(&endpoint.binding, q);
