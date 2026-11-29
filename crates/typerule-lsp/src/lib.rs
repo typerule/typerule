@@ -3,6 +3,7 @@
 //! and expressions are checked with the code (typerule_tri::check): a field renamed in a `.tr`
 //! file is an error in the `.tri` files that use it, at once, and renaming it renames it there.
 
+mod complete;
 mod line_index;
 mod semantic;
 pub mod tri;
@@ -370,19 +371,20 @@ impl LanguageServer for Backend {
                     .collect();
             return Ok((!items.is_empty()).then_some(CompletionResponse::Array(items)));
         }
-        let items: Vec<CompletionItem> = ide::method_completions(text, offset)
-            .into_iter()
-            .map(|(name, sig, doc)| CompletionItem {
-                label: name.to_string(),
-                kind: Some(CompletionItemKind::METHOD),
-                detail: Some(format!(".{sig}")),
-                documentation: Some(Documentation::MarkupContent(MarkupContent {
-                    kind: MarkupKind::Markdown,
-                    value: doc.to_string(),
-                })),
-                ..Default::default()
-            })
-            .collect();
+        // after a `.`: what the value before it has, by the type the checker gives it
+        let Some(at) = complete::after_dot(text, usize::from(offset)) else {
+            return Ok(None);
+        };
+        let Some(path) = path_of(&pos.text_document.uri) else {
+            return Ok(None);
+        };
+        let overlays = self.docs.lock().unwrap().clone();
+        let items = match complete::receiver(&project_root(&path), &overlays, &path, text, at) {
+            Some(t) => complete::items(&snap.analysis, &t),
+            // the project does not check that far (an error before the model): the methods
+            // of collections, the most likely
+            None => complete::items(&snap.analysis, &typerule_types::T::Unknown),
+        };
         Ok((!items.is_empty()).then_some(CompletionResponse::Array(items)))
     }
 

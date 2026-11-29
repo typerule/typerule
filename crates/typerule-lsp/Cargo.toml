@@ -10,6 +10,7 @@ repository.workspace = true
 typerule-syntax.workspace = true
 typerule-sema.workspace = true
 typerule-analysis.workspace = true
+typerule-types.workspace = true
 typerule-tri.workspace = true
 typerule-ir.workspace = true
 rowan.workspace = true

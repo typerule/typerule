@@ -7487,6 +7487,7 @@ dependencies = [
  "typerule-sema",
  "typerule-syntax",
  "typerule-tri",
+ "typerule-types",
 ]
 
 [[package]]

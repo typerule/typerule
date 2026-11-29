@@ -32,6 +32,9 @@ pub struct Report {
     /// every member of a record named in the code (`o.total`, `o.confirm()`), by the span of
     /// its name: find references and rename in the editor
     pub accesses: Vec<(Span, Node)>,
+    /// the type of the value before every `.name` (`product.price`, `lines.sum(…)`), by the
+    /// span of the name, known member or not: what the editor offers after a `.`
+    pub receivers: Vec<(Span, T)>,
     /// the record of the rows of every `rows.csv()` and `rows.fixed()`, by the span of the
     /// method: the header of an empty list (`Model::row_records`)
     pub row_records: HashMap<Span, String>,
@@ -75,6 +78,7 @@ pub fn analyze_model(model: &Model) -> Report {
         sum_types: c.sum_types,
         row_records: c.row_records,
         accesses: c.accesses,
+        receivers: c.receivers,
         unknowns: innermost(c.unknowns),
     }
 }
@@ -157,6 +161,7 @@ struct Checker<'m> {
     writes: HashMap<Node, Vec<(String, Span)>>,
     sum_types: HashMap<Span, T>,
     accesses: Vec<(Span, Node)>,
+    receivers: Vec<(Span, T)>,
     /// `rows.csv()`, `rows.fixed()` → the record of the rows (`Report::row_records`)
     row_records: HashMap<Span, String>,
     /// expressions typed `Unknown` without an error (`Report::unknowns`)
@@ -296,6 +301,7 @@ impl<'m> Checker<'m> {
             writes: HashMap::new(),
             sum_types: HashMap::new(),
             accesses: Vec::new(),
+            receivers: Vec::new(),
             row_records: HashMap::new(),
             in_post: None,
             unknowns: Vec::new(),
@@ -308,6 +314,17 @@ impl<'m> Checker<'m> {
 
     /// `name` of a record of type `base` written at the end of `span`.
     fn record_access(&mut self, base: &T, name: &str, span: Span) {
+        let end = span.range.end();
+        let len = typerule_syntax::TextSize::from(name.len() as u32);
+        if end >= span.range.start() + len {
+            self.receivers.push((
+                Span {
+                    file: span.file,
+                    range: typerule_syntax::TextRange::new(end - len, end),
+                },
+                base.clone(),
+            ));
+        }
         let T::Ent(en) = base else { return };
         let Some(e) = self.m.entity(en) else { return };
         let known = self.m.find_field(e, name).is_some()
