@@ -677,6 +677,11 @@ impl<'p> Resolver<'p> {
             if !reported.insert(key) {
                 continue;
             }
+            // said from the module of the file it is reported in (the last of the cycle as
+            // found): `stock → purchases → stock` on the import in stock.tr
+            let mut cycle = cycle[..cycle.len() - 1].to_vec();
+            cycle.rotate_right(1);
+            cycle.push(cycle[0]);
             let names: Vec<String> = cycle
                 .iter()
                 .map(|id| self.project.file(*id).module.clone())

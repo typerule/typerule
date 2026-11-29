@@ -68,8 +68,8 @@ Values are shown as everywhere in TypeRule: `46.30 EUR`, `5 kg`, `18.00 EUR/kg`,
 |---|---|---|---|
 | `title` | text | | the PDF's title (once, at the top) |
 | `page` | `A3`, `A4`, `A5`, `A6`, `Letter`, `Legal` | `landscape`, `margin` | once, at the top; A4 with 20 mm margins when not said |
-| `font` | a font's name | `size` | the font and size of the text (Libertinus Serif, 10 pt when not said) |
-| `header:`, `footer:` | | | repeated on every page |
+| `font` | a font's name | `size` | the font and size of the text (Libertinus Serif, 10 pt when not said); once, at the top |
+| `header:`, `footer:` | | | repeated on every page; each once, at the top |
 | `heading` | text | `level` (1 to 3), `align`, `color` | |
 | `text` | any value | `size`, `bold`, `italic`, `align`, `color`, `font` | a paragraph; `\n` starts a line |
 | `pages` | `"Page {page} of {pages}"` | `size`, `align`, `color` | the page numbers, known once laid out |
@@ -87,8 +87,8 @@ Values are shown as everywhere in TypeRule: `46.30 EUR`, `5 kg`, `18.00 EUR/kg`,
 And among them, as in code: `let name = value`, `if condition:` / `else:`, `if let a =
 optional:`, `for x in list:`.
 
-Lengths are millimetres (`margin 18`, `width 40`), sizes points (`size 10`), colours
-`"#1f4e79"`. A table goes on to the next page with its header repeated.
+Lengths are millimetres (`margin 18`, `width 40`, `margin 0`), sizes points (`size 10`),
+colours `"#1f4e79"`; a `width`, a `height` and a `size` are more than 0. A table goes on to the next page with its header repeated.
 
 **Checked with the model.** Every expression is typed with the parameters: rename
 `Invoice.subtotal` and the document is an error at its line, in `typerule check` and in the
@@ -161,6 +161,7 @@ entity Invoice:
 | Frozen | the field is filled after the record is frozen: an `attach` field is an exception of `frozen when` by itself |
 | `signed "company"` | the PDF is signed (PAdES) by that signer before it is kept |
 | Once | the field, once filled, is never rendered again: the record keeps the document as it was sent, with its hash, even when the document's code changes later |
+| One per field | a field keeps the document of one `attach`: a second `attach … to Invoice.pdf`, of any document, is an error |
 | A server that stops | between the render and the write, nothing is lost: the next pass finds the same records |
 | A document that fails | (a bug, an image missing) said in the server's log and not tried again until the code changes |
 | Where | `attach` goes in the `.trp` file of its document (or a `.tr` module that imports the document and the entity: not the entity's own module, which the document imports) |

@@ -52,7 +52,8 @@ pub(crate) fn at_item(p: &Parser) -> bool {
                 "document" | "label" => n1 == IDENT && p.nth(2) == L_PAREN,
                 "attach" => n1 == IDENT && p.nth_at_ctx(2, "to"),
                 "seed" => n1 == COLON,
-                "on" | "before" => n1 == IDENT && matches!(p.nth(2), DOT | IDENT),
+                // `before Order as o:` too, to be told it is `Entity.action`
+                "on" | "before" => n1 == IDENT && matches!(p.nth(2), DOT | IDENT | AS_KW),
                 "deny" | "allow" => n1 == IDENT,
                 _ => false,
             }
@@ -313,6 +314,7 @@ fn enum_(p: &mut Parser) {
     p.expect(COLON);
     let block = p.eat(NEWLINE) && p.eat(INDENT);
     loop {
+        let before = p.position();
         let l = p.start();
         variant(p);
         while p.eat(COMMA) {
@@ -330,6 +332,14 @@ fn enum_(p: &mut Parser) {
         if p.at(DEDENT) || p.at_eof() {
             p.eat(DEDENT);
             break;
+        }
+        // a line that is not a variant: skipped as an error, never parsed again forever
+        if p.position() == before {
+            let e = p.start();
+            while !(p.at(NEWLINE) || p.at(DEDENT) || p.at_eof()) {
+                p.bump();
+            }
+            e.complete(p, ERROR);
         }
     }
     m.complete(p, ENUM);

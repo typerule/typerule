@@ -256,6 +256,20 @@ fn path_str(p: &[String]) -> String {
     p.join(".")
 }
 
+/// `a` or `an` before a word of a message: `an Invoice`, `a Unit`, `an argument`.
+pub(crate) fn article(word: &str) -> &'static str {
+    let w = word.trim_start_matches('`').to_ascii_lowercase();
+    // a vowel said as a consonant: `a Unit`, `a User`, `a Euro`
+    let sounded = ["uni", "use", "usu", "eu", "one"]
+        .iter()
+        .any(|p| w.starts_with(p));
+    if w.starts_with(['a', 'e', 'i', 'o', 'u']) && !sounded {
+        "an"
+    } else {
+        "a"
+    }
+}
+
 impl<'m> Checker<'m> {
     fn new(m: &'m Model) -> Checker<'m> {
         let mut c = Checker {
@@ -1107,7 +1121,11 @@ impl<'m> Checker<'m> {
     fn assign(&mut self, target: &T, value: &T, span: Span, what: &str) {
         let target_inner = target.unopt();
         let value_inner = value.unopt();
-        let art = if what.starts_with("the ") { "" } else { "a " };
+        let art = if what.starts_with("the ") {
+            String::new()
+        } else {
+            format!("{} ", article(what))
+        };
         // a value that may be missing, where one is required
         if !matches!(target, T::Opt(_) | T::Unknown | T::None) {
             match value {
@@ -1457,7 +1475,7 @@ impl<'m> Checker<'m> {
                                 None => self.error(r.span, format!("the outbound of `{event}` has no `reply`: nothing reads the answer")),
                                 Some(want) => {
                                     if !matches!(t.unopt(), T::Ent(n) if n == want) && t != T::Unknown {
-                                        self.error(r.span, format!("the reply of `{event}` is a {want}"));
+                                        self.error(r.span, format!("the reply of `{event}` is {} `{want}`", article(want)));
                                     }
                                 }
                             }
@@ -2813,9 +2831,46 @@ impl<'m> Checker<'m> {
     /// key of text; the handler is code as in an action.
     fn check_inbounds(&mut self) {
         let m = self.m;
-        let mut seen: HashSet<(String, String)> = HashSet::new();
-        for i in &m.inbounds {
-            if !seen.insert((i.connection.clone(), i.path.clone().unwrap_or_default())) {
+        for (n, i) in m.inbounds.iter().enumerate() {
+            // what `pull "…"` names on it: a path, files, a table, a mailbox
+            let pulls = m
+                .manifest
+                .connection(&i.connection)
+                .map(|c| c.pulls())
+                .unwrap_or("path");
+            // the same messages taken twice: two pulls of the same thing of a connection, or a
+            // message sent to a path another inbound already takes (pulls of different tables,
+            // files, mailboxes or paths of one connection are each their own)
+            let earlier = &m.inbounds[..n];
+            let same = |j: &&Inbound| j.connection == i.connection;
+            if let Some(p) = &i.pull {
+                if let Some(j) = earlier
+                    .iter()
+                    .filter(same)
+                    .find(|j| j.pull.as_ref().is_some_and(|q| q.path == p.path))
+                {
+                    let what = match pulls {
+                        "files" => "the files",
+                        "table" => "the table",
+                        "mailbox" => "the mailbox",
+                        _ => "the path",
+                    };
+                    self.error(
+                        i.span,
+                        format!(
+                            "`{}` already pulls {what} \"{}\" of `{}`",
+                            j.name, p.path, i.connection
+                        ),
+                    );
+                }
+            }
+            // no path and `path "/"` are both the root of the connection
+            let root = |p: &Option<String>| p.as_deref().filter(|p| *p != "/").map(str::to_string);
+            let pushed_twice = earlier
+                .iter()
+                .filter(same)
+                .any(|j| (i.pull.is_none() || j.pull.is_none()) && root(&j.path) == root(&i.path));
+            if pushed_twice {
                 self.error(
                     i.span,
                     format!(
@@ -2825,12 +2880,6 @@ impl<'m> Checker<'m> {
                     ),
                 );
             }
-            // what `pull "…"` names on it: a path, files, a table, a mailbox
-            let pulls = m
-                .manifest
-                .connection(&i.connection)
-                .map(|c| c.pulls())
-                .unwrap_or("path");
             match m.manifest.connection(&i.connection) {
                 None => self.error(i.span, format!("no connection `{}` in typerule.toml ([connections.{}])", i.connection, i.connection)),
                 Some(c) if c.kind_name() == "smtp" => self.error(i.span, format!("`{}` sends emails: a mailbox is read with an imap connection", i.connection)),
@@ -3555,6 +3604,21 @@ impl<'m> Checker<'m> {
         use BinOp::*;
         // arithmetic and ordering need both values: a missing one is not zero
         if matches!(op, Add | Sub | Mul | Div | Lt | Le | Gt | Ge) && self.in_fstring == 0 {
+            // `x + none`, `x > none`: nothing to compute with (`== none` asks whether it is)
+            if matches!(lt, T::None) || matches!(rt, T::None) {
+                let verb = match op {
+                    Add => "add",
+                    Sub => "subtract",
+                    Mul => "multiply",
+                    Div => "divide",
+                    _ => "compare",
+                };
+                self.error(
+                    span,
+                    format!("cannot {verb} {lt} and {rt}: none is no value (to ask whether a value is missing, write `x == none`)"),
+                );
+                return T::Unknown;
+            }
             for t in [&lt, &rt] {
                 if matches!(t, T::Opt(_)) {
                     self.error(
@@ -3629,7 +3693,11 @@ impl<'m> Checker<'m> {
                     } else {
                         Num::Decimal
                     }),
-                    (T::Num(n), T::Zero) | (T::Zero, T::Num(n)) => T::Num(n.clone()),
+                    (T::Num(n), T::Zero) | (T::Zero, T::Num(n)) => T::Num(if *n == Num::Percent {
+                        Num::Decimal
+                    } else {
+                        n.clone()
+                    }),
                     (T::Zero, T::Zero) => T::Zero,
                     (T::Coll { .. }, T::Coll { .. } | T::Unknown) if op == Add => l.clone(),
                     (T::Text(_), T::Text(_)) if op != Sub => T::text(),
@@ -3670,8 +3738,8 @@ impl<'m> Checker<'m> {
                     }
                     // the same kind of value is compared with `==`; two kinds never are
                     (a, b) => {
-                        let same = matches!((kind_of(a), kind_of(b)), (Some(x), Some(y)) if x == y);
-                        let known = kind_of(a).is_some() && kind_of(b).is_some();
+                        let same = matches!((operand_kind(a), operand_kind(b)), (Some(x), Some(y)) if x == y);
+                        let known = operand_kind(a).is_some() && operand_kind(b).is_some();
                         let equality = matches!(op, Eq | Ne);
                         if known && !(equality && same) {
                             self.error(span, format!("cannot {verb} {l} and {r}"));
@@ -3745,7 +3813,11 @@ impl<'m> Checker<'m> {
                 } else {
                     Num::Decimal
                 }),
-                (T::Num(n), T::Zero) | (T::Zero, T::Num(n)) => T::Num(n.clone()),
+                (T::Num(n), T::Zero) | (T::Zero, T::Num(n)) => T::Num(if *n == Num::Percent {
+                    Num::Decimal
+                } else {
+                    n.clone()
+                }),
                 (T::Duration, n) if n.is_numeric() => T::Duration,
                 (T::Money { .. }, T::Money { .. })
                 | (T::Money { .. }, T::Qty { .. })
@@ -3755,7 +3827,7 @@ impl<'m> Checker<'m> {
                 }
                 (T::Num(_) | T::Zero, T::Duration) => T::Duration,
                 (a, b) => {
-                    if kind_of(a).is_some() && kind_of(b).is_some() {
+                    if operand_kind(a).is_some() && operand_kind(b).is_some() {
                         self.error(span, format!("cannot multiply {l} by {r}"));
                     }
                     T::Unknown
@@ -3798,9 +3870,9 @@ impl<'m> Checker<'m> {
                     unit: unit.clone(),
                     exact: true,
                 },
-                (T::Num(_), T::Num(_)) | (T::Zero, T::Num(_)) => T::Num(Num::Decimal),
+                (T::Num(_) | T::Zero, T::Num(_) | T::Zero) => T::Num(Num::Decimal),
                 (a, b) => {
-                    if kind_of(a).is_some() && kind_of(b).is_some() {
+                    if operand_kind(a).is_some() && operand_kind(b).is_some() {
                         self.error(span, format!("cannot divide {l} by {r}"));
                     }
                     T::Unknown
@@ -4122,9 +4194,43 @@ impl<'m> Checker<'m> {
                 }
                 return T::None;
             }
-            "post" | "put" | "patch" | "delete" | "email"
-                if self.context.starts_with("outbound ") =>
-            {
+            // an email: its parts by name, text but for the documents attached
+            "email" if self.context.starts_with("outbound ") => {
+                for a in args {
+                    let t = self.infer(&a.value);
+                    match a.name.as_deref() {
+                        Some("attachments") => {
+                            let ok = match t.unopt() {
+                                T::Coll { elem, .. } => matches!(&**elem, T::Tuple(_) | T::Unknown),
+                                T::Unknown => true,
+                                _ => false,
+                            };
+                            if !ok {
+                                self.error(a.value.span, "`attachments` is a list of documents: `attachments=[render(InvoicePdf(inv))]`");
+                            }
+                        }
+                        Some(k @ ("to" | "subject" | "body" | "html")) => {
+                            if !matches!(t.unopt(), T::Text(_) | T::Unknown) {
+                                let what = if matches!(k, "body" | "html") {
+                                    ", what the email says (a record is sent with `post`, not by email)"
+                                } else {
+                                    ""
+                                };
+                                self.error(a.value.span, format!("`email(…)`: `{k}` is text{what}"));
+                            }
+                        }
+                        _ => self.error(a.value.span, "`email` takes its parts by name: `to`, `subject`, `body`, `html` and `attachments` (`email(to=…, subject=…, body=…)`)"),
+                    }
+                }
+                if !args.iter().any(|a| a.name.as_deref() == Some("to")) {
+                    self.error(
+                        span,
+                        "an email says who it goes to: `email(to=…, subject=…, body=…)`",
+                    );
+                }
+                return T::None;
+            }
+            "post" | "put" | "patch" | "delete" if self.context.starts_with("outbound ") => {
                 for a in args {
                     let t = self.infer(&a.value);
                     let ok = match (n, a.name.as_deref()) {
@@ -4141,19 +4247,9 @@ impl<'m> Checker<'m> {
                                 _ => false,
                             }
                         }
-                        // documents attached to an email: `attachments=[render(InvoicePdf(inv))]`
-                        ("email", Some("attachments")) => match t.unopt() {
-                            T::Coll { elem, .. } => matches!(&**elem, T::Tuple(_) | T::Unknown),
-                            T::Unknown => true,
-                            _ => false,
-                        },
                         _ => matches!(t.unopt(), T::Text(_) | T::Unknown),
                     };
                     if !ok {
-                        if a.name.as_deref() == Some("attachments") {
-                            self.error(a.value.span, "`attachments` is a list of documents: `attachments=[render(InvoicePdf(inv))]`");
-                            continue;
-                        }
                         self.error(a.value.span, format!("`{n}(…)`: the body is a record `from json` or `from xml`, or text; the others are text"));
                     }
                 }
@@ -4883,7 +4979,7 @@ impl<'m> Checker<'m> {
                             .unwrap_or(Unit::Unknown),
                         exact: false,
                     },
-                    _ => T::Duration,
+                    _ => self.unknown_method(base, name, span),
                 }
             }
             T::Num(_) | T::Zero => {
@@ -4924,9 +5020,16 @@ impl<'m> Checker<'m> {
                     _ => self.unknown_method(base, name, span),
                 }
             }
-            _ => {
+            // what the checker cannot see into (a value it does not know, the session, a
+            // function, a tuple, an event): the run decides
+            T::Unknown | T::Current | T::Fn { .. } | T::Tuple(_) | T::Event(_) | T::Opt(_) => {
                 self.args(args);
                 T::Unknown
+            }
+            // a value with no methods at all (`true.round()`, `Red.round()`, `none.round()`)
+            _ => {
+                self.args(args);
+                self.unknown_method(base, name, span)
             }
         }
     }
@@ -5350,6 +5453,14 @@ fn unify(a: T, b: T) -> T {
 }
 
 /// The kind of a value, for assignments; None when the type says too little to decide.
+/// The kind of an operand: the literal `0` is a number too (`0 * text` is no product).
+fn operand_kind(t: &T) -> Option<&'static str> {
+    match t {
+        T::Zero => Some("number"),
+        t => kind_of(t),
+    }
+}
+
 fn kind_of(t: &T) -> Option<&'static str> {
     Some(match t {
         T::Money { .. } => "money",

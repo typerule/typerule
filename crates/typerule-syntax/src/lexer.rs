@@ -127,11 +127,16 @@ fn lex_string(src: &str, i: usize, errors: &mut Vec<SyntaxError>) -> usize {
     let mut j = if triple { i + 3 } else { i + 1 };
     loop {
         if j >= bytes.len() {
+            let j = bytes.len();
             errors.push(SyntaxError::new("unterminated string".into(), range(i, j)));
             return j;
         }
         match bytes[j] {
-            b'\\' => j += 2,
+            // the escaped character, whole (it may take several bytes), if the text has one
+            b'\\' => {
+                j += 1;
+                j += src[j..].chars().next().map_or(0, char::len_utf8);
+            }
             b'"' if triple => {
                 if src[j..].starts_with("\"\"\"") {
                     return j + 3;

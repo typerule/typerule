@@ -571,7 +571,7 @@ on OrderPlaced delivered as d:
 | `e` | the event: its fields, as they were emitted |
 | The data | read **as it was when the event was emitted**: every attempt builds the same request, even a day later and after the order changed. The content is decided at `emit`; the block decides its shape |
 | No writes | the block builds the request and nothing else: an assignment of a field, an `emit`, a record created (`Lookup(…)`, not a value of a `record`), an action run, a `delete` there is an error (write in the transaction that emits, or in `on … delivered`) |
-| The request | the block ends with it. HTTP: `post(path, body)`, `put(path, body)`, `patch(path, body)`, `delete(path)`; the path is appended to the connection's url (and to the outbound's `path`), the body is a record `from json` (sent as `application/json`), a record `from xml` (sent as `application/xml`) or text. SMTP: `email(to=…, subject=…, body=…, html=…, attachments=[…])` (with `html`, the email has both versions; `attachments`, the [documents](/reference/documents) rendered) |
+| The request | the block ends with it. HTTP: `post(path, body)`, `put(path, body)`, `patch(path, body)`, `delete(path)`; the path is appended to the connection's url (and to the outbound's `path`), the body is a record `from json` (sent as `application/json`), a record `from xml` (sent as `application/xml`) or text. SMTP: `email(to=…, subject=…, body=…, html=…, attachments=[…])`, by name, `to` always (`to`, `subject`, `body` and `html` are text; with `html`, the email has both versions; `attachments`, the [documents](/reference/documents) rendered) |
 | `reply T` | the first line of the block: the answer of a 2xx, read as a record `from json` or `from xml`, is `d.reply` in `on … delivered` (none when it does not fit, said in the log) |
 | A block that fails | (a bug, a record that no longer exists) the event waits, without a time limit, for a deploy that fixes it; the error is in its log |
 
@@ -1038,6 +1038,10 @@ minutes, or after its `Retry-After`; the error is in the log of message 0 of the
 run only where the app delivers its events (production on TypeRule Cloud), and a sleeping app is
 woken for the one due. A pull can sit next to webhooks on the same inbound (`path`), to catch
 what a webhook missed.
+
+A connection is pulled by as many inbounds as it has things to pull, each its own path, table,
+files or mailbox. Two inbounds that pull the same one of a connection, or take the messages
+sent to the same path, are an error.
 
 ## Files: `kind = "sftp"` and `kind = "ftp"`
 

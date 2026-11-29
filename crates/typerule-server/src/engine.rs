@@ -1515,7 +1515,14 @@ impl Engine {
         let Some(i) = model
             .inbounds
             .iter()
-            .find(|i| i.connection == connection && i.path.as_deref().unwrap_or("") == path)
+            // no path and `path "/"` are both the root of the connection
+            .find(|i| {
+                i.connection == connection
+                    && i.path
+                        .as_deref()
+                        .map_or("", |p| if p == "/" { "" } else { p })
+                        == path
+            })
         else {
             return (
                 404,

@@ -267,7 +267,23 @@ impl<'m> Checker<'m> {
             self.pop();
             self.context = saved;
         }
+        // a field keeps one document: a second `attach` to it would never be rendered (the
+        // field is filled once)
+        let mut kept: std::collections::HashMap<(&str, &str), &str> =
+            std::collections::HashMap::new();
         for a in &m.attaches {
+            let key = (a.entity.as_str(), a.field.as_str());
+            if let Some(first) = kept.get(&key).copied() {
+                self.error(
+                    a.span,
+                    format!(
+                        "`{}.{}` already keeps `{first}` (`attach {first} to {}.{}`): a field keeps one document",
+                        a.entity, a.field, a.entity, a.field
+                    ),
+                );
+            } else {
+                kept.insert(key, &a.document);
+            }
             self.check_attach(a);
         }
     }
@@ -291,7 +307,7 @@ impl<'m> Checker<'m> {
         let ok_param = d.params.len() == 1
             && matches!(&d.params[0].ty, Some(Ty::Path { segments, .. }) if segments.len() == 1 && segments[0] == e.name);
         if !ok_param {
-            self.error(a.span, format!("`attach` renders `{}` from each `{}`: its one parameter is a `{}` (`document {}(x: {}):`)", d.name, e.name, e.name, d.name, e.name));
+            self.error(a.span, format!("`attach` renders `{}` from each `{}`: its one parameter is {} `{}` (`document {}(x: {}):`)", d.name, e.name, super::article(&e.name), e.name, d.name, e.name));
         }
         match e.fields.iter().find(|f| f.name == a.field) {
             None => self.error(
@@ -354,7 +370,19 @@ impl<'m> Checker<'m> {
     }
 
     fn print_items(&mut self, items: &'m [PrintItem], label: bool, top: bool) {
+        // `title`, `page`, `font`, `header:`, `footer:` said twice: the last would replace the
+        // first (in the branches of an `if`, each says its own)
+        let mut said = std::collections::HashSet::new();
         for it in items {
+            if let PrintKind::Element { element, .. } = &it.kind {
+                let once = top && DOC.iter().any(|s| s.top && s.name == element);
+                if once && !label && !said.insert(element.as_str()) {
+                    self.error(
+                        it.span,
+                        format!("`{element}` is said once, at the top of the document"),
+                    );
+                }
+            }
             match &it.kind {
                 PrintKind::Let { name, value } => {
                     let t = self.infer(value);
@@ -521,7 +549,7 @@ impl<'m> Checker<'m> {
                 }
                 "space" => {
                     let t = self.infer(v);
-                    if !matches!(t, T::Num(_) | T::Unknown) {
+                    if !matches!(t, T::Num(_) | T::Zero | T::Unknown) {
                         self.error(v.span, "`space` takes millimetres: `space 8`");
                     }
                 }
@@ -724,21 +752,28 @@ impl<'m> Checker<'m> {
             return;
         }
         let t = self.infer(v);
-        if !matches!(t, T::Num(Num::Int | Num::Decimal) | T::Unknown) {
-            self.error(
+        let unit = if o.name == "size" {
+            "points"
+        } else if o.name == "level" {
+            "1 to 3"
+        } else {
+            "millimetres"
+        };
+        // the literal `0` is typed apart (it is also a Money or a Qty): `margin 0`, `x 0`
+        if !matches!(t, T::Num(Num::Int | Num::Decimal) | T::Zero | T::Unknown) {
+            self.error(o.span, format!("`{}` is a number ({unit})", o.name));
+            return;
+        }
+        // a value written out: the ones that cannot be
+        match (o.name.as_str(), number_of(v)) {
+            ("level", Some(n)) if ![1.0, 2.0, 3.0].contains(&n) => self.error(
                 o.span,
-                format!(
-                    "`{}` is a number ({})",
-                    o.name,
-                    if o.name == "size" {
-                        "points"
-                    } else if o.name == "level" {
-                        "1 to 3"
-                    } else {
-                        "millimetres"
-                    }
-                ),
-            );
+                "`level` is 1, 2 or 3: `heading \"Invoice\" level 1`",
+            ),
+            ("width" | "height" | "size", Some(n)) if n <= 0.0 => {
+                self.error(o.span, format!("`{}` is more than 0 ({unit})", o.name))
+            }
+            _ => {}
         }
     }
 
@@ -811,11 +846,26 @@ impl<'m> Checker<'m> {
         }
         for (i, a) in dargs.iter().enumerate() {
             let t = self.infer(&a.value);
-            let p = a
-                .name
-                .as_deref()
-                .and_then(|nm| d.params.iter().find(|p| p.name == nm))
-                .or_else(|| d.params.get(i));
+            let p = match a.name.as_deref() {
+                Some(nm) => {
+                    let p = d.params.iter().find(|p| p.name == nm);
+                    if p.is_none() {
+                        self.error(
+                            a.value.span,
+                            format!(
+                                "`{dname}` has no parameter `{nm}` (its parameters: {})",
+                                d.params
+                                    .iter()
+                                    .map(|p| p.name.clone())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        );
+                    }
+                    p
+                }
+                None => d.params.get(i),
+            };
             if let Some(Some(ty)) = p.map(|p| &p.ty) {
                 let want = self.decl_ty(ty, &["self".into()]);
                 self.assign(&want, &t, a.value.span, "argument");

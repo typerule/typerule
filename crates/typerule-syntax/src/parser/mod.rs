@@ -62,6 +62,11 @@ pub(crate) const MAX_NEST: u32 = 64;
 /// How tall a tree may grow by chaining (`a + b + c …`, `x.f.g …`, `T???`), which builds nested
 /// nodes without recursion in the parser.
 pub(crate) const MAX_HEIGHT: u32 = 256;
+/// How many times the parser may look at the tokens without taking one before it is stuck (a
+/// loop that never advances: a bug, caught by an assertion instead of hanging). Every construct
+/// nested on a line may look a few times as it ends without taking a token (all of them at
+/// the end of a file with brackets left open), so the fuel grows with the nesting allowed.
+const FUEL: u32 = 256 + 16 * MAX_NEST;
 
 impl<'s> Parser<'s> {
     fn new(src: &'s str, tokens: Vec<(SyntaxKind, TextRange)>) -> Parser<'s> {
@@ -71,7 +76,7 @@ impl<'s> Parser<'s> {
             pos: 0,
             events: Vec::new(),
             errors: Vec::new(),
-            fuel: std::cell::Cell::new(256),
+            fuel: std::cell::Cell::new(FUEL),
             last_bumped: NEWLINE,
             no_bare_lambda: false,
             heights: Vec::new(),
@@ -185,7 +190,7 @@ impl<'s> Parser<'s> {
         if self.at_eof() {
             return;
         }
-        self.fuel.set(256);
+        self.fuel.set(FUEL);
         self.last_bumped = self.tokens[self.pos].0;
         if self.last_bumped == NEWLINE {
             self.deep = false;
