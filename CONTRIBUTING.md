@@ -34,13 +34,22 @@ count what is left unchecked.
 | The code of the website | every `typerule` block of the pages checks; an error a page shows is the one the compiler gives | `typerule-runtime` `docs.rs` |
 
 The counted lists change with `TYPERULE_BLESS=1` on the test, and the change is reviewed like
-code. All of these run in `cargo nextest run` in a few seconds. Two more are slow and are not
-in the path of a release:
+code. All of these run in `cargo nextest run` in a few seconds.
+
+### The occasional tests
+
+The slow tests are not in `cargo nextest run`, `q test` or a release, so that those stay quick:
+they are marked `#[ignore = "occasional …"]`. Run them from time to time, before a release that
+touches the engine, and after a change of the language or of the storage:
 
 ```bash
-scripts/fuzz.sh 300       # the programs of the project damaged at random: nothing may panic or hang
+scripts/occasional.sh     # the stress tests, many more made-up formulas and queries, the fuzzer (q test occasional)
+scripts/fuzz.sh 300       # the fuzzer alone: the programs of the project damaged at random, nothing may panic or hang
 scripts/mutants.sh        # small changes to the code: each one a test should notice (cargo-mutants)
 ```
+
+A new test that takes more than a few seconds goes there, with a quick version in the suite
+(fewer cases, the same property) when it can have one.
 
 ### A change of the language
 
