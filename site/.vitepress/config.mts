@@ -38,7 +38,7 @@ function pages(dir: string, order: string[] = []): DefaultTheme.SidebarItem[] {
   return names.map((n) => ({ text: titleOf(path.join(abs, `${n}.md`)).replace(/^Step \d+:\s*/i, ""), link: `/${dir}/${n}` }));
 }
 
-const guide = pages("guide", ["introduction", "installation", "quick-start", "what-typerule-is-not"]);
+const guide = pages("guide", ["introduction", "installation", "code-editors", "quick-start", "what-typerule-is-not"]);
 const tutorial = pages("tutorial").map((p, i) => ({ ...p, text: `${String(i + 1).padStart(2, "0")} · ${p.text.replace(/^\d+\s*[·.:-]\s*/, "")}` }));
 const reference = pages("reference", [
   "projects-and-modules",
@@ -82,7 +82,7 @@ function summaryOf(file: string): string {
 /** llms.txt (an index for AI agents) and llms-full.txt (every page of the docs, as Markdown). */
 function writeLlms(outDir: string) {
   const sections: [string, string[]][] = [
-    ["Start here", ["/guide/introduction", "/guide/installation", "/guide/quick-start", "/guide/what-typerule-is-not", "/safe-by-design", "/compliance"]],
+    ["Start here", ["/guide/introduction", "/guide/installation", "/guide/code-editors", "/guide/quick-start", "/guide/what-typerule-is-not", "/safe-by-design", "/compliance"]],
     ["Tutorial", ["/tutorial/", ...tutorial.map((p) => p.link!)]],
     ["Reference", ["/reference/", ...reference.map((p) => p.link!)]],
   ];

@@ -23,6 +23,24 @@ jobs:
       - name: Storage tests and examples on SQLite and PostgreSQL
         run: scripts/pg.sh test
 
+  # the editors' grammar: generated from grammar.js, its tests, and every TypeRule file of the
+  # repository read as the compiler reads it
+  tree-sitter:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/tree-sitter-typerule
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: The parser is generated from grammar.js
+        run: npx tree-sitter generate --abi 14 && git diff --exit-code src/
+      - run: npm test
+
   # the installers: syntax, and the Windows one parses
   install-scripts:
     runs-on: ubuntu-latest

@@ -83,38 +83,12 @@ The studio (the app your users work in, and the code editor) is built into the o
 binary: `typerule dev` and `typerule serve` serve it on the same origin as the API, with nothing
 else to install. `--web dir` serves another build of it instead.
 
-## Editor support: VS Code and Cursor
+## Code editors
 
-The extension in `editors/vscode` gives you:
-
-- syntax highlighting for `.tr` files;
-- the language server (`typerule lsp`): errors while you type, go to definition, hover with
-  types and units (and the unified view of an entity spread over several `extend`s), outline,
-  semantic colouring of entities, stored fields, formulas, actions and units, and hints on
-  how queries, row rules and formulas run on the database ([`typerule lsp`](/reference/cli#typerule-lsp));
-- indentation after `:` and folding by indentation.
-
-Build and install it from the sources ([github.com/typerule/typerule](https://github.com/typerule/typerule)):
-
-```bash
-cd editors/vscode
-npm install
-npx @vscode/vsce package --skip-license --allow-missing-repository
-```
-
-```bash
-code --install-extension typerule-*.vsix --force       # VS Code
-cursor --install-extension typerule-*.vsix --force     # Cursor
-```
-
-The extension looks for the `typerule` binary in this order:
-
-1. the `typerule.serverPath` setting;
-2. `target/release/typerule` or `target/debug/typerule` in the open folder or up to three folders
-   above it;
-3. `typerule` on your `PATH`.
-
-After rebuilding `typerule`, run **Developer: Reload Window** to restart the language server.
+The language server is in the binary: `typerule lsp`, for errors while you type, go to
+definition, hover, references, rename, completion and semantic colours. VS Code, Cursor, Zed,
+Neovim, Helix, the JetBrains IDEs, Sublime Text and Emacs can all use it: see
+[Code editors](/guide/code-editors) for each one.
 
 ## Project layout
 

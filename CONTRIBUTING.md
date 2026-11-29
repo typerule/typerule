@@ -36,6 +36,7 @@ count what is left unchecked.
 | The holes of the checker | expressions it types as unknown without an error, over every example: only going down | `typerule-runtime` `unknowns.rs` |
 | The places that give up | unknown types, values made up as none, errors thrown away, defaults instead of errors, in the sources: only going down | `typerule-cli` `ratchet.rs` |
 | The code of the website | every `typerule` block of the pages checks; an error a page shows is the one the compiler gives | `typerule-runtime` `docs.rs` |
+| The editors' grammar | every TypeRule file of the repository read by the tree-sitter grammar without errors, each statement starting where the compiler's layout starts it, at the same depth of blocks | `editors/tree-sitter-typerule`, `npm test` (in the CI) |
 
 The counted lists change with `TYPERULE_BLESS=1` on the test, and the change is reviewed like
 code. All of these run in `cargo nextest run` in a few seconds.
@@ -67,7 +68,11 @@ Before a pull request that adds or changes a type, an operator, a statement or a
 - the status of the HTTP API when it fails (a refused permission is a 403 by its kind, never
   by its words);
 - the studio, if it shows or edits the value;
-- a program in `tests/errors` for every new message, and the website's pages.
+- a program in `tests/errors` for every new message, and the website's pages;
+- the editors: a new keyword in `editors/tree-sitter-typerule/queries/highlights.scm` and in the
+  TextMate grammar of `editors/vscode`, a new way to continue a line in
+  `editors/tree-sitter-typerule/src/scanner.c` too (then `node scripts/sync-editors.mjs` and
+  `npm test` there).
 
 ### A bug
 

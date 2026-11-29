@@ -1,0 +1,16 @@
+[package]
+name = "zed-typerule"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+zed_extension_api = "0.7.0"
+
+# not a member of the TypeRule workspace: Zed builds it on its own, for WebAssembly
+[workspace]

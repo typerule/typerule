@@ -1,0 +1,70 @@
+entity Order:
+# <- keyword
+#      ^ type.definition
+    customer: Customer parent
+    # <- property
+    #         ^ type
+    #                  ^ keyword.modifier
+    date: Date default today()
+    #          ^ keyword.modifier
+    #                  ^ function.call
+    lines: [OrderLine] via order
+    #                  ^ keyword.modifier
+    state: enum(Draft, Confirmed) default Draft
+    #      ^ keyword
+
+    margin = lines.sum(l => l.margin)
+    # <- property
+    #              ^ function.method.call
+    #                  ^ variable.parameter
+    #                         ^ property
+
+    flow state:
+    # <- keyword
+        Draft -> Confirmed by confirm
+        #     ^ operator
+        #                  ^ keyword.modifier
+
+    action confirm:
+    # <- keyword
+    #      ^ function
+        require margin > 0, f"Below cost: {margin:.2}"
+        # <- keyword
+        #                   ^ string
+        #                                  ^ variable
+        #                                        ^ string.special
+
+    check qty <= 12 pcs, "Not enough stock"
+    # <- keyword
+    #               ^ constant
+
+fn total(o: Order) -> Money<EUR>:
+# <- keyword.function
+#  ^ function
+    let g = o.margin ?? 0.00 EUR
+    #   ^ variable
+    #                ^ operator
+    return g if g > 0 else none
+    # <- keyword.return
+    #        ^ keyword.conditional
+    #                      ^ constant.builtin
+
+role Sales:
+# <- keyword
+    read, edit Order where o => o.created_by == me
+    # <- keyword
+    #     ^ keyword.modifier
+    #                ^ keyword
+    #                                           ^ variable.builtin
+    hide Product.cost
+    # <- keyword
+
+test "an order below cost is refused":
+# <- keyword
+#    ^ string
+    clock 2026-11-21 09:00
+    # <- keyword
+    #     ^ string.special
+    expect_error "Below cost":
+    # <- keyword
+        o.confirm()

@@ -1,0 +1,282 @@
+============================================================
+A block and a dedent of two levels
+============================================================
+
+entity Order:
+    action confirm:
+        require margin > 0, "loses money"
+fn f():
+    1
+
+------------------------------------------------------------
+
+(source_file
+  (statement
+    (definition
+      (identifier))
+    (colon)
+    (block
+      (statement
+        (identifier)
+        (identifier)
+        (colon)
+        (block
+          (statement
+            (identifier)
+            (identifier)
+            (number)
+            (string))))))
+  (statement
+    (definition
+      (identifier))
+    (parenthesized)
+    (colon)
+    (block
+      (statement
+        (number)))))
+
+============================================================
+Blank lines and comments do not open or close a block
+============================================================
+
+entity A:
+    x: Int
+
+# a comment at the margin
+    # an indented comment
+    y: Int  # after a field
+z = 1
+
+------------------------------------------------------------
+
+(source_file
+  (statement
+    (definition
+      (identifier))
+    (colon)
+    (block
+      (statement
+        (identifier)
+        (colon)
+        (identifier))
+      (comment)
+      (comment)
+      (statement
+        (identifier)
+        (colon)
+        (identifier)
+        (comment))))
+  (statement
+    (identifier)
+    (equals)
+    (number)))
+
+============================================================
+A method chain on the next lines
+============================================================
+
+total = lines
+    .where(l => l.qty > 0 pcs)
+    ?.sum(l => l.amount)
+
+------------------------------------------------------------
+
+(source_file
+  (statement
+    (identifier)
+    (equals)
+    (identifier)
+    (member
+      (identifier)
+      (arguments
+        (lambda
+          (identifier))
+        (identifier)
+        (member
+          (identifier))
+        (quantity
+          (number)
+          (identifier))))
+    (member
+      (identifier)
+      (arguments
+        (lambda
+          (identifier))
+        (identifier)
+        (member
+          (identifier))))))
+
+============================================================
+A line that ends with an operator or a comma
+============================================================
+
+incoming = a +
+    b
+read Customer,
+    Product
+
+------------------------------------------------------------
+
+(source_file
+  (statement
+    (identifier)
+    (equals)
+    (identifier)
+    (identifier))
+  (statement
+    (identifier)
+    (identifier)
+    (identifier)))
+
+============================================================
+A line that starts with an operator
+============================================================
+
+x = a
+    + b
+    and c
+
+------------------------------------------------------------
+
+(source_file
+  (statement
+    (identifier)
+    (equals)
+    (identifier)
+    (identifier)
+    (identifier)))
+
+============================================================
+The else of a ternary and the else of a branch
+============================================================
+
+account =
+    a if direction is Out
+    else b
+x = when:
+    a => 1
+    else => 2
+if c:
+    1
+else:
+    2
+
+------------------------------------------------------------
+
+(source_file
+  (statement
+    (identifier)
+    (equals)
+    (block
+      (statement
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier))))
+  (statement
+    (identifier)
+    (equals)
+    (colon)
+    (block
+      (statement
+        (lambda
+          (identifier))
+        (number))
+      (statement
+        (number))))
+  (statement
+    (identifier)
+    (colon)
+    (block
+      (statement
+        (number))))
+  (statement
+    (colon)
+    (block
+      (statement
+        (number)))))
+
+============================================================
+Brackets over several lines
+============================================================
+
+x = f(
+  1,
+      2)
+y = [
+    1,
+]
+
+------------------------------------------------------------
+
+(source_file
+  (statement
+    (identifier)
+    (equals)
+    (call
+      (identifier)
+      (arguments
+        (number)
+        (number))))
+  (statement
+    (identifier)
+    (equals)
+    (list
+      (number))))
+
+============================================================
+Literals
+============================================================
+
+d = 2026-11-21
+t = 2026-11-21 09:00
+m = 2026-11
+p = 9.90 EUR/pcs
+q = 10.00 EUR / 3
+r = 12%
+s = f"{n:05} {{n}} \"x\""
+
+------------------------------------------------------------
+
+(source_file
+  (statement
+    (identifier)
+    (equals)
+    (date))
+  (statement
+    (identifier)
+    (equals)
+    (datetime))
+  (statement
+    (identifier)
+    (equals)
+    (year_month))
+  (statement
+    (identifier)
+    (equals)
+    (quantity
+      (number)
+      (identifier)
+      (per_unit)))
+  (statement
+    (identifier)
+    (equals)
+    (quantity
+      (number)
+      (identifier))
+    (number))
+  (statement
+    (identifier)
+    (equals)
+    (percent))
+  (statement
+    (identifier)
+    (equals)
+    (fstring
+      (interpolation
+        (identifier)
+        (format_spec))
+      (escape_sequence)
+      (escape_sequence)
+      (escape_sequence)
+      (escape_sequence))))

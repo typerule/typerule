@@ -1,0 +1,19 @@
+{
+  "name": "tree-sitter-typerule",
+  "version": "0.1.0",
+  "description": "TypeRule grammar for tree-sitter: highlighting, folding and indentation in Zed, Helix, Neovim and other editors",
+  "license": "Apache-2.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/typerule/typerule",
+    "directory": "editors/tree-sitter-typerule"
+  },
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test && node scripts/check-sources.mjs"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "0.27.1"
+  }
+}

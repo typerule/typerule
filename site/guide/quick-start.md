@@ -135,7 +135,7 @@ rename a field and keep its values, add a [migration](/reference/migrations-and-
 to the change; `typerule dev` runs it as soon as it is saved. And when you'd rather start over:
 `typerule dev --reset` recreates the SQLite database from the `demo` fixture.
 
-You can edit in your own editor (with the [extension](./installation#editor-support-vs-code-and-cursor)) or in
+You can edit in your own editor (see [Code editors](./code-editors)) or in
 the **code editor** of the app (<http://127.0.0.1:8080/#/~code>): it saves to the same files,
 follows changes made on disk, and commits to git when you are happy with a version.
 
