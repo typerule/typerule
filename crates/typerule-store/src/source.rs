@@ -1296,7 +1296,7 @@ impl Source for DbSource {
             &[Sql::Int(id as i64)],
         );
         let r = self.note(r)?.into_iter().next()?;
-        trash_entry(id, &r)
+        self.note(trash_entry(id, &r))
     }
 
     fn trash_due(&mut self, now: chrono::NaiveDateTime) -> Vec<Id> {
@@ -1523,51 +1523,66 @@ pub fn reserve_ids(conn: &mut Conn, n: u64) -> Result<Id, String> {
     }
 }
 
-/// A row of `_typerule_trash` (entity, data, deleted_at, user_id, until_at) read back.
+/// A row of `_typerule_trash` (entity, data, deleted_at, user_id, until_at) read back: a
+/// damaged one is an error, never a record restored with made-up values.
 pub(crate) fn trash_entry(
     id: Id,
     r: &[Option<String>],
-) -> Option<typerule_runtime::store::TrashEntry> {
-    let when = |s: &Option<String>| {
-        chrono::NaiveDateTime::parse_from_str(s.as_deref().unwrap_or(""), "%Y-%m-%dT%H:%M:%S").ok()
+) -> Result<typerule_runtime::store::TrashEntry, String> {
+    const T: &str = "_typerule_trash";
+    let row = id.to_string();
+    let bad = |column: &str, why: &str| damaged(T, column, &row, why);
+    let data = strict_json(r[1].as_deref(), "", T, "data", &row)?;
+    let Some(list) = data["records"].as_array() else {
+        return Err(bad("data", "no list of records"));
     };
-    let data: J = serde_json::from_str(r[1].as_deref()?).ok()?;
-    let records = data["records"]
-        .as_array()?
-        .iter()
-        .map(|x| {
-            let vals = x["values"]
-                .as_object()
-                .map(|o| {
-                    o.iter()
-                        .map(|(f, v)| (f.clone(), from_json(v)))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            (
-                x["id"].as_u64().unwrap_or(0),
-                x["entity"].as_str().unwrap_or("").to_string(),
-                vals,
-                when(&x["created_at"].as_str().map(str::to_string)).unwrap_or_default(),
-                x["created_by"].as_u64(),
-            )
-        })
-        .collect();
-    let refs = data["refs"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|p| Some((p[0].as_u64()?, p[1].as_str()?.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
-    Some(typerule_runtime::store::TrashEntry {
+    let mut records = Vec::new();
+    for x in list {
+        let Some(rid) = x["id"].as_u64() else {
+            return Err(bad("data", "a record without its id"));
+        };
+        let Some(ent) = x["entity"].as_str() else {
+            return Err(bad("data", "a record without its entity"));
+        };
+        let vals = match &x["values"] {
+            J::Object(o) => o.iter().map(|(f, v)| (f.clone(), from_json(v))).collect(),
+            J::Null => Vec::new(),
+            _ => return Err(bad("data", "the values of a record are not an object")),
+        };
+        let created = strict_instant(x["created_at"].as_str(), T, "data", &row)?;
+        let by = match &x["created_by"] {
+            J::Null => None,
+            v => Some(
+                v.as_u64()
+                    .ok_or_else(|| bad("data", "created_by is not an id"))?,
+            ),
+        };
+        records.push((rid, ent.to_string(), vals, created, by));
+    }
+    let refs = match &data["refs"] {
+        J::Null => Vec::new(),
+        J::Array(a) => a
+            .iter()
+            .map(|p| Some((p[0].as_u64()?, p[1].as_str()?.to_string())))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| bad("data", "a reference is not (id, field)"))?,
+        _ => return Err(bad("data", "the references are not a list")),
+    };
+    let ent = r[0]
+        .as_deref()
+        .filter(|e| !e.is_empty())
+        .ok_or_else(|| bad("entity", "empty"))?;
+    let by = match r[3].as_deref() {
+        None => None,
+        Some(u) => Some(u.parse().map_err(|_| bad("user_id", "not an id"))?),
+    };
+    Ok(typerule_runtime::store::TrashEntry {
         id,
-        ent: std::rc::Rc::from(r[0].as_deref().unwrap_or("")),
+        ent: std::rc::Rc::from(ent),
         records,
         refs,
-        deleted_at: when(&r[2])?,
-        by: r[3].as_deref().and_then(|u| u.parse().ok()),
-        until: when(&r[4])?,
+        deleted_at: strict_instant(r[2].as_deref(), T, "deleted_at", &row)?,
+        by,
+        until: strict_instant(r[4].as_deref(), T, "until_at", &row)?,
     })
 }

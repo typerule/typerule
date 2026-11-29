@@ -716,6 +716,10 @@ impl<'m> Interp<'m> {
         };
         let id = *id;
         let Some(t) = self.store.trashed(id) else {
+            // a row that cannot be read back is the database's damage, not an empty trash
+            if let Some(e) = self.store.source_error() {
+                return fail(e);
+            }
             return fail(format!("{rec} is not in the trash"));
         };
         // first: may the user ever restore one? (no `delete` rule on the entity at all)
