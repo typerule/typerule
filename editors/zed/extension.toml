@@ -9,7 +9,7 @@ repository = "https://github.com/typerule/typerule"
 # the grammar of editors/tree-sitter-typerule, at the commit named by rev
 [grammars.typerule]
 repository = "https://github.com/typerule/typerule"
-rev = "GRAMMAR_REV"
+rev = "c9cf4acfa3f5d67bcb6d3d2c38236506a3f646fb"
 path = "editors/tree-sitter-typerule"
 
 [language_servers.typerule]
