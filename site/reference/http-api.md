@@ -440,7 +440,7 @@ For the records of a `deletable` entity ([Retention and erasure](/reference/rete
 | Request | |
 |---|---|
 | `DELETE /v1/records/{Entity}/{id}` | the record deleted, with its lines: to the entity's trash when it has one, else for good. Needs the `delete` permission (`403` otherwise); `422` while a required reference or a retention holds it, with why. The same as a `POST /v1/tx` with the `delete` operation (`{"op": "delete", "entity": "Page", "id": 12}`, no `base`) |
-| `POST /v1/records/{Entity}/{id}/restore` | a record in the trash back, with its id and its lines. `422` when a unique value of it was taken meanwhile. The `restore` operation of `POST /v1/tx` |
+| `POST /v1/records/{Entity}/{id}/restore` | a record in the trash back, with its id and its lines. Needs the `delete` permission on that record (`403` otherwise): a `delete Invoice where …` restores only the records its condition lets the user delete. `422` when a unique value of it was taken meanwhile. The `restore` operation of `POST /v1/tx` |
 | `GET /v1/trash[?entity=Page]` | the records in the trash of the entities the caller may delete, the latest first: `{records: [{id, entity, values, lines, deleted_at, deleted_by, until}]}` (the values the caller may see) |
 | `GET /v1/records/{Entity}/{id}` of a record deleted | `410`: `Page#12 is in the trash since 2026-11-28 09:00:00 (until 2026-12-28 09:00:00)`, or `Page#12 was deleted on …` once for good; `404` for an entity with `history none`, which keeps nothing of it |
 
@@ -500,6 +500,11 @@ error is always safe. Keys are per user.
 | `403` | not allowed, with the rule's message (`permission denied: giulia cannot run SalesOrder.lock`), or a read-only token |
 | `409` | conflict |
 | `422` | refused by the model (a `check`, a `require`, a frozen record, the field of a flow, a wrong value), with its message: ``Product.hs_code = 1: does not satisfy its `where` `` |
+
+A permission refused by the engine is a failure of its own kind: it answers `403`, and every
+failure of the program answers `422`, whatever its message says. A program's own
+`fail "permission denied: …"` is a `422`: the status comes from what failed, never from the
+words of the message.
 
 ## Views and teams
 
@@ -620,7 +625,8 @@ The answer: `{ "base", "ms", "reads": ["Customer", …], "partial", "cells": { "
 those using them, `partial: true`). `Cell`: `{v, d, kind}` (values as in queries; `kind`:
 `int`, `decimal`, `percent`, `money`, `qty`, `price`, `date`, `datetime`, `text`, `bool`, `ref`,
 `list`, `tuple`, `none`…), or `{code, error}` with `code` one of `#TYPE` (the checker's message),
-`#CYCLE`, `#REF`, `#SPILL`, `#HIDDEN`, `#NOACCESS`, `#TIMEOUT`, `#ERROR`; `spill: {rows, cols,
+`#CYCLE`, `#REF`, `#SPILL`, `#HIDDEN`, `#NOACCESS`, `#TIMEOUT`, `#ERROR` (`#NOACCESS`, `#HIDDEN` and
+`#TIMEOUT` come from the kind of the failure, not from the words of its message); `spill: {rows, cols,
 cells: [[{v, d, kind} | null]], total, truncated, header?}` when the value is a list (at most
 10 000 rows shown; `header`: the names of named tuples; an expression's list too); `certified: "<metric>"` when the formula is a call of a metric; `db: true` when it
 reads the database. `reads`: the entities the formulas read — a `commit` event of one of them is

@@ -29,7 +29,9 @@ entity Product:
 ```
 
 When an entity has two references to the same entity — or one to itself — say which one the
-list follows with `via`:
+list follows with `via`. Without it, a list that could follow two references does not
+compile: `` `Warehouse.transfers` is ambiguous: Transfer refers to Warehouse in `source` and
+`dest`; say which one with `via` ``.
 
 ```typerule{17-18}
 # The people we sell to.

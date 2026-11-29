@@ -1561,9 +1561,12 @@ impl Model {
         if entity.traits.is_empty() {
             return None;
         }
-        let mut stack: Vec<&str> = entity.traits.iter().map(String::as_str).collect();
+        // in the order the traits are declared, as the resolver finds members (a member
+        // defined by two traits is a compile error: the order only matters for that report)
+        let mut queue: std::collections::VecDeque<&str> =
+            entity.traits.iter().map(String::as_str).collect();
         let mut seen: Vec<&str> = Vec::new();
-        while let Some(t) = stack.pop() {
+        while let Some(t) = queue.pop_front() {
             if seen.contains(&t) {
                 continue;
             }
@@ -1572,7 +1575,7 @@ impl Model {
                 if let Some(f) = te.fields.iter().find(|f| f.name == name) {
                     return Some(f);
                 }
-                stack.extend(te.traits.iter().map(String::as_str));
+                queue.extend(te.traits.iter().map(String::as_str));
             }
         }
         None

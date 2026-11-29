@@ -78,7 +78,13 @@ fn raw_tokens(src: &str, errors: &mut Vec<SyntaxError>) -> Vec<Token> {
                 i = lex_string(src, i + 1, errors);
                 FSTRING
             }
-            c if c.is_ascii_digit() => lex_number(bytes, &mut i),
+            c if c.is_ascii_digit() => {
+                let kind = lex_number(bytes, &mut i);
+                if let Some(e) = literal_error(kind, &src[start..i]) {
+                    errors.push(SyntaxError::new(e, range(start, i)));
+                }
+                kind
+            }
             c if c.is_alphabetic() || c == '_' => {
                 while i < bytes.len() {
                     let ch = src[i..].chars().next().unwrap();
@@ -194,6 +200,79 @@ fn lex_number(bytes: &[u8], i: &mut usize) -> SyntaxKind {
     NUMBER
 }
 
+/// The most significant digits a number keeps exactly (the decimals of the engine).
+const MAX_DIGITS: usize = 28;
+
+/// Why a number or date literal cannot be what it says: a month 13, the 30th of February, a
+/// number with more digits than can be kept exactly. Checked here so that no impossible
+/// literal ever reaches the engine (where it would have to become something else).
+fn literal_error(kind: SyntaxKind, text: &str) -> Option<String> {
+    let int = |s: &str| s.parse::<u32>().unwrap_or(u32::MAX);
+    match kind {
+        YEAR_MONTH => {
+            let (y, m) = text.split_once('-')?;
+            (!(1..=12).contains(&int(m)) || int(y) == 0).then(|| {
+                format!("`{text}` is not a valid month: write a year and a month from 01 to 12")
+            })
+        }
+        DATE | DATETIME => {
+            let (date, time) = match text.split_once([' ', 'T']) {
+                Some((d, t)) => (d, Some(t)),
+                None => (text, None),
+            };
+            let mut p = date.split('-');
+            let (y, m, d) = (int(p.next()?), int(p.next()?), int(p.next()?));
+            let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+            let days = match m {
+                1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+                4 | 6 | 9 | 11 => 30,
+                2 if leap => 29,
+                2 => 28,
+                _ => 0,
+            };
+            if y == 0 || d == 0 || d > days {
+                return Some(format!("`{date}` is not a valid date"));
+            }
+            let t = time?;
+            let mut p = t.split(':');
+            let (h, mi) = (int(p.next()?), int(p.next()?));
+            let s = p.next().map_or(0, int);
+            (h > 23 || mi > 59 || s > 59)
+                .then(|| format!("`{t}` is not a valid time of day: from 00:00 to 23:59"))
+        }
+        NUMBER | PERCENT => {
+            let digits: String = text
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect::<String>()
+                .trim_start_matches('0')
+                .to_string();
+            let whole = text.split('.').next().unwrap_or("").replace('_', "");
+            // 28 digits always fit; 29 up to 79228162514264337593543950335 (2^96 - 1)
+            let fits = digits.len() <= MAX_DIGITS
+                || (digits.len() == MAX_DIGITS + 1
+                    && digits.as_str() <= "79228162514264337593543950335");
+            if !fits {
+                Some(format!(
+                    "`{text}` is too large to be kept exactly: at most {MAX_DIGITS} digits"
+                ))
+            } else if !text.contains('.')
+                && kind == NUMBER
+                && whole.trim_start_matches('0').len() >= 19
+                && whole.parse::<i64>().is_err()
+            {
+                Some(format!(
+                    "`{text}` is too large for an Int (at most {}): write it as a decimal, `{text}.0`",
+                    i64::MAX
+                ))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 fn punct(b: &[u8]) -> (SyntaxKind, usize) {
     let two = if b.len() >= 2 { &b[..2] } else { &b[..1] };
     let k2 = match two {
@@ -265,6 +344,9 @@ fn layout(src: &str, raw: Vec<Token>, errors: &mut Vec<SyntaxError>) -> Vec<Toke
     let mut at_line_start = true;
     let mut indent_col = 0usize;
     let mut indent_tab: Option<TextRange> = None;
+    // the indentation of the line where the statement being read began: a line that continues
+    // it must be indented more, so that it cannot be mistaken for a statement of its own
+    let mut stmt_indent = 0usize;
 
     let next_sig = |from: usize| -> Option<Token> {
         raw[from..]
@@ -302,6 +384,7 @@ fn layout(src: &str, raw: Vec<Token>, errors: &mut Vec<SyntaxError>) -> Vec<Toke
                 if at_line_start && depth == 0 {
                     match last_sig {
                         None => {
+                            stmt_indent = indent_col;
                             if indent_col > 0 {
                                 errors.push(SyntaxError::new(
                                     "unexpected indentation".into(),
@@ -322,11 +405,29 @@ fn layout(src: &str, raw: Vec<Token>, errors: &mut Vec<SyntaxError>) -> Vec<Toke
                                 ),
                                 k => is_binary_op(k, text),
                             };
-                            let continuation =
-                                continues_after(prev.kind, prev.text(src)) || starts_cont;
+                            let ends_open = continues_after(prev.kind, prev.text(src));
+                            let continuation = ends_open || starts_cont;
                             if continuation {
-                                // the line break stays trivia
+                                // the line break stays trivia; the line must say, by its
+                                // indentation, that it continues the one above (`else` of a
+                                // ternary may align with the line it continues)
+                                let aligned = (tok.kind == ELSE_KW && !ends_open)
+                                    || (prev.kind == COMMA && !starts_cont);
+                                let indented = indent_col > stmt_indent
+                                    || (aligned && indent_col == stmt_indent);
+                                if !indented {
+                                    let why = if ends_open {
+                                        format!("the line above ends with `{}`", prev.text(src))
+                                    } else {
+                                        format!("it starts with `{text}`")
+                                    };
+                                    errors.push(SyntaxError::new(
+                                        format!("this line continues the line above ({why}): indent it more than the line where the statement begins"),
+                                        tok.range,
+                                    ));
+                                }
                             } else {
+                                stmt_indent = indent_col;
                                 if let Some(nl) = pending_nl {
                                     out[nl].kind = NEWLINE;
                                 }

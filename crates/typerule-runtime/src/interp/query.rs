@@ -214,7 +214,7 @@ impl<'m> Interp<'m> {
                     e,
                     match v {
                         Ok(v) => Ok(v),
-                        Err(Flow::Fail(m)) => Err(m),
+                        Err(Flow::Fail(m) | Flow::Denied(m)) => Err(m),
                         Err(_) => Err("not a value".to_string()),
                     },
                 );
@@ -373,7 +373,7 @@ impl<'m> Interp<'m> {
             };
             let v = match v {
                 Ok(v) => Ok(v),
-                Err(Flow::Fail(m)) => Err(m),
+                Err(Flow::Fail(m) | Flow::Denied(m)) => Err(m),
                 Err(_) => Err("not a value".to_string()),
             };
             f.insert(e, v);
@@ -1212,6 +1212,13 @@ impl<'m> Interp<'m> {
                     func: AggFn::Sum,
                 };
                 match self.sql_aggs(&spec, ctx, &[agg])? {
+                    // SQL's SUM leaves NULL out; the language's `sum` refuses a missing value
+                    Some((n, outs)) if outs[0].rows < n => {
+                        return fail(format!(
+                            "sum: a value is none (in {} of the {n} rows of {ent}): a missing value is not zero, give it a default with `??`",
+                            n - outs[0].rows
+                        ));
+                    }
                     Some((_, outs)) => lang_sum(&outs[0]).map(V::normalized),
                     None => None,
                 }

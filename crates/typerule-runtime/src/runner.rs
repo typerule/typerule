@@ -842,7 +842,7 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
 
 fn describe(f: &Flow) -> String {
     match f {
-        Flow::Fail(m) => m.clone(),
+        Flow::Fail(m) | Flow::Denied(m) => m.clone(),
         Flow::Return(_) => "unexpected return".into(),
         Flow::Conflict(c) => format!(
             "conflict: {}",

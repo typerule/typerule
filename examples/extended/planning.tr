@@ -23,10 +23,10 @@ entity ReorderRule:
     incoming =
         StockMove.where(m => m.product == product and m.dest in warehouse.locations
                              and m.state in {Draft, Ready}).sum(m => m.qty_base)
-      + PurchaseLine.where(l => l.product == product and l.order.warehouse == warehouse
-                                and l.order.state in {Draft, Sent, ToApprove}).sum(l => l.qty.to(product.uom))
-      + ProductionOrder.where(o => o.product == product and o.warehouse == warehouse
-                                   and o.state is Draft).sum(o => o.qty)
+          + PurchaseLine.where(l => l.product == product and l.order.warehouse == warehouse
+                                    and l.order.state in {Draft, Sent, ToApprove}).sum(l => l.qty.to(product.uom))
+          + ProductionOrder.where(o => o.product == product and o.warehouse == warehouse
+                                       and o.state is Draft).sum(o => o.qty)
 
     outgoing = StockMove.where(m => m.product == product and m.source in warehouse.locations
                                     and m.state in {Draft, Ready}).sum(m => m.qty_base)
@@ -41,7 +41,7 @@ entity ReorderRule:
 on ReorderRule becomes to_order > 0 as r converges:
     match r.route:
         Buy =>
-            # qui r.vendor è Partner e non Partner?: `required when route is Buy`
+            # r.vendor è Partner?: `required when route is Buy` lo rende obbligatorio al commit
             let po = PurchaseOrder.find(p => p.vendor == r.vendor and p.warehouse == r.warehouse and p.state is Draft)
                      ?? PurchaseOrder(vendor=r.vendor, warehouse=r.warehouse, notes="Riordino automatico")
             PurchaseLine(order=po, product=r.product, uom=r.product.purchase_uom,

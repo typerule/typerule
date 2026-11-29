@@ -70,13 +70,20 @@ fn amount(op: BinOp, e: &Expr) -> Option<(i64, i64)> {
     };
     let n: i64 = value.parse().ok()?;
     let n = if op == BinOp::Add { n } else { -n };
-    Some(match unit.as_str() {
-        "second" | "seconds" => (0, n),
-        "minute" | "minutes" => (0, n * 60),
-        "hour" | "hours" => (0, n * 3600),
-        "day" | "days" => (n, 0),
-        "week" | "weeks" => (n * 7, 0),
+    let secs = match unit.as_str() {
+        "second" | "seconds" => n,
+        "minute" | "minutes" => n.checked_mul(60)?,
+        "hour" | "hours" => n.checked_mul(3600)?,
+        "day" | "days" => return Some((n, 0)),
+        "week" | "weeks" => return Some((n.checked_mul(7)?, 0)),
         _ => return None,
+    };
+    // a whole number of days moves by the calendar however it is written (`24 hours`), as the
+    // interpreter moves it
+    Some(if secs % 86_400 == 0 {
+        (secs / 86_400, 0)
+    } else {
+        (0, secs)
     })
 }
 

@@ -77,7 +77,10 @@ hide | show target[, target…]
 
 `delete` is the permission of the entities whose records can be deleted (`deletable`:
 [Retention and erasure](/reference/retention#deleting-records-deletable)): `delete Page`
-lets a role delete a page, send it to the trash and restore it. On an entity that is not
+lets a role delete a page, send it to the trash and restore it. Restoring needs the `delete`
+permission on the record restored: with `delete Invoice where i => i.state is Draft`, a role
+restores only the invoices the condition lets it delete (`permission denied` for the others).
+On an entity that is not
 `deletable` it is an error (`records of Order are not deleted, so there is no `delete`
 permission on it: …`): its records are cancelled, reversed or deactivated by an action;
 permit the action instead (`run Order.cancel`).
@@ -122,6 +125,11 @@ order 71):
    reading a line needs `read` on the document, creating or changing a line needs `edit` on
    the document;
 4. otherwise the request is refused: `permission denied: bob cannot edit Order.note`.
+
+A refusal is a failure of its own kind, told apart from the failures of the program by what
+failed and not by its message: the HTTP API answers `403` for it and `422` for every other
+failure ([HTTP API](/reference/http-api#answers)). A program's own
+`fail "permission denied: …"` is a `422`.
 
 ### Lines follow their document
 

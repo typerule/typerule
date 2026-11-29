@@ -489,6 +489,7 @@ impl Engine {
                     json!({ "error": "changed by others meanwhile: submit again", "conflicts": list }),
                 ))
             }
+            Err(Flow::Denied(m)) => Ok(reply(403, json!({ "error": m, "field": J::Null }))),
             Err(Flow::Fail(m)) => {
                 // a `where` of a field: at the field
                 if let Some(k) = m
@@ -505,13 +506,7 @@ impl Engine {
                     .iter()
                     .find(|n| m.contains(&format!("`{n}`")) || m.starts_with(&format!("{n}:")))
                     .cloned();
-                let status =
-                    if m.starts_with("permission denied") || m.contains(": permission denied") {
-                        403
-                    } else {
-                        422
-                    };
-                Ok(reply(status, json!({ "error": m, "field": field })))
+                Ok(reply(422, json!({ "error": m, "field": field })))
             }
             Err(other) => Ok(reply(422, json!({ "error": describe(other) }))),
         }

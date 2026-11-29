@@ -136,6 +136,7 @@ name. There is no `import module` form and no renaming; every name is imported e
 | Situation | Message |
 |---|---|
 | A name used without importing it | `` unknown type `Customer`: it is declared in `sales`, add `from sales import Customer` `` |
+| A type written with its module's path (`sales.Order`) | `` unknown type `sales.Order`: a type is named by itself (`Order`), imported with `from … import Order` `` (only a migration's `old.Text` names a type with a prefix) |
 | The module does not exist | `` unknown module `sale` `` |
 | The name is not in that module | `` `Nope` is not declared in module `sales` `` |
 | A module imports itself | ``a module cannot import itself`` |

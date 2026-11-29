@@ -47,7 +47,7 @@ role Buyer is Employee:
 
 role PurchaseApprover is Employee:
     read PurchaseOrder
-    run PurchaseOrder.approve, PurchaseOrder.reject where o => o.total_company <= o.company.po_approval_limit * 5
+    run PurchaseOrder.approve, PurchaseOrder.reject where o => o.company.po_approval_limit != none and o.total_company <= o.company.po_approval_limit * 5
 
 
 role Warehouseman is Employee:

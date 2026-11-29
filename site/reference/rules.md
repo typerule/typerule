@@ -114,9 +114,25 @@ approved_by: User? required when state is Confirmed and needs_approval
 rate: Decimal? required when state is not Draft
 ```
 
-Where the field is read, the type checker treats it as `T`, not `T?`: the engine guarantees
-the value whenever it is needed, so code can rely on it (for instance `inv.rate` on a
-posted invoice). If the condition is false, reading it can still give `none`.
+The field is read as `T?`: in the other states it may be `none`, so code handles it like any
+optional value (`?.`, `??`, a test). Where the program has just tested the condition, the
+engine guarantees the value, and the field is read as `T`:
+
+```typerule
+entity Doc:
+    state: enum(Draft, Done) default Draft
+    approver: User? required when state is Done
+
+fn approver_login(d: Doc) -> Code:
+    if d.state is Done:
+        return d.approver.login        # Done: the approver is there
+    return ""
+```
+
+Without the test, `d.approver.login` is an error: `` `d.approver` is optional: use `?.` (or
+check it is not none first) ``. The test is a `field is V` on the same record (in an `if`, or
+before `and`: `state is Shipped and now() >= shipped_at + 1 day`); the condition it proves can
+be `field is V`, `field in {…}`, `is not`, `not in`, combined with `and` and `or`.
 
 ## `where`
 

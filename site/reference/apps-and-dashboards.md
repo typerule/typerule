@@ -158,8 +158,10 @@ more there are (`A1#` still is the whole list).
 **Errors** show in the cell, with the message in the formula bar: `#TYPE` (the checker's
 message), `#CYCLE` (a circular reference, with its path: `A1 → B1 → A1`), `#REF` (a deleted
 cell or an unknown sheet), `#SPILL`, `#HIDDEN`, `#NOACCESS`, `#TIMEOUT` (a request takes at most
-20 seconds), `#ERROR` (any other failure: the language's message). A formula using a cell in
-error has that error too.
+20 seconds), `#ERROR` (any other failure: the language's message). `#HIDDEN`, `#NOACCESS` and
+`#TIMEOUT` are told by the kind of the failure, never by the words of its message: a
+`fail "permission denied"` of the program is an `#ERROR`. A formula using a cell in error has
+that error too.
 
 **When values change.** The client sends the workbook to `POST /v1/eval` when it opens and
 after each edit (only the cells changed, and the server answers for those and the cells using

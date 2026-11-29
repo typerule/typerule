@@ -16,7 +16,7 @@ test "acquisto sopra soglia: approvazione e separazione dei compiti":
         as giulia: po.approve()
     as marco: po.approve()
     expect po.state is Confirmed
-    expect po.approved_by.login == "marco"
+    expect po.approved_by?.login == "marco"
     expect po.receipts.count() == 1
 
 

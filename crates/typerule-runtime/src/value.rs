@@ -188,6 +188,18 @@ impl PartialEq for V {
     }
 }
 
+/// The decimals of a currency by ISO 4217, for showing an amount where the project's
+/// `Currency` records are not at hand: 2 but for the currencies with 0, 3 or 4.
+pub fn iso_decimals(cur: &str) -> u32 {
+    match cur {
+        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
+        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+        "CLF" | "UYW" => 4,
+        _ => 2,
+    }
+}
+
 fn fmt_dec(d: &Decimal) -> String {
     let s = d.normalize().to_string();
     s
@@ -214,7 +226,12 @@ impl fmt::Display for V {
             V::Duration(s) => write!(f, "{}", duration_text(*s)),
             V::YearMonth(y, m) => write!(f, "{y}-{m:02}"),
             V::DateRange(a, b) => write!(f, "{a}..{b}"),
-            V::Money { amt, cur } => write!(f, "{:.2} {cur}", amt),
+            V::Money { amt, cur } => {
+                // at least the decimals of the currency, and every decimal the amount has
+                let n = amt.normalize();
+                let shown = n.scale().max(iso_decimals(cur));
+                write!(f, "{:.*} {cur}", shown as usize, n)
+            }
             V::Price { amt, cur, per } => write!(f, "{} {cur}/{per}", price_amount(amt, 2)),
             V::Qty { v, unit } => write!(f, "{} {unit}", fmt_dec(v)),
             V::Ref { ent, id } => write!(f, "{ent}#{id}"),

@@ -31,8 +31,11 @@ pub use scripts::{ChangeDiff, ScriptMeta};
 /// Non-local exits.
 #[derive(Debug, Clone)]
 pub enum Flow {
-    /// A user-visible failure: `fail`, `require`, a violated `check`, a permission…
+    /// A user-visible failure: `fail`, `require`, a violated `check`…
     Fail(String),
+    /// A permission refused by the rules of the program. Its kind is what tells it from a
+    /// failure, never its words: a program's `fail "permission denied: …"` is a `Fail`.
+    Denied(String),
     /// `return` from a function or action
     Return(V),
     /// The commit was refused: others committed changes to what this transaction read.
@@ -254,6 +257,25 @@ impl<'m> Interp<'m> {
 
 fn fail<T>(msg: impl Into<String>) -> R<T> {
     Err(Flow::Fail(msg.into()))
+}
+
+/// A permission refused.
+fn denied<T>(msg: impl Into<String>) -> R<T> {
+    Err(Flow::Denied(msg.into()))
+}
+
+impl Flow {
+    /// The message of a failure or of a refused permission.
+    pub fn message(&self) -> Option<&str> {
+        match self {
+            Flow::Fail(m) | Flow::Denied(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn is_denied(&self) -> bool {
+        matches!(self, Flow::Denied(_))
+    }
 }
 
 /// The local names of a scope.
@@ -980,7 +1002,7 @@ impl<'m> Interp<'m> {
             let rec = self.store.get(id).cloned();
             let rec = rec.as_ref();
             return Ok(match name {
-                "id" => text(&id.to_string()),
+                "id" => V::Int(id as i64),
                 "created_at" => rec.map(|r| V::DateTime(r.created_at)).unwrap_or(V::None),
                 "created_by" => rec
                     .and_then(|r| r.created_by)
@@ -2082,7 +2104,38 @@ impl<'m> Interp<'m> {
                 let Ty::Path { segments, args, .. } = ty else {
                     continue;
                 };
-                if segments.last().map(String::as_str) != Some("Qty") {
+                let kind = segments.last().map(String::as_str);
+                if matches!(kind, Some("Money" | "Price")) {
+                    // an amount is in the currency of its field, with no more decimals than
+                    // the currency has: never converted, never rounded, by the engine
+                    let rec = V::Ref {
+                        ent: ent.clone(),
+                        id,
+                    };
+                    let (amt, cur) = match self.store.read(id, &f.name, None) {
+                        Some(V::Money { amt, cur }) => (amt, cur),
+                        Some(V::Price { amt, cur, .. }) => (amt, cur),
+                        _ => continue,
+                    };
+                    if let Some(Some(want)) = self.expected_units(&rec, args).into_iter().next() {
+                        if *cur != *want {
+                            return fail(format!(
+                                "{ent}.{} is in {want}, not in {cur}: convert the amount with `convert(…, to={want})`",
+                                f.name
+                            ));
+                        }
+                    }
+                    let decimals = self.decimals(&cur);
+                    if kind == Some("Money") && amt.normalize().scale() > decimals {
+                        return fail(format!(
+                            "{ent}.{} = {} has more decimals than {cur} has ({decimals}): round it with `.round()`",
+                            f.name,
+                            amt.normalize()
+                        ));
+                    }
+                    continue;
+                }
+                if kind != Some("Qty") {
                     continue;
                 }
                 let Some(V::Qty { v, unit }) = self.store.read(id, &f.name, None) else {
@@ -2223,7 +2276,7 @@ impl<'m> Interp<'m> {
                 let target = member
                     .map(|m| format!("{ent}.{m}"))
                     .unwrap_or(ent.to_string());
-                return fail(format!("permission denied: deny {verb} {target} ({login})"));
+                return denied(format!("permission denied: deny {verb} {target} ({login})"));
             }
         }
         // a model without roles does not model permissions yet: everything is allowed (the
@@ -2280,10 +2333,16 @@ impl<'m> Interp<'m> {
         let target = member
             .map(|m| format!("{ent}.{m}"))
             .unwrap_or(ent.to_string());
-        fail(format!("permission denied: {login} cannot {verb} {target}"))
+        denied(format!("permission denied: {login} cannot {verb} {target}"))
     }
 
     // ---- expressions ------------------------------------------------------------------
+
+    /// The evaluation's own deadline, or the job's, has passed: a failure now is a timeout
+    /// (known from the clock, not from the words of the message).
+    pub fn timed_out(&self) -> bool {
+        self.deadline.is_some_and(|d| std::time::Instant::now() > d) || crate::limits::timed_out()
+    }
 
     pub fn eval(&mut self, e: &Expr, ctx: &mut Ctx) -> R<V> {
         crate::limits::count_step();
@@ -2332,7 +2391,7 @@ impl<'m> Interp<'m> {
                     match p {
                         FPart::Text(t) => s.push_str(t),
                         FPart::Expr(x, spec) => {
-                            let v = self.eval(x, ctx).unwrap_or(V::None);
+                            let v = self.eval(x, ctx)?;
                             match spec {
                                 Some(spec) => {
                                     let shown = self.format_value(&v, spec);
@@ -2443,7 +2502,14 @@ impl<'m> Interp<'m> {
                 let i = self.eval(index, ctx)?;
                 match (&b, &i) {
                     (V::List(v) | V::Set(v), V::Int(i)) => {
-                        Ok(v.get(*i as usize).cloned().unwrap_or(V::None))
+                        match usize::try_from(*i).ok().and_then(|k| v.get(k)) {
+                            Some(x) => Ok(x.clone()),
+                            None => fail(format!(
+                                "index {i} out of range: the collection has {} element{}",
+                                v.len(),
+                                if v.len() == 1 { "" } else { "s" }
+                            )),
+                        }
                     }
                     _ => fail(format!("cannot index {b}")),
                 }
@@ -2649,7 +2715,10 @@ impl<'m> Interp<'m> {
             }
             V::None => String::new(),
             // amounts and prices with the decimals of their currency
-            V::Money { amt, cur } => format!("{:.*} {cur}", self.decimals(cur) as usize, amt),
+            V::Money { amt, cur } => {
+                let n = amt.normalize();
+                format!("{:.*} {cur}", n.scale().max(self.decimals(cur)) as usize, n)
+            }
             V::Price { amt, cur, per } => format!(
                 "{} {cur}/{per}",
                 crate::value::price_amount(amt, self.decimals(cur))
@@ -2817,32 +2886,6 @@ impl<'m> Interp<'m> {
             _ => {}
         }
         let l = self.eval(lhs, ctx)?;
-        // an instant plus days or weeks written out (`+ 1 day`): days of the calendar in the
-        // project's zone, the same wall-clock time across a change of the clocks; any other
-        // duration (`+ 24 hours`, a computed one) is exact time
-        if let (
-            V::DateTime(dt),
-            Add | Sub,
-            ExprKind::Quantity {
-                value,
-                unit,
-                per: None,
-            },
-        ) = (&l, op, &rhs.kind)
-        {
-            let days = match unit.as_str() {
-                "day" | "days" => Some(1),
-                "week" | "weeks" => Some(7),
-                _ => None,
-            };
-            if let Some(k) = days {
-                let n = parse_dec(value);
-                if n.fract().is_zero() {
-                    let n = n.to_i64().unwrap_or(0) * k * if op == Add { 1 } else { -1 };
-                    return Ok(V::DateTime(time::add_days(*dt, n, self.tz)));
-                }
-            }
-        }
         let r = self.eval(rhs, ctx)?;
         self.binop(op, l, r)
     }
@@ -2959,6 +3002,8 @@ impl<'m> Interp<'m> {
         })
     }
 
+    /// Equality, consistent with `compare`: values of different kinds are never silently
+    /// unequal (an amount and a number other than 0, two currencies), they are an error.
     fn equal(&self, l: &V, r: &V) -> R<bool> {
         Ok(match (l, r) {
             (V::Qty { v: a, unit: u }, V::Qty { v: b, unit: w }) if u != w => {
@@ -2966,6 +3011,37 @@ impl<'m> Interp<'m> {
             }
             (V::Duration(a), x) | (x, V::Duration(a)) if x.num().is_some_and(|n| n.is_zero()) => {
                 *a == 0
+            }
+            (V::Money { cur: c, .. }, V::Money { cur: e, .. })
+            | (V::Price { cur: c, .. }, V::Price { cur: e, .. })
+                if c != e =>
+            {
+                return fail(format!("cannot compare {l} and {r}: different currencies"));
+            }
+            (V::Price { per: p, .. }, V::Price { per: q, .. }) if p != q => {
+                return Ok(self.compare(l, r)? == 0);
+            }
+            // a measure and a plain number: only 0 is the same in every unit
+            (V::Money { .. } | V::Qty { .. } | V::Price { .. }, x)
+            | (x, V::Money { .. } | V::Qty { .. } | V::Price { .. })
+                if x.num().is_some() =>
+            {
+                if !x.num().unwrap().is_zero() {
+                    return fail(format!(
+                        "cannot compare {l} and {r}: write the unit or the currency of the number"
+                    ));
+                }
+                // zero, written `0` or `0.00`: the measure is zero
+                match (l, r) {
+                    (V::Money { amt, .. } | V::Price { amt, .. }, _)
+                    | (_, V::Money { amt, .. } | V::Price { amt, .. }) => amt.is_zero(),
+                    (V::Qty { v, .. }, _) | (_, V::Qty { v, .. }) => v.is_zero(),
+                    _ => false,
+                }
+            }
+            // a day and an instant: the day of the instant, in the project's zone
+            (V::Date(a), V::DateTime(b)) | (V::DateTime(b), V::Date(a)) => {
+                *a == time::local(*b, self.tz).date()
             }
             _ => l == r,
         })
@@ -2981,6 +3057,17 @@ impl<'m> Interp<'m> {
                 0
             }
         };
+        // a measure and a plain number: only 0 is the same in every unit
+        let zero_only = |x: &V| -> R<Decimal> {
+            let n = x.num().unwrap();
+            if n.is_zero() {
+                Ok(n)
+            } else {
+                fail(format!(
+                    "cannot compare {l} and {r}: write the unit or the currency of the number"
+                ))
+            }
+        };
         Ok(match (l, r) {
             (V::Money { amt: a, cur: c }, V::Money { amt: b, cur: e }) => {
                 if c != e {
@@ -2988,24 +3075,42 @@ impl<'m> Interp<'m> {
                 }
                 ord(*a, *b)
             }
-            (V::Money { amt, .. }, x) if x.num().is_some() => ord(*amt, x.num().unwrap()),
-            (x, V::Money { amt, .. }) if x.num().is_some() => ord(x.num().unwrap(), *amt),
+            (V::Money { amt, .. }, x) if x.num().is_some() => ord(*amt, zero_only(x)?),
+            (x, V::Money { amt, .. }) if x.num().is_some() => ord(zero_only(x)?, *amt),
             (V::Qty { v: a, unit: u }, V::Qty { v: b, unit: w }) => {
                 ord(*a, self.convert_qty(*b, w, u)?)
             }
-            (V::Qty { v, .. }, x) if x.num().is_some() => ord(*v, x.num().unwrap()),
-            (x, V::Qty { v, .. }) if x.num().is_some() => ord(x.num().unwrap(), *v),
-            (V::Price { amt: a, cur: c, .. }, V::Price { amt: b, cur: e, .. }) => {
+            (V::Qty { v, .. }, x) if x.num().is_some() => ord(*v, zero_only(x)?),
+            (x, V::Qty { v, .. }) if x.num().is_some() => ord(zero_only(x)?, *v),
+            (
+                V::Price {
+                    amt: a,
+                    cur: c,
+                    per: p,
+                },
+                V::Price {
+                    amt: b,
+                    cur: e,
+                    per: q,
+                },
+            ) => {
                 if c != e {
                     return fail(format!("cannot compare {l} and {r}: different currencies"));
                 }
-                ord(*a, *b)
+                // a price per `q` as a price per `p`
+                let b = if p == q {
+                    *b
+                } else {
+                    checked(b.checked_mul(self.convert_qty(Decimal::ONE, p, q)?))?
+                };
+                ord(*a, b)
             }
-            (V::Price { amt, .. }, x) if x.num().is_some() => ord(*amt, x.num().unwrap()),
-            (x, V::Price { amt, .. }) if x.num().is_some() => ord(x.num().unwrap(), *amt),
+            (V::Price { amt, .. }, x) if x.num().is_some() => ord(*amt, zero_only(x)?),
+            (x, V::Price { amt, .. }) if x.num().is_some() => ord(zero_only(x)?, *amt),
             (V::Date(a), V::Date(b)) => a.cmp(b) as i32,
             (V::DateTime(a), V::DateTime(b)) => a.cmp(b) as i32,
             (V::Date(a), V::DateTime(b)) => a.cmp(&time::local(*b, self.tz).date()) as i32,
+            (V::DateTime(a), V::Date(b)) => time::local(*a, self.tz).date().cmp(b) as i32,
             (V::Duration(a), V::Duration(b)) => a.cmp(b) as i32,
             // `hours > 0`: zero is zero in every unit
             (V::Duration(a), x) if x.num().is_some_and(|n| n.is_zero()) => {
@@ -3015,6 +3120,7 @@ impl<'m> Interp<'m> {
                 ord(Decimal::ZERO, Decimal::from(*b))
             }
             (V::Text(a), V::Text(b)) => a.cmp(b) as i32,
+            (V::YearMonth(a, b), V::YearMonth(c, d)) => (a, b).cmp(&(c, d)) as i32,
             (V::Tuple(a), V::Tuple(b)) => {
                 for ((_, x), (_, y)) in a.iter().zip(b.iter()) {
                     let c = self.compare(x, y)?;
@@ -3031,31 +3137,51 @@ impl<'m> Interp<'m> {
         })
     }
 
+    /// An instant moved by a duration: by days of the calendar in the project's zone when the
+    /// duration is a whole number of days (the same wall-clock time across a change of the
+    /// clocks), by exact time otherwise. What it does depends on the value only, never on how
+    /// the duration was written.
+    fn shift(&self, dt: NaiveDateTime, secs: i64) -> R<NaiveDateTime> {
+        if secs % 86_400 == 0 {
+            return Ok(time::add_days(dt, secs / 86_400, self.tz));
+        }
+        chrono::Duration::try_seconds(secs)
+            .and_then(|d| dt.checked_add_signed(d))
+            .map_or_else(|| fail("a date too far away: the result does not fit"), Ok)
+    }
+
     fn add_sub(&self, add: bool, l: V, r: V) -> R<V> {
-        let s = |a: Decimal, b: Decimal| if add { a + b } else { a - b };
+        let s = |a: Decimal, b: Decimal| -> R<Decimal> {
+            checked(if add {
+                a.checked_add(b)
+            } else {
+                a.checked_sub(b)
+            })
+        };
+        let neg = |v: Decimal| if add { v } else { -v };
         Ok(match (&l, &r) {
             (V::Money { amt: a, cur: c }, V::Money { amt: b, cur: e }) => {
                 if c != e {
-                    return fail(format!("cannot add {l} and {r}: different currencies"));
+                    return fail(format!(
+                        "cannot {} {l} and {r}: different currencies",
+                        if add { "add" } else { "subtract" }
+                    ));
                 }
                 V::Money {
-                    amt: s(*a, *b),
+                    amt: s(*a, *b)?,
                     cur: c.clone(),
                 }
             }
-            (V::Money { amt, cur }, V::Int(0)) | (V::Int(0), V::Money { amt, cur }) => {
-                let v = if matches!(l, V::Int(0)) && !add {
-                    -*amt
-                } else {
-                    *amt
-                };
-                V::Money {
-                    amt: v,
-                    cur: cur.clone(),
-                }
-            }
+            (V::Money { amt, cur }, V::Int(0)) => V::Money {
+                amt: *amt,
+                cur: cur.clone(),
+            },
+            (V::Int(0), V::Money { amt, cur }) => V::Money {
+                amt: neg(*amt),
+                cur: cur.clone(),
+            },
             (V::Qty { v: a, unit: u }, V::Qty { v: b, unit: w }) => V::Qty {
-                v: s(*a, self.convert_qty(*b, w, u)?),
+                v: s(*a, self.convert_qty(*b, w, u)?)?,
                 unit: u.clone(),
             },
             (V::Qty { v, unit }, V::Int(0)) => V::Qty {
@@ -3063,33 +3189,82 @@ impl<'m> Interp<'m> {
                 unit: unit.clone(),
             },
             (V::Int(0), V::Qty { v, unit }) => V::Qty {
-                v: if add { *v } else { -*v },
+                v: neg(*v),
                 unit: unit.clone(),
             },
-            (V::Price { amt: a, cur, per }, V::Price { amt: b, .. }) => V::Price {
-                amt: s(*a, *b),
-                cur: cur.clone(),
-                per: per.clone(),
-            },
+            (
+                V::Price { amt: a, cur, per },
+                V::Price {
+                    amt: b,
+                    cur: c2,
+                    per: p2,
+                },
+            ) => {
+                if cur != c2 {
+                    return fail(format!(
+                        "cannot {} {l} and {r}: different currencies",
+                        if add { "add" } else { "subtract" }
+                    ));
+                }
+                // a price per `p2` as a price per `per`: times the size of `per` in `p2`
+                let b = if per == p2 {
+                    *b
+                } else {
+                    checked(b.checked_mul(self.convert_qty(Decimal::ONE, per, p2)?))?
+                };
+                V::Price {
+                    amt: s(*a, b)?,
+                    cur: cur.clone(),
+                    per: per.clone(),
+                }
+            }
             (V::Price { amt, cur, per }, V::Int(0)) => V::Price {
                 amt: *amt,
                 cur: cur.clone(),
                 per: per.clone(),
             },
             (V::Int(0), V::Price { amt, cur, per }) => V::Price {
-                amt: if add { *amt } else { -*amt },
+                amt: neg(*amt),
                 cur: cur.clone(),
                 per: per.clone(),
             },
             (V::Date(dt), V::Duration(secs)) => {
-                V::Date(*dt + Duration::seconds(if add { *secs } else { -*secs }))
+                if secs % 86_400 != 0 {
+                    return fail(format!(
+                        "cannot {} {r} to the day {dt}: a Date moves by whole days (use a DateTime for hours and minutes)",
+                        if add { "add" } else { "subtract" }
+                    ));
+                }
+                let days = secs / 86_400;
+                let days = if add { days } else { -days };
+                match chrono::Duration::try_days(days).and_then(|d| dt.checked_add_signed(d)) {
+                    Some(d) => V::Date(d),
+                    None => return fail("a date too far away: the result does not fit"),
+                }
             }
             (V::DateTime(dt), V::Duration(secs)) => {
-                V::DateTime(*dt + Duration::seconds(if add { *secs } else { -*secs }))
+                let secs = if add {
+                    *secs
+                } else {
+                    match secs.checked_neg() {
+                        Some(n) => n,
+                        None => return fail("a duration too large: the result does not fit"),
+                    }
+                };
+                V::DateTime(self.shift(*dt, secs)?)
             }
             (V::Date(a), V::Date(b)) if !add => V::Duration((*a - *b).num_seconds()),
             (V::DateTime(a), V::DateTime(b)) if !add => V::Duration((*a - *b).num_seconds()),
-            (V::Duration(a), V::Duration(b)) => V::Duration(if add { a + b } else { a - b }),
+            (V::Duration(a), V::Duration(b)) => {
+                match if add {
+                    a.checked_add(*b)
+                } else {
+                    a.checked_sub(*b)
+                } {
+                    Some(n) => V::Duration(n),
+                    None => return fail("a duration too large: the result does not fit"),
+                }
+            }
             (V::Duration(a), x) if x.num().is_some_and(|n| n.is_zero()) => V::Duration(*a),
             (x, V::Duration(b)) if x.num().is_some_and(|n| n.is_zero()) => {
                 V::Duration(if add { *b } else { -*b })
@@ -3121,11 +3296,11 @@ impl<'m> Interp<'m> {
                 Some(n) => V::Int(n),
                 None => return fail("an integer too large: the result does not fit"),
             },
-            (V::Pct(a), V::Pct(b)) => V::Pct(s(*a, *b)),
+            (V::Pct(a), V::Pct(b)) => V::Pct(s(*a, *b)?),
             (a, b) => match (a.num(), b.num()) {
                 (Some(x), Some(y)) => {
                     // 1 - 10% = 0.9
-                    V::Dec(s(x, y))
+                    V::Dec(s(x, y)?)
                 }
                 _ => {
                     return fail(format!(
@@ -3138,19 +3313,21 @@ impl<'m> Interp<'m> {
     }
 
     fn mul(&self, l: V, r: V) -> R<V> {
+        let m = |a: Decimal, b: Decimal| checked(a.checked_mul(b));
         Ok(match (&l, &r) {
             (V::Qty { v, unit }, V::Price { amt, cur, per })
             | (V::Price { amt, cur, per }, V::Qty { v, unit }) => {
                 // multiply before dividing: 10 min × 60 €/h = 10 × 60 × (1/60) exactly
                 let (f1, f2) = self.factors(unit, per)?;
+                let num = m(m(*v, *amt)?, f1)?;
                 V::Money {
-                    amt: tidy(*v * amt * f1 / f2),
+                    amt: tidy(checked(num.checked_div(f2))?),
                     cur: cur.clone(),
                 }
             }
             (V::Money { amt, cur }, x) | (x, V::Money { amt, cur }) if x.num().is_some() => {
                 V::Money {
-                    amt: amt * x.num().unwrap(),
+                    amt: m(*amt, x.num().unwrap())?,
                     cur: cur.clone(),
                 }
             }
@@ -3158,64 +3335,102 @@ impl<'m> Interp<'m> {
                 if x.num().is_some() =>
             {
                 V::Price {
-                    amt: amt * x.num().unwrap(),
+                    amt: m(*amt, x.num().unwrap())?,
                     cur: cur.clone(),
                     per: per.clone(),
                 }
             }
             (V::Qty { v, unit }, x) | (x, V::Qty { v, unit }) if x.num().is_some() => V::Qty {
-                v: v * x.num().unwrap(),
+                v: m(*v, x.num().unwrap())?,
                 unit: unit.clone(),
             },
-            (V::Duration(s), x) if x.num().is_some() => {
-                V::Duration((d(*s) * x.num().unwrap()).to_i64().unwrap_or(0))
+            (V::Duration(s), x) | (x, V::Duration(s)) if x.num().is_some() => {
+                // seconds are whole: a fraction of a second rounds half-even
+                let secs = m(d(*s), x.num().unwrap())?.round();
+                match secs.to_i64() {
+                    Some(n) => V::Duration(n),
+                    None => return fail("a duration too large: the result does not fit"),
+                }
             }
             (V::Int(a), V::Int(b)) => match a.checked_mul(*b) {
                 Some(n) => V::Int(n),
                 None => return fail("an integer too large: the result does not fit"),
             },
-            (V::Pct(a), V::Pct(b)) => V::Pct(a * b),
+            (V::Pct(a), V::Pct(b)) => V::Pct(m(*a, *b)?),
             (a, b) => match (a.num(), b.num()) {
-                (Some(x), Some(y)) => V::Dec(x * y),
+                (Some(x), Some(y)) => V::Dec(m(x, y)?),
                 _ => return fail(format!("cannot multiply {l} by {r}")),
             },
         })
     }
 
     fn div(&self, l: V, r: V) -> R<V> {
-        let nz = |x: Decimal| {
-            if x.is_zero() {
-                fail("division by zero")
-            } else {
-                Ok(x)
+        let q = |a: Decimal, b: Decimal| -> R<Decimal> {
+            if b.is_zero() {
+                return fail("division by zero");
             }
+            checked(a.checked_div(b))
         };
         Ok(match (&l, &r) {
-            (V::Money { amt: a, .. }, V::Money { amt: b, .. })
-            | (V::Price { amt: a, .. }, V::Price { amt: b, .. }) => V::Dec(a / nz(*b)?),
+            (V::Money { amt: a, cur: c }, V::Money { amt: b, cur: e }) => {
+                if c != e {
+                    return fail(format!("cannot divide {l} by {r}: different currencies"));
+                }
+                V::Dec(q(*a, *b)?)
+            }
+            (
+                V::Price {
+                    amt: a,
+                    cur: c,
+                    per: p,
+                },
+                V::Price {
+                    amt: b,
+                    cur: e,
+                    per: w,
+                },
+            ) => {
+                if c != e {
+                    return fail(format!("cannot divide {l} by {r}: different currencies"));
+                }
+                let b = if p == w {
+                    *b
+                } else {
+                    checked(b.checked_mul(self.convert_qty(Decimal::ONE, p, w)?))?
+                };
+                V::Dec(q(*a, b)?)
+            }
             (V::Money { amt, cur }, V::Qty { v, unit }) => V::Price {
-                amt: tidy(amt / nz(*v)?),
+                amt: tidy(q(*amt, *v)?),
                 cur: cur.clone(),
                 per: unit.clone(),
             },
             (V::Qty { v: a, unit: u }, V::Qty { v: b, unit: w }) => {
-                V::Dec(a / nz(self.convert_qty(*b, w, u)?)?)
+                V::Dec(q(*a, self.convert_qty(*b, w, u)?)?)
+            }
+            (V::Duration(a), V::Duration(b)) => V::Dec(q(d(*a), d(*b))?),
+            (V::Duration(s), x) if x.num().is_some() => {
+                let secs = q(d(*s), x.num().unwrap())?.round();
+                match secs.to_i64() {
+                    Some(n) => V::Duration(n),
+                    None => return fail("a duration too large: the result does not fit"),
+                }
             }
             (V::Money { amt, cur }, x) if x.num().is_some() => V::Money {
-                amt: amt / nz(x.num().unwrap())?,
+                amt: q(*amt, x.num().unwrap())?,
                 cur: cur.clone(),
             },
             (V::Price { amt, cur, per }, x) if x.num().is_some() => V::Price {
-                amt: amt / nz(x.num().unwrap())?,
+                amt: q(*amt, x.num().unwrap())?,
                 cur: cur.clone(),
                 per: per.clone(),
             },
             (V::Qty { v, unit }, x) if x.num().is_some() => V::Qty {
-                v: v / nz(x.num().unwrap())?,
+                v: q(*v, x.num().unwrap())?,
                 unit: unit.clone(),
             },
             (a, b) => match (a.num(), b.num()) {
-                (Some(x), Some(y)) => V::Dec(x / nz(y)?),
+                (Some(x), Some(y)) => V::Dec(q(x, y)?),
                 _ => return fail(format!("cannot divide {l} by {r}")),
             },
         })
@@ -4020,20 +4235,29 @@ impl<'m> Interp<'m> {
     fn scalar_method(&mut self, base: V, name: &str, pos: Vec<V>, named: Vec<(String, V)>) -> R<V> {
         let arg = |i: usize| pos.get(i).cloned().unwrap_or(V::None);
         Ok(match (&base, name) {
-            (V::Money { amt, cur }, "round") => match named
-                .iter()
-                .find(|(n, _)| n == "step")
-                .and_then(|(_, v)| v.num())
-            {
-                Some(step) => V::Money {
-                    amt: (amt / step).round_dp_with_strategy(0, self.rounding(cur)) * step,
-                    cur: cur.clone(),
-                },
-                None => V::Money {
-                    amt: self.round_money(*amt, cur),
-                    cur: cur.clone(),
-                },
-            },
+            (V::Money { amt, cur }, "round") => {
+                match named
+                    .iter()
+                    .find(|(n, _)| n == "step")
+                    .and_then(|(_, v)| v.num())
+                {
+                    Some(step) => {
+                        if step <= Decimal::ZERO {
+                            return fail(format!("round(step={step}): the step is a positive amount, as in `step=0.05`"));
+                        }
+                        let n = checked(amt.checked_div(step))?
+                            .round_dp_with_strategy(0, self.rounding(cur));
+                        V::Money {
+                            amt: checked(n.checked_mul(step))?,
+                            cur: cur.clone(),
+                        }
+                    }
+                    None => V::Money {
+                        amt: self.round_money(*amt, cur),
+                        cur: cur.clone(),
+                    },
+                }
+            }
             (V::Money { amt, cur }, "abs") => V::Money {
                 amt: amt.abs(),
                 cur: cur.clone(),
@@ -4099,9 +4323,10 @@ impl<'m> Interp<'m> {
             (V::Dec(x), "as_percent") | (V::Pct(x), "as_percent") => V::Pct(*x),
             (V::Int(i), "as_percent") => V::Pct(Decimal::from(*i)),
             (V::Int(_), "round" | "round_up") => base.clone(),
-            (V::Dec(x), "round") => V::Dec(x.round_dp(2)),
-            // a percentage to 2 decimals of the percentage: 12.345% → 12.34%
-            (V::Pct(x), "round") => V::Pct(x.round_dp(4)),
+            // `round()`: 2 decimals; `round(n)`: n decimals (half-even)
+            (V::Dec(x), "round") => V::Dec(x.round_dp(round_decimals(&pos, 2)?)),
+            // a percentage to 2 decimals of the percentage: 12.345% → 12.34%; `round(n)`: n
+            (V::Pct(x), "round") => V::Pct(x.round_dp(round_decimals(&pos, 2)? + 2)),
             (V::Dec(x), "abs") => V::Dec(x.abs()),
             (V::Pct(x), "abs") => V::Pct(x.abs()),
             (V::Int(i), "abs") => V::Int(i.abs()),
@@ -4208,7 +4433,7 @@ impl<'m> Interp<'m> {
                 for x in &items {
                     let v = map(self, x)?;
                     if v.is_none() {
-                        continue;
+                        return fail(format!("sum: a value is none (of {x}): a missing value is not zero, give it a default with `??`"));
                     }
                     acc = self.add_sub(true, acc, v)?;
                 }
@@ -4268,7 +4493,7 @@ impl<'m> Interp<'m> {
                 for x in &items {
                     let v = map(self, x)?;
                     if v.is_none() {
-                        continue;
+                        return fail(format!("avg: a value is none (of {x}): a missing value is not zero, give it a default with `??` or leave it out with `where`"));
                     }
                     acc = self.add_sub(true, acc, v)?;
                     n += 1;
@@ -4324,8 +4549,14 @@ impl<'m> Interp<'m> {
                 }
             }
             "contains" => {
+                // the equality of `==` and `in`: `[1 kg].contains(1000 g)`
                 let x = self.eval(&args[0].value, ctx)?;
-                Ok(V::Bool(items.iter().any(|i| *i == x)))
+                for i in &items {
+                    if self.equal(i, &x)? {
+                        return Ok(V::Bool(true));
+                    }
+                }
+                Ok(V::Bool(false))
             }
             "distinct" => {
                 let mut out: Vec<V> = Vec::new();
@@ -4422,7 +4653,20 @@ impl<'m> Interp<'m> {
                         Some(fun @ V::Lambda(_)) => self.apply(fun, vec![x.clone()])?,
                         _ => V::Int(1),
                     };
-                    weights.push(w.num().unwrap_or_default());
+                    // an amount, a quantity or a number: its value is the weight
+                    let n = match &w {
+                        V::Money { amt, .. } | V::Price { amt, .. } => Some(*amt),
+                        V::Qty { v, .. } => Some(*v),
+                        other => other.num(),
+                    };
+                    match n {
+                        Some(n) => weights.push(n),
+                        None => {
+                            return fail(format!(
+                                "allocate: the weight of {x} is {w}, not a number or an amount"
+                            ))
+                        }
+                    }
                 }
                 let shares = self.allocate(&total, &weights)?;
                 Ok(list(
@@ -4455,11 +4699,23 @@ impl<'m> Interp<'m> {
         let negative = amt.is_sign_negative();
         let units = (amt.abs() / unit).round();
         let wsum: Decimal = weights.iter().map(|w| w.abs()).sum();
-        let ws: Vec<Decimal> = if wsum.is_zero() {
-            vec![Decimal::ONE; weights.len()]
-        } else {
-            weights.iter().map(|w| w.abs()).collect()
-        };
+        if wsum.is_zero() {
+            // nothing to split: every share is zero; something to split by nothing: an error,
+            // not an equal split the program did not ask for
+            if units.is_zero() {
+                return Ok(weights
+                    .iter()
+                    .map(|_| V::Money {
+                        amt: Decimal::ZERO,
+                        cur: cur.clone(),
+                    })
+                    .collect());
+            }
+            return fail(format!(
+                "allocate: cannot split {total} by weights that are all zero"
+            ));
+        }
+        let ws: Vec<Decimal> = weights.iter().map(|w| w.abs()).collect();
         let wsum: Decimal = ws.iter().copied().sum();
         let raw: Vec<Decimal> = ws.iter().map(|w| units * w / wsum).collect();
         let mut floors: Vec<Decimal> = raw.iter().map(|r| r.floor()).collect();
@@ -4610,7 +4866,13 @@ impl<'m> Interp<'m> {
                     return Ok(());
                 }
                 let it = self.eval(iter, ctx)?;
-                for x in it.items().unwrap_or(&[]).to_vec() {
+                let Some(items) = it.items() else {
+                    return fail(format!(
+                        "for: `{}` is {it}, not a collection",
+                        print::expr(iter)
+                    ));
+                };
+                for x in items.to_vec() {
                     ctx.scopes.push(Default::default());
                     if names.len() == 1 {
                         ctx.bind(&names[0], x);
@@ -6410,6 +6672,23 @@ fn ty_names_inner(t: Option<&Ty>) -> Option<String> {
 
 /// Conversions through factors like 1/60 leave noise in the last digits: 20 decimals are
 /// far beyond any currency or unit precision.
+/// The decimals of `round(n)`: a whole number from 0 to 28 (none given: `default`).
+fn round_decimals(pos: &[V], default: u32) -> R<u32> {
+    match pos.first() {
+        None => Ok(default),
+        Some(V::Int(n)) if (0..=28).contains(n) => Ok(*n as u32),
+        Some(other) => fail(format!(
+            "round(n) takes the decimals, a whole number from 0 to 28, not {other}"
+        )),
+    }
+}
+
+/// The result of a checked operation on decimals: past the largest decimal the engine keeps
+/// (about 7.9 × 10^28) it is an error, never a crash or a wrong value.
+fn checked(x: Option<Decimal>) -> R<Decimal> {
+    x.map_or_else(|| fail("a number too large: the result does not fit"), Ok)
+}
+
 fn tidy(x: Decimal) -> Decimal {
     x.round_dp(15).normalize()
 }
@@ -6506,7 +6785,10 @@ pub fn lit(l: &Lit) -> V {
 
 fn neg(v: V) -> R<V> {
     Ok(match v {
-        V::Int(i) => V::Int(-i),
+        V::Int(i) => match i.checked_neg() {
+            Some(n) => V::Int(n),
+            None => return fail("an integer too large: the result does not fit"),
+        },
         V::Dec(x) => V::Dec(-x),
         V::Pct(x) => V::Pct(-x),
         V::Money { amt, cur } => V::Money { amt: -amt, cur },
@@ -6516,7 +6798,10 @@ fn neg(v: V) -> R<V> {
             per,
         },
         V::Qty { v, unit } => V::Qty { v: -v, unit },
-        V::Duration(s) => V::Duration(-s),
+        V::Duration(s) => match s.checked_neg() {
+            Some(n) => V::Duration(n),
+            None => return fail("a duration too large: the result does not fit"),
+        },
         V::None => V::None,
         other => return fail(format!("cannot negate {other}")),
     })

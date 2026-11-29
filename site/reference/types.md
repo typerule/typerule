@@ -17,6 +17,7 @@ can be converted exactly.
 | `Percent` | `22%` | A number written as a percentage: `22%` is 0.22. |
 | `Bool` | `true`, `false` | |
 | `Date` | `2026-11-21` | A day of the calendar, in no zone. |
+| `YearMonth` | `2026-11` | A year and a month: the type of `date.month`. |
 | `DateTime` | `2026-11-21 09:00` | An instant (kept in UTC); written in the code, it is a time of the project's clock. See [Dates, times and time zones](#dates-times-and-time-zones). |
 | `Duration` | `8 hours`, `30 minutes`, `30 days`, `2 weeks` | Also the difference of two dates or date-times. Shown as `8 h`, `1 h 30 min`, `3 days`. |
 | `DateRange` | `DateRange(2026-11-01, 2026-11-30)` | Both ends included. |
@@ -31,9 +32,6 @@ can be converted exactly.
 | `enum(A, B)` / an `enum` name | `Draft` | A closed set of values; see [Entities](/reference/entities#enum). |
 | an entity, record or trait name | a record | A reference to a record (or, for a `record`, the value itself). |
 | `Role` | `Admin` | A role declared with `role`; `User.roles` is a `{Role}`. |
-
-`date.month` has a year-month type (written `2026-11` as a literal); it has no name you can
-declare.
 
 There are no anonymous unions. `x: Int | Text` is refused:
 ``anonymous unions are not allowed: use `enum(A, B)` for a set of values, or a trait for references to different entities``.
@@ -134,15 +132,29 @@ now().in("Europe/Rome").offset                     # 1 hour in winter, 2 hours i
 `minute`, `weekday`, `offset`. Zone names are checked: a name written in the code that is not a
 zone is an error, one from a field fails when it is used.
 
-**Days and hours are not the same when the clocks change.** `+ 1 day` (and `+ N days`,
-`+ N weeks`, written out) moves to the same time of the next day in the project's zone;
-`+ 24 hours` moves 24 exact hours. On the night the clocks go back (25 hours long in Rome):
+**A whole number of days moves by the calendar.** A `DateTime` plus or minus a duration that
+is a whole number of days moves to the same time of day, that many days later or earlier in
+the project's zone, however the duration is written: `+ 1 day`, `+ 24 hours`, `+ 2 weeks`, or
+a variable holding `1 day`. Any other duration moves by exact time. On the night the clocks go
+back (25 hours long in Rome):
 
 ```typerule
 let nine = datetime(2026-10-24, "09:00")
 nine + 1 day        # 2026-10-25 09:00
-nine + 24 hours     # 2026-10-25 08:00
+nine + 24 hours     # 2026-10-25 09:00: 24 hours are one day
+nine + 25 hours     # 2026-10-25 09:00: 25 exact hours
+nine + 90 minutes   # 2026-10-24 10:30
 ```
+
+The time between two instants (`t2 - t1`) is always exact. To measure elapsed time, compare
+it: `now() - shipped_at >= 24 hours` is true 24 real hours after shipping, also across a
+change of the clocks.
+
+A `Date` moves only by whole days: `due + 2 days` is a date, `due + 36 hours` fails
+(`a Date moves by whole days (use a DateTime for hours and minutes)`).
+
+A `Date` and a `DateTime` can be compared: the date is compared with the day of the instant in
+the project's zone, for `==` as for `<` (`2026-01-01 == 2026-01-01 10:00` is true).
 
 A time that does not exist (the hour skipped when the clocks go forward: 02:30 on 29 March 2026
 in Rome) moves forward by the gap, to 03:30; a time that happens twice (02:30 on 25 October)
@@ -207,19 +219,30 @@ mixed.
 |---|---|---|
 | `Money<A> ± Money<B>` | `Money<A>` | `A` and `B` are different currencies: `cannot add Money<EUR> and Money<USD>` |
 | `Qty<A> ± Qty<B>` | `Qty<A>` (the right side is converted to `A`) | different categories: `cannot add Qty<kg> and Qty<pcs>` |
-| `Price<A, U> ± Price<B, V>` | `Price<A, U>` | different currencies |
+| `Price<A, U> ± Price<A, V>` | `Price<A, U>` (per units of the same kind, the right side is converted: `1.00 EUR/kg + 1.00 EUR/g` is `1001.00 EUR/kg`) | different currencies, or units of different kinds |
 | amount, quantity or price `± 0` | the same type | — |
 | amount, quantity or price `±` another number | — | always: `cannot add Money<EUR> and Int` |
-| `Date ± Duration`, `DateTime ± Duration` | the same type | — |
-| `Date - Date`, `DateTime - DateTime` | `Duration` | — |
+| `Date ± Duration`, `DateTime ± Duration` | the same type ([days and hours](#dates-times-and-time-zones)) | a `Date` by a duration that is not whole days (at run time) |
+| `Date - Date`, `DateTime - DateTime` | `Duration` (exact) | `Date + Date`: `cannot add Date and Date` |
 | `Int ± Int` | `Int` | — |
 | `Percent ± Percent` | `Percent` | — |
 | other numbers | `Decimal` (`1 - 10%` is 0.9) | — |
 | `Text + Text` | `Text` | — |
-| `[T] + [T]`, `{T} + {T}` | concatenation, union | — |
+| `[T] + [T]`, `{T} + {T}` | concatenation, union | a collection and a value: `list + 5` |
+| `T?` with anything | — | always: `` Money<EUR>? may be none: give a default with `??`, or check it is not none first `` |
 
-Comparisons (`== != < <= > >=`) follow the same rules: `2 kg > 500 g` is true, `10.00 EUR > 5`
-is refused (`cannot compare Money<EUR> and Int`), `balance > 0` and `price > 0` are allowed.
+Comparisons (`== != < <= > >=`) follow the same rules, equality as ordering: `2 kg > 500 g`
+and `1 kg == 1000 g` are true, `10.00 EUR > 5` and `10.00 EUR == 5` are refused (`cannot
+compare Money<EUR> and Int`), `balance > 0` and `price == 0` are allowed: only `0` is the
+same in every unit. Values of kinds that do not compare are refused too: `"a" == 3`
+(`cannot compare Text and Int`), `state == High` with a variant of another enum
+(`` `High` is not a value of … ``).
+
+Two currencies written out and different are a compile error. A currency read from the data
+(`Money<currency>`, `Money<company.currency>`) is checked when the program runs: every
+operation, comparison and stored field that meets two currencies fails
+(`cannot add 10.00 USD and 5.00 EUR: different currencies`). Currencies are never converted
+on their own: use [`convert`](#conversions).
 
 `0` stands for the zero of the type it meets: `cost: Money<EUR> default 0` stores `0.00 EUR`,
 `price: Price<EUR, pcs> default 0` stores `0.00 EUR/pcs`, and the sum of no amounts is `0.00 EUR`
@@ -242,9 +265,17 @@ is refused (`cannot compare Money<EUR> and Int`), `balance > 0` and `price > 0` 
 | `Money`, `Price` or `Qty` `/ number` | `Exact<…>` of the same type |
 | `number / number` | `Decimal` (`7 / 2` is 3.5) |
 
-Refused: `Money × Money`, `Money × Qty`, and `Qty × Price` across categories
-(`cannot multiply Qty<kg> by Price<EUR, pcs>`). Dividing by zero fails at run time with
-`division by zero`.
+Refused: `Money × Money`, `Money × Qty`, `Qty × Price` across categories
+(`cannot multiply Qty<kg> by Price<EUR, pcs>`), and divisions across currencies or
+categories (`cannot divide Money<EUR> by Money<USD>`, `cannot divide Qty<kg> by Qty<m>`).
+Dividing by zero fails at run time with `division by zero`.
+
+### Limits
+
+Numbers are exact decimals of at most 28 significant digits (about 7.9 × 10<sup>28</sup>);
+`Int` is a 64-bit integer. A result past the largest decimal, an integer or a duration that
+overflows, fails: `a number too large: the result does not fit` (`an integer …`, `a
+duration …`). The engine never wraps around, loses the integer part or crashes.
 
 ## Rounding and `Exact`
 
@@ -261,11 +292,13 @@ net_price: Price<order.currency, uom> default price * (1 - discount)
 | Method | Rounds to |
 |---|---|
 | `money.round()` | the currency's `decimals` (2 by default, 0 for JPY) |
-| `money.round(step=0.05)` | the nearest multiple of `step` |
+| `money.round(step=0.05)` | the nearest multiple of `step` (a positive amount: `step=0` fails) |
 | `price.round()` | the currency's decimals plus 2 (`1.23456 EUR/pcs` → `1.2346 EUR/pcs`) |
 | `qty.round()` | the unit's `precision` (0.001 by default, 1 for `pcs`) |
 | `qty.round_up()` | the unit's `precision`, always upwards |
 | `decimal.round()` | 2 decimals |
+| `decimal.round(n)` | `n` decimals, from 0 to 28 (`1.23456.round(3)` → `1.235`) |
+| `percent.round()`, `percent.round(n)` | 2, or `n`, decimals of the percentage (`12.345%.round(1)` → `12.3%`) |
 
 Ties are rounded to the even neighbour (banker's rounding): `10.005 EUR` → `10.00 EUR`,
 `10.015 EUR` → `10.02 EUR`, `2.5 pcs` → `2 pcs`. Amounts and prices follow the `rounding` of
@@ -278,8 +311,21 @@ their currency (`Currency.rounding`, `HalfEven` by default):
 | `Up` (away from zero) | `10.01 EUR` | `-10.01 EUR` | `10.01 EUR` |
 | `Down` (towards zero) | `10.00 EUR` | `-10.00 EUR` | `10.00 EUR` |
 
-`round(step=…)` rounds to the multiple of the step with the same mode; quantities and plain
-decimals always round half-even.
+`round(step=…)` rounds to the multiple of the step with the same mode; quantities, plain
+decimals and percentages always round half-even.
+
+A `Money` or `Price` field stores only an amount in its own currency, and a `Money` field
+never one with more decimals than its currency has. Both are checked when the transaction commits, also for a value the checker could not see
+(a currency read from the data, an untyped function):
+
+```text
+Bill.fixed is in EUR, not in USD: convert the amount with `convert(…, to=EUR)`
+Line.amount = 3.3333333333333333333333333333 EUR has more decimals than EUR has (2): round it with `.round()`
+```
+
+An amount is shown with at least its currency's decimals and every decimal it has: `10.00
+EUR`, `1000 JPY`, and `3.3333333333333333333333333333 EUR` for an amount not yet rounded. It
+is never rounded for display.
 
 To split an amount into parts that add up exactly, use
 [`allocate`](/reference/expressions#allocate) instead of rounding each part.
@@ -345,6 +391,10 @@ record. It uses what the code states:
 When it cannot decide (a currency known only at run time), the checker trusts the code and
 the engine checks the values: `cannot add 10.00 EUR and 5.00 USD: different currencies`.
 
+A sum (and an average) fails when one of its values is `none`, in memory as on the
+database: a missing price is not zero. Give a default, `sum(i => i.price ?? 0.00 EUR)`,
+or leave the records out with `where`.
+
 ## Optional values
 
 A value of type `T?` may be `none`. Reading a field or calling a method on it needs `?.`,
@@ -364,18 +414,39 @@ error: `customer` is optional: use `?.` (or check it is not none first)
 | `if x == none: return …` | after the `if` (also with `fail`) |
 | `if let v = x:` … | `v` is the value of `x`, when it is not `none` |
 | `x?.kind is Kit` | when true, `x` is not `none` |
-| `field: T? required when cond` | the field is read as `T` |
+| `field: T? required when cond` | read as `T?`; as `T` where the program has just tested `cond` ([Rules](/reference/rules#required-values)) |
 
 Inside an f-string, and in the messages of `check` and `require`, optional values can be read
 without `?.`.
 
+An optional value cannot be used where a value is required: in a variable, a return value, an
+argument or a formula of type `T`, or in arithmetic and ordering (`+ - * / < <= > >=`):
+
+```text
+error: Money<EUR>? may be none, and a return value of type Money<EUR> is required: give a default with `??`, or check it is not none first
+error: Money<EUR>? may be none: give a default with `??`, or check it is not none first
+```
+
+A default, and a field written in a constructor or an assignment, may still take an optional
+value: a missing value is reported as required when the transaction commits
+(`Order.customer is required`). `none` written out into a required field is a compile error:
+`` `customer` is required: it cannot be none ``.
+
+An assignment undoes what a test proved: after `if o.discount != none:`, an
+`o.discount = none` (or any other assignment to it) makes `o.discount` optional again.
+
 ## Kinds of value
 
-A value of one kind cannot be stored where another kind is expected, even in a default:
+A value of one kind cannot be stored where another kind is expected: in a field, a default,
+a variable, an argument or a return value:
 
 ```text
 error: cannot store Qty<pcs> in a default of type Qty<kg>
 error: cannot store Text in a default of type Date
+error: cannot store Text in a field of type Customer
+error: cannot store Bool in a field of type enum(Draft, Confirmed)
+error: cannot store Int in a field of type [OrderLine]
+error: cannot store Text in a return value of type Int
 error: expected Customer, found Order
 ```
 
@@ -394,9 +465,12 @@ Formulas (`name = expr`), `let` variables and lambdas have inferred types; field
 | `0` | compatible with any number, amount, quantity or price |
 | `42` / `4.2` / `42%` | `Int` / `Decimal` / `Percent` |
 | `lines.sum(l => l.amount)` | the type of `l.amount` |
-| `a if c else b` | the type of `a` and `b`; with `none` on one side, optional |
-| `x ?? y` | the type of `y`, not optional |
-| `when:` / `match` | the type of the arms |
+| `a if c else b` | the type of `a` and `b`, which must be the same; with `none` on one side, optional |
+| `x ?? y` | the type of `y` (the same as `x`'s), not optional |
+| `when:` / `match` | the type of the arms, which must be the same |
+
+Branches of different types are an error, not a value of either type:
+`` the branches have different types, Money<EUR> and Money<USD>: they must be of the same type ``.
 | `lines.first()` | the element type, optional |
 
 The checker is **gradual**: it reports what it can prove, and when a type is not known

@@ -355,9 +355,24 @@ impl<'m> Interp<'m> {
                 let v = match slots[k] {
                     (usize::MAX, _) => Some(V::Int(g.count as i64)),
                     (a, None) => match f.func {
+                        // the language's `sum` refuses a missing value, SQL's leaves it out
+                        "sum" if g.aggs[a].rows < g.count as u64 => {
+                            return fail(format!(
+                                "sum: a value is none (in {} of the {} rows of a group): a missing value is not zero, give it a default with `??`",
+                                g.count as u64 - g.aggs[a].rows,
+                                g.count
+                            ));
+                        }
                         "sum" => sum_value(&g.aggs[a]),
                         _ => minmax_value(&g.aggs[a]),
                     },
+                    (_, Some(c)) if g.aggs[c].rows < g.count as u64 => {
+                        return fail(format!(
+                            "avg: a value is none (in {} of the {} rows of a group): a missing value is not zero, give it a default with `??` or leave it out with `where`",
+                            g.count as u64 - g.aggs[c].rows,
+                            g.count
+                        ));
+                    }
                     (s, Some(c)) => match (sum_value(&g.aggs[s]), Some(g.aggs[c].rows as i64)) {
                         (_, Some(0)) => Some(V::None),
                         (Some(sum), Some(n)) => {
@@ -507,7 +522,7 @@ impl<'m> Interp<'m> {
                 return Ok(None);
             }
             if self.viewing() && self.hidden(&cur, &seg) {
-                return fail(format!("`{cur}.{seg}` is hidden from you"));
+                return denied(format!("`{cur}.{seg}` is hidden from you"));
             }
             let base = match &f.ty {
                 Some(Ty::Optional(t)) => Some(t.as_ref().clone()),

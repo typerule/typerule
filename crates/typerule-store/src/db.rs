@@ -1016,15 +1016,18 @@ impl Database {
             "SELECT CAST(\"id\" AS TEXT), \"entity\", CAST(\"created_tx\" AS TEXT), \"created_at\", CAST(\"created_by\" AS TEXT), CAST(\"frozen_tx\" AS TEXT), \"cause\", \"warnings\" FROM \"_typerule_records\" ORDER BY \"_typerule_records\".\"id\"",
             &[],
         )? {
-            let cause = cause_from_json(&serde_json::from_str(r[6].as_deref().unwrap_or("[]")).unwrap_or(J::Null));
-            let warnings: Vec<String> = serde_json::from_str(r[7].as_deref().unwrap_or("[]")).unwrap_or_default();
+            use crate::source::{damaged, strict_instant, strict_json};
+            let row = r[0].clone().unwrap_or_default();
+            let cause = cause_from_json(&strict_json(r[6].as_deref(), "[]", "_typerule_records", "cause", &row)?);
+            let warnings: Vec<String> = serde_json::from_value(strict_json(r[7].as_deref(), "[]", "_typerule_records", "warnings", &row)?)
+                .map_err(|e| damaged("_typerule_records", "warnings", &row, &e.to_string()))?;
             store.insert(Record {
                 ent: Rc::from(r[1].as_deref().unwrap_or("")),
                 id: num(&r[0]) as u64,
                 fields: Default::default(),
                 history: Vec::new(),
                 created_tx: num(&r[2]) as u64,
-                created_at: chrono::NaiveDateTime::parse_from_str(r[3].as_deref().unwrap_or(""), "%Y-%m-%dT%H:%M:%S").unwrap_or_default(),
+                created_at: strict_instant(r[3].as_deref(), "_typerule_records", "created_at", &row)?,
                 created_by: r[4].as_deref().and_then(|s| s.parse().ok()),
                 pending_defaults: Vec::new(),
                 frozen_at: r[5].as_deref().and_then(|s| s.parse().ok()),
@@ -1047,7 +1050,7 @@ impl Database {
         }
         for r in self.conn.query("SELECT CAST(\"seq\" AS TEXT), CAST(\"tx\" AS TEXT), CAST(\"record_id\" AS TEXT), \"field\", \"value\" FROM \"_typerule_history\" ORDER BY \"_typerule_history\".\"seq\"", &[])? {
             self.seq = self.seq.max(num(&r[0]));
-            let v = from_json(&serde_json::from_str(r[4].as_deref().unwrap_or("null")).unwrap_or(J::Null));
+            let v = from_json(&crate::source::strict_json(r[4].as_deref(), "null", "_typerule_history", "value", r[0].as_deref().unwrap_or(""))?);
             if let Some(rec) = store.records.get_mut(&(num(&r[2]) as u64)) {
                 let field = renamed(&store.renames, &rec.ent, num(&r[1]) as u64, r[3].clone().unwrap_or_default());
                 rec.fields.insert(field.clone(), v.clone());
@@ -1055,20 +1058,10 @@ impl Database {
             }
         }
         for r in self.conn.query("SELECT CAST(\"id\" AS TEXT), \"ledger\", CAST(\"tx\" AS TEXT), \"date\", \"source\", \"cols\" FROM \"_typerule_ledger_rows\" ORDER BY \"_typerule_ledger_rows\".\"id\"", &[])? {
-            let cols: J = serde_json::from_str(r[5].as_deref().unwrap_or("{}")).unwrap_or(J::Null);
-            let cols = cols.as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), from_json(v))).collect()).unwrap_or_default();
-            let source = from_json(&serde_json::from_str(r[4].as_deref().unwrap_or("null")).unwrap_or(J::Null));
-            store.rows.push(LedgerRow {
-                ledger: Rc::from(r[1].as_deref().unwrap_or("")),
-                id: num(&r[0]) as u64,
-                cols,
-                source: if source.is_none() { None } else { Some(source) },
-                date: chrono::NaiveDateTime::parse_from_str(r[3].as_deref().unwrap_or(""), "%Y-%m-%dT%H:%M:%S").unwrap_or_default(),
-                tx: num(&r[2]) as u64,
-            });
+            store.rows.push(crate::source::decode_row(&r)?);
         }
         for r in self.conn.query("SELECT CAST(\"record_id\" AS TEXT), \"ledger_key\", \"rows\" FROM \"_typerule_postings\"", &[])? {
-            let rows: J = serde_json::from_str(r[2].as_deref().unwrap_or("[]")).unwrap_or(J::Null);
+            let rows: J = crate::source::strict_json(r[2].as_deref(), "[]", "_typerule_postings", "rows", r[0].as_deref().unwrap_or(""))?;
             let rows = rows.as_array().map(|a| a.iter().map(|o| o.as_object().map(|o| o.iter().map(|(k, v)| (k.clone(), from_json(v))).collect()).unwrap_or_default()).collect()).unwrap_or_default();
             store.postings.insert((num(&r[0]) as u64, r[1].clone().unwrap_or_default()), rows);
         }
@@ -3354,7 +3347,7 @@ pub(crate) fn find_conflicts(
     }
     for (ledger, filter) in &reads.ledgers {
         for r in conn.query(&format!("SELECT {} FROM \"_typerule_ledger_rows\" WHERE \"ledger\" = ?text AND \"tx\" > ?bigint", crate::source::ROW_COLS), &[Sql::Text(ledger.clone()), b.clone()])? {
-            let row = crate::source::decode_row(&r);
+            let row = crate::source::decode_row(&r)?;
             let hit = match filter {
                 None => true,
                 Some((col, key)) => row.cols.get(col).map_or(false, |v| match v {

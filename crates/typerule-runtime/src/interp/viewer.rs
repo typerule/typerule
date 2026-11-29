@@ -45,7 +45,7 @@ impl<'m> Interp<'m> {
             return Ok(());
         }
         if self.field(&ent, name).is_some() && self.hidden(&ent, name) {
-            return fail(format!("`{ent}.{name}` is hidden from you"));
+            return denied(format!("`{ent}.{name}` is hidden from you"));
         }
         // in a lambda: as the database reads through references
         if self.viewer_in_query > 0 {
@@ -68,7 +68,7 @@ impl<'m> Interp<'m> {
             }
         };
         if !ok {
-            return fail(format!("you may not read {ent} #{id}"));
+            return denied(format!("you may not read {ent} #{id}"));
         }
         Ok(())
     }
@@ -112,7 +112,7 @@ impl<'m> Interp<'m> {
             ExprKind::Field { base, name, .. } => {
                 if let Some(owner) = self.viewer_entity(base, scope) {
                     if self.field(&owner, name).is_some() && self.hidden(&owner, name) {
-                        return fail(format!("`{owner}.{name}` is hidden from you"));
+                        return denied(format!("`{owner}.{name}` is hidden from you"));
                     }
                 }
                 self.viewer_walk(base, scope)

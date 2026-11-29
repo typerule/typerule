@@ -327,7 +327,9 @@ impl<'m> Interp<'m> {
             }
             match out {
                 None => errors.push(format!("{ent}#{id}: no arm for {v}")),
-                Some(Err(Flow::Fail(m))) => errors.push(format!("{ent}#{id}: {m}")),
+                Some(Err(Flow::Fail(m) | Flow::Denied(m))) => {
+                    errors.push(format!("{ent}#{id}: {m}"))
+                }
                 Some(Err(other)) => return Err(other),
                 Some(Ok(nv)) => {
                     if nv != v {

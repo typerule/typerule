@@ -154,9 +154,12 @@ default answer is no.
 ## Types and semantics
 
 35. **No floating point.** <Badge type="tip" text="already so" /> Only exact decimals. There will
-    be no `Float` for scientific calculations: that is not TypeRule's job.
+    be no `Float` for scientific calculations: that is not TypeRule's job. A result too large to
+    be kept exactly is an error, never a rounded or wrapped value
+    ([Types](/reference/types#limits)).
 36. **No automatic currency conversion.** <Badge type="tip" text="already so" /> `EUR + USD`
-    does not compile. A conversion is written with `convert`, with a rate or a date, and the
+    does not compile; two currencies read from the data are an error when they meet, at run
+    time. A conversion is written with `convert`, with a rate or a date, and the
     result is `Exact` until it is rounded ([Types](/reference/types#conversions)).
 37. **No hidden rounding.** <Badge type="tip" text="already so" /> An unrounded amount cannot be
     stored. "Round it automatically at the end" means hiding where the cents come from.

@@ -4537,11 +4537,8 @@ impl Engine {
                     drop(i);
                     self.tx(who, body, key)
                 }
-                Err(Flow::Fail(m))
-                    if m.starts_with("permission denied") || m.contains(": permission denied") =>
-                {
-                    Err((403, m))
-                }
+                // a permission refused: by its kind, never by what a message says
+                Err(Flow::Denied(m)) => Err((403, m)),
                 Err(other) => Err((422, describe(other))),
             };
         }

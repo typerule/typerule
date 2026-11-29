@@ -285,34 +285,68 @@ impl<'s> RowRead<'s> {
     }
 }
 
+/// A value of the engine's tables read back: JSON as it was written, or an error that names
+/// where the damage is. Never a stand-in (null, an empty list) that would then pass for true.
+pub(crate) fn strict_json(
+    text: Option<&str>,
+    empty: &str,
+    table: &str,
+    column: &str,
+    row: &str,
+) -> Result<J, String> {
+    serde_json::from_str(text.unwrap_or(empty))
+        .map_err(|e| damaged(table, column, row, &e.to_string()))
+}
+
+/// An instant of the engine's tables (`2026-03-01T10:00:00`), or an error naming the damage.
+pub(crate) fn strict_instant(
+    text: Option<&str>,
+    table: &str,
+    column: &str,
+    row: &str,
+) -> Result<chrono::NaiveDateTime, String> {
+    let t = text.unwrap_or("");
+    chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S")
+        .map_err(|_| damaged(table, column, row, &format!("`{t}` is not an instant")))
+}
+
+pub(crate) fn damaged(table: &str, column: &str, row: &str, why: &str) -> String {
+    format!("the database is damaged: {table}.{column} of row {row} cannot be read back ({why}); it was changed outside TypeRule: restore it from a backup (`typerule db verify` lists what differs)")
+}
+
 /// A record from its row of `_typerule_records` (`META`), without its values.
-fn meta_record(r: &[Option<String>], base: u64) -> Record {
-    let cause =
-        cause_from_json(&serde_json::from_str(r[6].as_deref().unwrap_or("[]")).unwrap_or(J::Null));
+fn meta_record(r: &[Option<String>], base: u64) -> Result<Record, String> {
+    let row = r[0].clone().unwrap_or_default();
+    let cause = cause_from_json(&strict_json(
+        r[6].as_deref(),
+        "[]",
+        "_typerule_records",
+        "cause",
+        &row,
+    )?);
     let frozen: Option<u64> = r[5]
         .as_deref()
         .and_then(|s| s.parse().ok())
         .filter(|t| *t <= base);
     let ent = r[1].clone().unwrap_or_default();
-    Record {
+    let warnings = strict_json(r[7].as_deref(), "[]", "_typerule_records", "warnings", &row)?;
+    let warnings: Vec<String> = serde_json::from_value(warnings)
+        .map_err(|e| damaged("_typerule_records", "warnings", &row, &e.to_string()))?;
+    Ok(Record {
         ent: Rc::from(ent.as_str()),
         id: num(&r[0]) as u64,
         fields: Default::default(),
         history: Vec::new(),
         created_tx: num(&r[2]) as u64,
-        created_at: chrono::NaiveDateTime::parse_from_str(
-            r[3].as_deref().unwrap_or(""),
-            "%Y-%m-%dT%H:%M:%S",
-        )
-        .unwrap_or_default(),
+        created_at: strict_instant(r[3].as_deref(), "_typerule_records", "created_at", &row)?,
         created_by: r[4].as_deref().and_then(|s| s.parse().ok()),
         pending_defaults: Vec::new(),
         frozen_at: frozen,
         cause,
-        warnings: serde_json::from_str(r[7].as_deref().unwrap_or("[]")).unwrap_or_default(),
+        warnings,
         partial: None,
         formulas: HashMap::new(),
-    }
+    })
 }
 
 /// Records as of a transaction, in bulk: from their projection rows when `schema` says how to
@@ -364,7 +398,7 @@ pub fn load_with(
             None => format!("SELECT {META} FROM \"_typerule_records\" r WHERE r.\"id\" IN ({list}) AND +r.\"created_tx\" <= ?bigint"),
         };
         for r in conn.query(&sql, &[Sql::Int(base as i64)])? {
-            let mut rec = meta_record(&r, base);
+            let mut rec = meta_record(&r, base)?;
             let id = rec.id;
             let (last, version) = (num(&r[8]) as u64, num(&r[9]) as u64);
             // the row is the snapshot's: its formulas hold; its fields too when it reads back
@@ -450,7 +484,7 @@ pub fn load_with(
             let Some(rec) = out.get_mut(&id) else { continue };
             let tx = num(&r[0]) as u64;
             let field = renamed(renames, &rec.ent, tx, r[2].clone().unwrap_or_default());
-            let v = from_json(&serde_json::from_str(r[3].as_deref().unwrap_or("null")).unwrap_or(J::Null));
+            let v = from_json(&strict_json(r[3].as_deref(), "null", "_typerule_history", "value", r[1].as_deref().unwrap_or(""))?);
             // `history none`: the value in force, the only one there is, even when it was written
             // after the snapshot (the sequencer refuses a commit that read it and conflicts)
             let tx = if r[4].as_deref() == Some("") {
@@ -558,26 +592,26 @@ pub fn load_renames(conn: &mut Conn) -> Result<Vec<(String, String, String, u64)
         .collect())
 }
 
-pub fn decode_row(r: &[Option<String>]) -> LedgerRow {
-    let cols: J = serde_json::from_str(r[5].as_deref().unwrap_or("{}")).unwrap_or(J::Null);
+pub fn decode_row(r: &[Option<String>]) -> Result<LedgerRow, String> {
+    const T: &str = "_typerule_ledger_rows";
+    let row = r[0].clone().unwrap_or_default();
+    let cols = strict_json(r[5].as_deref(), "{}", T, "cols", &row)?;
+    let Some(cols) = cols.as_object() else {
+        return Err(damaged(T, "cols", &row, "not an object"));
+    };
     let cols = cols
-        .as_object()
-        .map(|o| o.iter().map(|(k, v)| (k.clone(), from_json(v))).collect())
-        .unwrap_or_default();
-    let source =
-        from_json(&serde_json::from_str(r[4].as_deref().unwrap_or("null")).unwrap_or(J::Null));
-    LedgerRow {
+        .iter()
+        .map(|(k, v)| (k.clone(), from_json(v)))
+        .collect();
+    let source = from_json(&strict_json(r[4].as_deref(), "null", T, "source", &row)?);
+    Ok(LedgerRow {
         ledger: Rc::from(r[1].as_deref().unwrap_or("")),
         id: num(&r[0]) as u64,
         cols,
         source: if source.is_none() { None } else { Some(source) },
-        date: chrono::NaiveDateTime::parse_from_str(
-            r[3].as_deref().unwrap_or(""),
-            "%Y-%m-%dT%H:%M:%S",
-        )
-        .unwrap_or_default(),
+        date: strict_instant(r[3].as_deref(), T, "date", &row)?,
         tx: num(&r[2]) as u64,
-    }
+    })
 }
 
 pub const ROW_COLS: &str =
@@ -1180,28 +1214,24 @@ impl Source for DbSource {
                 let mut out = Vec::new();
                 for chunk in ids.chunks(400) {
                     let r = self.conn.query(&format!("SELECT {ROW_COLS} FROM \"_typerule_ledger_rows\" WHERE \"id\" IN ({}) ORDER BY \"_typerule_ledger_rows\".\"id\"", chunk.join(", ")), &[]);
-                    out.extend(
-                        self.note(r)
-                            .unwrap_or_default()
-                            .iter()
-                            .map(|r| decode_row(r)),
-                    );
+                    let rows = self.note(r).unwrap_or_default();
+                    let decoded: Result<Vec<_>, _> = rows.iter().map(|r| decode_row(r)).collect();
+                    out.extend(self.note(decoded).unwrap_or_default());
                 }
                 return out;
             }
         }
         let r =
             self.conn.query(&format!("SELECT {ROW_COLS} FROM \"_typerule_ledger_rows\" WHERE \"ledger\" = ?text AND \"tx\" <= ?bigint ORDER BY \"_typerule_ledger_rows\".\"id\""), &[Sql::Text(ledger.into()), Sql::Int(base)]);
-        self.note(r)
-            .unwrap_or_default()
-            .iter()
-            .map(|r| decode_row(r))
-            .collect()
+        let rows = self.note(r).unwrap_or_default();
+        let decoded: Result<Vec<_>, _> = rows.iter().map(|r| decode_row(r)).collect();
+        self.note(decoded).unwrap_or_default()
     }
 
     fn row(&mut self, id: Id) -> Option<LedgerRow> {
         let r = self.conn.query(&format!("SELECT {ROW_COLS} FROM \"_typerule_ledger_rows\" WHERE \"id\" = ?bigint AND \"tx\" <= ?bigint"), &[Sql::Int(id as i64), Sql::Int(self.base as i64)]);
-        self.note(r)?.first().map(|r| decode_row(r))
+        let row = self.note(r)?.first().map(|r| decode_row(r))?;
+        self.note(row)
     }
 
     fn postings(&mut self, record: Id) -> HashMap<String, Vec<HashMap<String, V>>> {
@@ -1290,9 +1320,14 @@ impl Source for DbSource {
             return Err("no SQL here".into());
         }
         let d = self.conn.dialect();
+        // a query SQL cannot express: the interpreter answers it (no error)
         let plan = crate::sqlq::plan(d, &self.schema, r)?;
         self.queries += 1;
-        plan.run_counted(&mut self.conn, r)
+        // a query SQL can express that fails when it runs (an error of the database, a limit
+        // of the job): an error of the job, never a silent fallback to reading every row
+        plan.run_counted(&mut self.conn, r).inspect_err(|e| {
+            self.error.get_or_insert_with(|| e.clone());
+        })
     }
 
     fn search(

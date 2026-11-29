@@ -718,6 +718,7 @@ impl<'m> Interp<'m> {
         let Some(t) = self.store.trashed(id) else {
             return fail(format!("{rec} is not in the trash"));
         };
+        // first: may the user ever restore one? (no `delete` rule on the entity at all)
         self.check_permission("delete", &t.ent, None, None)?;
         for (rid, re, vals, at, by) in &t.records {
             if self.store.exists(*rid, None) {
@@ -733,6 +734,10 @@ impl<'m> Interp<'m> {
             ent: t.ent.clone(),
             id,
         };
+        // then on the record itself, with the values it comes back with: a `delete … where`
+        // allows restoring only the records it would allow deleting (the transaction is
+        // undone when it does not)
+        self.check_permission("delete", &t.ent, None, Some(&target))?;
         for (r, f) in &t.refs {
             if !self.store.exists(*r, None) {
                 continue;

@@ -56,7 +56,7 @@ compares each move's product with the record's own `product`.
 | Operator | Meaning |
 |---|---|
 | `+ - * /` | arithmetic, with currencies and units: see [Types](/reference/types#arithmetic) |
-| `== !=` | equality; quantities are compared after conversion (`1 kg == 1000 g`) |
+| `== !=` | equality; quantities are compared after conversion (`1 kg == 1000 g`); the same operands as `<` (below) |
 | `< <= > >=` | order of numbers, amounts (same currency), quantities, prices, dates, durations, text, tuples (element by element) |
 | `and`, `or` | short-circuit logic |
 | `not a` | negation |
@@ -68,6 +68,14 @@ compares each move's product with the record's own `product`.
 | `a .. b` | an inclusive range; for whole numbers, the list `[a, …, b]` (`1..3` is `[1, 2, 3]`) |
 | `x ?? y` | `x`, or `y` when `x` is `none` |
 | `x?.name` | `none` when `x` is `none`, else `x.name` |
+
+Equality and ordering agree: an amount, quantity or price compared with a plain number other
+than `0` is an error for `==` as for `<` (`cannot compare Money<EUR> and Int`), and a `Date`
+compared with a `DateTime` compares the day of the instant in the project's zone, for `==` as
+for `<` (`2026-01-01 == 2026-01-01 10:00` is true). Operands that do not combine are compile
+errors: `"a" == 3` (`cannot compare Text and Int`), `state == High` with a variant of another
+enum (`` `High` is not a value of … ``). Arithmetic and ordering need both values: on an
+optional value they are an error ([Types](/reference/types#optional-values)).
 
 ```typerule
 reconcilable: Bool default type in {Receivable, Payable}
@@ -100,6 +108,11 @@ payment_state: enum(NotApplicable, Paid, Partial, NotPaid) = when:
 ```
 
 In a `when:` arm, `ready => Done` reads `ready` as a condition (a field), not as a lambda.
+
+The branches of `a if c else b`, the arms of `when:` and `match`, and the two sides of `??`
+must have the same type: `1.00 EUR if c else 1.00 USD` and `q ?? "n/a"` (with `q` a
+quantity) are errors, `` the branches have different types, … ``. `none` on one side makes
+the result optional.
 
 ### `match`
 
@@ -153,8 +166,8 @@ expect add(2, 3) == 5
 | Set | `{Receivable, Payable}` |
 | Tuple | `(1, "a")` |
 | Named tuple | `(due: date, amount: total)`; fields read with `.due` |
-| Index | `items[0]` (from 0; `none` past the end) |
-| Positional and named arguments | `exchange_rate(USD, EUR, on=today())` |
+| Index | `items[0]` (from 0); an index past the end, or negative, is an error: `index 3 out of range: the collection has 3 elements` |
+| Positional and named arguments | `exchange_rate(USD, EUR, on=today())`; the number, names and types of the arguments are checked: `` `half` takes 1 argument, not 2 ``, `` `tax` has no argument `amont` ``, `` cannot store Text in the argument `x` of `half` of type Int `` |
 | Record construction | `Customer(name="Anna")`: see [Entities](/reference/entities#creating-records) |
 
 ## Statements
@@ -170,8 +183,8 @@ changes, and in multi-line formulas (only `let` there).
 | `record.field += expr` · `-=` | add to or subtract from a field |
 | `if cond:` … `else:` … | conditional; for more branches, nest an `if` inside the `else:` block |
 | `if let v = optional:` … `else:` … | runs the block with `v` when the value is not `none` |
-| `for x in coll:` | loop; `for a, b in pairs:` takes tuples apart |
-| `return expr` | returns from a function or an action |
+| `for x in coll:` | loop; `for a, b in pairs:` takes tuples apart; over a value that is not a collection (`none` included) it fails: `` for: `items` is none, not a collection `` |
+| `return expr` | returns from a function or an action; a function with a return type must return on every path (`` `f` does not return a value on every path ``) |
 | `require cond, "message"` | fails with the message when `cond` is false; without a message: `requirement failed: <cond>` |
 | `fail expr` | fails with the text of the value; `fail` is also an expression: `x ?? fail "missing"` |
 | `emit Event(…)` | queues an event; see [Flows and actions](/reference/flows-and-actions#events) |
@@ -182,7 +195,7 @@ changes, and in multi-line formulas (only `let` there).
 A failure (`fail`, `require`, a violated rule) undoes the whole transaction.
 
 ```typerule
-fn sign(x: Int) -> Text:
+fn sign_of(x: Int) -> Text:
     if x > 0:
         return "+"
     else if x < 0:
@@ -215,7 +228,7 @@ entity implementing a trait).
 | `.where(x => cond)` | the elements that satisfy `cond` | keeps a set a set |
 | `.map(x => v)` | a list of the values | |
 | `.flat_map(x => coll)` | a list: the collections concatenated | single values are kept, `none` is dropped |
-| `.sum()` · `.sum(x => v)` | the sum of the values | `0` for an empty collection (for amounts, quantities and prices, the zero of their type: `0.00 EUR`, `0 pcs`); `none` values are skipped; currencies and units must agree ([Types](/reference/types#sums-over-records)) |
+| `.sum()` · `.sum(x => v)` | the sum of the values | `0` for an empty collection (for amounts, quantities and prices, the zero of their type: `0.00 EUR`, `0 pcs`); a `none` value is an error, in memory as on the database: give a default (`sum(i => i.price ?? 0.00 EUR)`) or leave it out with `where`; currencies and units must agree ([Types](/reference/types#sums-over-records)) |
 | `.count()` · `.count(x => cond)` | how many (that satisfy `cond`) | `Int` |
 | `.any()` · `.any(x => cond)` | at least one element (that satisfies `cond`) | |
 | `.all(x => cond)` | every element satisfies `cond` | true when empty |
@@ -225,12 +238,12 @@ entity implementing a trait).
 | `.first()` · `.last()` | the first or last element, or `none` | optional |
 | `.first(x => cond)` · `.last(x => cond)` | the first or last element that satisfies `cond`, or `none` | optional |
 | `.first(n)` · `.last(n)` | a list of the first or last `n` elements | `n` a whole number; over an entity (after `where` and `sort_by`) one page of SQL |
-| `.contains(x)` | `x` is an element | |
+| `.contains(x)` | `x` is an element | the same equality as `in`: `[1 kg].contains(1000 g)` is true |
 | `.distinct()` | the elements without duplicates, in order | a list |
 | `.sort_by(x => key)` | the elements in ascending order of `key` | stable; a tuple key sorts by several keys; negate a number for descending order |
 | `.last_by(x => key)` | the element with the greatest `key`, or `none` | |
 | `.max(x => v)` · `.min(x => v)` · `.max()` · `.min()` | the greatest or smallest **value** `v`, or `none` | returns the value, not the element; `none` values are skipped |
-| `.avg(x => v)` · `.avg()` | the mean of the values | `none` values are skipped; `none` when there is no value; whole numbers give a `Decimal`; amounts and quantities as for `sum` |
+| `.avg(x => v)` · `.avg()` | the mean of the values | a `none` value is an error, as for `sum`; `none` for an empty collection; whole numbers give a `Decimal`; amounts and quantities as for `sum` |
 | `.group_by(x => key)` · `.group_by(x => key, x => key2)` | a list of groups `(key, items)` or `(key, key2, items)` | in order of first appearance; read with `g.key`, `g.key2`, `g.items`; [below](#group-by) |
 | `.allocate(total, by=x => w)` | a list of `(item, share)` tuples | see [below](#allocate) |
 | `.is_contiguous()` | whole numbers with no gaps and no duplicates | |
@@ -288,12 +301,15 @@ interpreter groups every row, as before.
 `coll.allocate(total, by=x => weight)` splits an amount over the elements, proportionally to
 the weights, so that the shares add up to `total` exactly, to the smallest unit of the
 currency. The remainders go, one cent at a time, to the elements with the largest
-remainders, and among equal remainders to the first. Weights are numbers (use `.raw` for
-amounts and quantities); without `by`, or when all weights are zero, the split is equal. The
-result is a list of `(item, share)` tuples, in the order of the elements.
+remainders, and among equal remainders to the first. Weights are amounts, quantities or
+numbers (the number of an amount or quantity is its weight); without `by`, the split is
+equal. When all the weights are zero, the shares are zero if the total is zero, and the
+call fails otherwise (`allocate: cannot split 4.00 EUR by weights that are all zero`): it
+never splits equally on its own. The result is a list of `(item, share)` tuples, in the
+order of the elements.
 
 ```typerule
-let shares = items.allocate(10.00 EUR, by=i => i.qty.raw)    # weights 1, 2, 3
+let shares = items.allocate(10.00 EUR, by=i => i.qty)        # weights 1, 2, 3
 expect shares.map(s => s.share) == [1.67 EUR, 3.33 EUR, 5.00 EUR]
 expect items.allocate(0.10 EUR).map(s => s.share) == [0.04 EUR, 0.03 EUR, 0.03 EUR]
 ```
@@ -336,8 +352,9 @@ tree = {self} + self.closure(l => l.children)
 
 | Method or field | Applies to | Result |
 |---|---|---|
-| `.round()` | `Money`, `Price`, `Qty`, `Decimal`, `Percent` | rounded: see [Types](/reference/types#rounding-and-exact) (a `Percent` to 2 decimals of the percentage) |
-| `.round(step=0.05)` | `Money` | rounded to a multiple of `step` |
+| `.round()` | `Money`, `Price`, `Qty`, `Decimal`, `Percent` | rounded: see [Types](/reference/types#rounding-and-exact) (a `Decimal` to 2 decimals, a `Percent` to 2 decimals of the percentage) |
+| `.round(n)` | `Decimal`, `Percent` | rounded half-even to `n` decimals (0 to 28): `1.23456.round(3)` is `1.235`; a `Percent` to `n` decimals of the percentage: `12.345%.round(1)` is `12.3%` |
+| `.round(step=0.05)` | `Money` | rounded to a multiple of `step`, which must be positive |
 | `.round_up()` | `Qty` | rounded upwards to the unit's precision |
 | `.abs()` | `Money`, `Price`, `Qty`, numbers | the absolute value |
 | `.to(unit)` | `Qty`, `Price`, `Duration` | converted ([Types](/reference/types#conversions)) |

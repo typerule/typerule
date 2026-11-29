@@ -129,7 +129,7 @@ entity Transfer is Document:
     partner: Partner? required when kind is not Internal
     origin: Document?
     scheduled: DateTime default now()
-    moves: [StockMove]
+    moves: [StockMove] via transfer
     prefix: Text = match kind:
         Receipt  => "IN"
         Delivery => "OUT"

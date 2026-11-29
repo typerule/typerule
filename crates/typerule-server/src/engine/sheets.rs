@@ -551,12 +551,14 @@ pub enum Out {
     Err { code: &'static str, msg: String },
 }
 
-fn error_code(msg: &str) -> &'static str {
-    if msg.contains("is hidden from you") {
+/// The code of a cell's error, from the kind of the failure (a permission refused, the job's
+/// time limit hit) and never from words a program could write in its own `fail`.
+fn error_code(msg: &str, denied: bool, timeout: bool) -> &'static str {
+    if denied && msg.contains("is hidden from you") {
         "#HIDDEN"
-    } else if msg.contains("you may not read") || msg.contains("permission denied") {
+    } else if denied {
         "#NOACCESS"
-    } else if msg.starts_with("timeout") {
+    } else if timeout {
         "#TIMEOUT"
     } else {
         "#ERROR"
@@ -1277,9 +1279,11 @@ impl Engine {
         let out = match i.eval(e, ctx) {
             Ok(v) => Out::Ok(v),
             Err(f) => {
+                let denied = f.is_denied();
+                let timeout = i.timed_out();
                 let msg = typerule_api::json::describe(f);
                 Out::Err {
-                    code: error_code(&msg),
+                    code: error_code(&msg, denied, timeout),
                     msg,
                 }
             }

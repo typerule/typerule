@@ -97,6 +97,9 @@ struct Checker<'m> {
     in_formula: bool,
     in_fstring: usize,
     narrowed: Vec<String>,
+    /// The next `match`/`if`/`when` is a statement: its branches give no value, so they
+    /// need not be of one type.
+    discard_next: bool,
     fn_ret: Option<T>,
     group_key: Option<T>,
     fixture_scopes: HashMap<String, HashMap<String, Local>>,
@@ -164,6 +167,7 @@ impl<'m> Checker<'m> {
             in_formula: false,
             in_fstring: 0,
             narrowed: Vec::new(),
+            discard_next: false,
             fn_ret: None,
             group_key: None,
             fixture_scopes: HashMap::new(),
@@ -295,6 +299,17 @@ impl<'m> Checker<'m> {
         for f in &m.fns {
             self.entity = None;
             self.context = format!("fn {}", f.name);
+            // a function of the program named as one of the language would replace it
+            // everywhere, the calls of the standard library included
+            if !f.builtin && RESERVED_FNS.contains(&f.name.as_str()) {
+                self.error(
+                    f.span,
+                    format!(
+                        "`{}` is a builtin function of the language: give this function another name",
+                        f.name
+                    ),
+                );
+            }
             self.check_fn(f);
         }
         for c in &m.consts {
@@ -469,7 +484,95 @@ impl<'m> Checker<'m> {
         self.pop();
     }
 
+    /// The members an entity gets from its traits must come from one trait each, and a
+    /// collection without `via` must have one field of the other entity to be the inverse of.
+    fn check_relations_and_traits(&mut self, e: &'m Entity) {
+        // trait name → the members it defines itself
+        let mut owner: HashMap<&str, &str> = HashMap::new();
+        let mut queue: std::collections::VecDeque<&str> =
+            e.traits.iter().map(String::as_str).collect();
+        let mut seen: Vec<&str> = Vec::new();
+        let own: HashSet<&str> = e
+            .fields
+            .iter()
+            .filter(|f| !f.default_override)
+            .map(|f| f.name.as_str())
+            .collect();
+        while let Some(t) = queue.pop_front() {
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            let Some(te) = self.m.entity(t) else { continue };
+            for f in te.fields.iter().filter(|f| !f.default_override) {
+                match owner.get(f.name.as_str()) {
+                    Some(first) if *first != te.name.as_str() && !own.contains(f.name.as_str()) => {
+                        self.error(
+                            e.span,
+                            format!(
+                                "`{}` is defined by both {first} and {}, the traits of {}: rename one, or define `{}` in {} itself",
+                                f.name, te.name, e.name, f.name, e.name
+                            ),
+                        );
+                    }
+                    Some(_) => {}
+                    None => {
+                        owner.insert(f.name.as_str(), te.name.as_str());
+                    }
+                }
+            }
+            queue.extend(te.traits.iter().map(String::as_str));
+        }
+        for f in &e.fields {
+            if f.via.is_some() || f.through.is_some() || f.formula.is_some() {
+                continue;
+            }
+            let Some(Ty::List(inner)) = &f.ty else {
+                continue;
+            };
+            let Ty::Path { segments, .. } = inner.as_ref() else {
+                continue;
+            };
+            if segments.len() != 1 {
+                continue;
+            }
+            let Some(child) = self.m.entity(&segments[0]) else {
+                continue;
+            };
+            let candidates: Vec<&str> = child
+                .fields
+                .iter()
+                .filter(|cf| {
+                    matches!(cf.ty.as_ref().map(|t| match t {
+                        Ty::Optional(i) => i.as_ref(),
+                        other => other,
+                    }), Some(Ty::Path { segments, .. })
+                        if segments.len() == 1
+                            && (segments[0] == e.name || e.traits.contains(&segments[0])))
+                })
+                .map(|cf| cf.name.as_str())
+                .collect();
+            if candidates.len() > 1 {
+                self.error(
+                    f.span,
+                    format!(
+                        "`{}.{}` is ambiguous: {} refers to {} in {}; say which one with `via`, as in `{}: [{}] via {}`",
+                        e.name,
+                        f.name,
+                        child.name,
+                        e.name,
+                        candidates.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" and "),
+                        f.name,
+                        child.name,
+                        candidates[0]
+                    ),
+                );
+            }
+        }
+    }
+
     fn check_entity(&mut self, e: &'m Entity) {
+        self.check_relations_and_traits(e);
         self.check_record_format(e);
         self.entity = Some(e);
         let self_root = vec!["self".to_string()];
@@ -666,6 +769,12 @@ impl<'m> Checker<'m> {
         self.push();
         self.bind_params(&f.params);
         self.fn_ret = f.ret.as_ref().map(|t| self.decl_ty(t, &["self".into()]));
+        if f.ret.is_some() && !always_returns(body) {
+            self.error(
+                f.span,
+                format!("`{}` does not return a value on every path: end each one with `return` (or `fail`)", f.name),
+            );
+        }
         self.stmts(body);
         self.fn_ret = None;
         self.pop();
@@ -760,6 +869,7 @@ impl<'m> Checker<'m> {
                     "DateTime" => T::DateTime,
                     "Duration" => T::Duration,
                     "DateRange" => T::DateRange,
+                    "YearMonth" => T::YearMonth,
                     "Role" => T::Role,
                     "Money" => T::Money {
                         cur: unit(self, 0),
@@ -853,6 +963,32 @@ impl<'m> Checker<'m> {
     fn assign(&mut self, target: &T, value: &T, span: Span, what: &str) {
         let target_inner = target.unopt();
         let value_inner = value.unopt();
+        let art = if what.starts_with("the ") { "" } else { "a " };
+        // a value that may be missing, where one is required
+        if !matches!(target, T::Opt(_) | T::Unknown | T::None) {
+            match value {
+                T::None => {
+                    self.error(
+                        span,
+                        format!(
+                            "cannot store none in {art}{what} of type {target}: it is required"
+                        ),
+                    );
+                    return;
+                }
+                // a default that may be missing gives no default, and a field written with a
+                // missing value is reported as required when the transaction commits
+                T::Opt(_) if what == "default" || what == "field" => {}
+                T::Opt(_) if !matches!(target_inner, T::Coll { .. }) => {
+                    self.error(
+                        span,
+                        format!("{value} may be none, and {art}{what} of type {target} is required: give a default with `??`, or check it is not none first"),
+                    );
+                    return;
+                }
+                _ => {}
+            }
+        }
         match (target_inner, value_inner) {
             (
                 T::Money {
@@ -869,13 +1005,22 @@ impl<'m> Checker<'m> {
                         ),
                     );
                 }
-                if let (Unit::Const(x), Unit::Const(y)) = (a, b) {
-                    if x != y {
+                match (a, b) {
+                    (Unit::Const(x), Unit::Const(y)) => {
+                        if x != y {
+                            self.error(
+                                span,
+                                format!("cannot store {value} in {art}{what} of type {target}"),
+                            );
+                        }
+                    }
+                    (a, b) if currencies_may_differ(a, b) => {
                         self.error(
                             span,
-                            format!("cannot store {value} in a {what} of type {target}"),
+                            format!("cannot store {value} in {art}{what} of type {target}: they may be in different currencies (convert it with `convert(…, to=…)`)"),
                         );
                     }
+                    _ => {}
                 }
             }
             (T::Price { exact: false, .. }, T::Price { exact: true, .. }) => {
@@ -899,7 +1044,7 @@ impl<'m> Checker<'m> {
                 if self.units.get(a) != self.units.get(b) {
                     self.error(
                         span,
-                        format!("cannot store {value} in a {what} of type {target}"),
+                        format!("cannot store {value} in {art}{what} of type {target}"),
                     );
                 }
             }
@@ -913,18 +1058,88 @@ impl<'m> Checker<'m> {
                     self.error(span, format!("`{v}` is not a value of {name}"));
                 }
             }
+            (T::Enum { name: x, .. }, T::Enum { name: y, .. }) if x != y => {
+                self.error(
+                    span,
+                    format!("cannot store {value} in {art}{what} of type {target}"),
+                );
+            }
+            (T::Coll { elem: te, .. }, T::Coll { elem: ve, .. }) => {
+                if let (T::Ent(x), T::Ent(y)) = (te.unopt(), ve.unopt()) {
+                    if x != y && !self.compatible_entities(x, y) {
+                        self.error(span, format!("expected {target}, found {value}"));
+                    }
+                }
+            }
+            // a number where an amount or a duration is expected: only 0 has no unit
+            (T::Money { .. } | T::Qty { .. } | T::Price { .. } | T::Duration, T::Zero) => {}
+            (T::Num(_), T::Zero) => {}
             // different kinds of value: an amount where a quantity is expected, text for a date…
             (t, v) => {
-                if let (Some(a), Some(b)) = (kind_of(t), kind_of(v)) {
-                    if a != b {
+                if let (Some(k1), Some(k2)) = (kind_of(t), kind_of(v)) {
+                    if k1 != k2 {
                         self.error(
                             span,
-                            format!("cannot store {value} in a {what} of type {target}"),
+                            format!("cannot store {value} in {art}{what} of type {target}"),
                         );
                     }
                 }
             }
         }
+    }
+
+    /// The type of two branches (`a if c else b`, the arms of a match, `x ?? y`): they must be
+    /// of the same type, else the result would be typed as the first and checked as it.
+    fn unify_at(&mut self, a: T, b: T, span: Span) -> T {
+        let (x, y) = (a.unopt(), b.unopt());
+        let clash = match (x, y) {
+            (T::Unknown, _) | (_, T::Unknown) | (T::None, _) | (_, T::None) => false,
+            (T::Zero, o) | (o, T::Zero) => !matches!(
+                o,
+                T::Num(_) | T::Money { .. } | T::Qty { .. } | T::Price { .. } | T::Duration
+            ),
+            (T::Money { cur: p, .. }, T::Money { cur: q, .. })
+            | (T::Price { cur: p, .. }, T::Price { cur: q, .. }) => currencies_may_differ(p, q),
+            (T::Qty { unit: p, .. }, T::Qty { unit: q, .. }) => !self.same_unit(p, q, false),
+            (T::Ent(p), T::Ent(q)) => {
+                p != q && !self.compatible_entities(p, q) && self.common_trait(p, q).is_none()
+            }
+            (T::Enum { name: p, .. }, T::Enum { name: q, .. }) => p != q,
+            (T::Variant(v), T::Enum { variants, .. })
+            | (T::Enum { variants, .. }, T::Variant(v)) => !variants.contains(v),
+            (T::Variant(_), T::Variant(_)) => false,
+            (p, q) => matches!((kind_of(p), kind_of(q)), (Some(k1), Some(k2)) if k1 != k2),
+        };
+        if clash {
+            self.error(
+                span,
+                format!(
+                    "the branches have different types, {a} and {b}: they must be of the same type"
+                ),
+            );
+            return T::Unknown;
+        }
+        // two entities of the same trait: the trait
+        if let (T::Ent(p), T::Ent(q)) = (a.unopt(), b.unopt()) {
+            if p != q && !self.compatible_entities(p, q) {
+                if let Some(t) = self.common_trait(p, q) {
+                    let t = T::Ent(t);
+                    return if matches!(a, T::Opt(_)) || matches!(b, T::Opt(_)) {
+                        T::opt(t)
+                    } else {
+                        t
+                    };
+                }
+            }
+        }
+        unify(a, b)
+    }
+
+    /// The first trait two entities share, in the order the first declares them.
+    fn common_trait(&self, a: &str, b: &str) -> Option<String> {
+        let ea = self.m.entity(a)?;
+        let eb = self.m.entity(b)?;
+        ea.traits.iter().find(|t| self.m.implements(eb, t)).cloned()
     }
 
     fn compatible_entities(&self, target: &str, value: &str) -> bool {
@@ -1057,7 +1272,15 @@ impl<'m> Checker<'m> {
             StmtKind::Erase { target, reason } => self.check_erase(target, reason, s.span),
             StmtKind::Delete(target) => self.check_delete(target, false),
             StmtKind::Restore(target) => self.check_delete(target, true),
-            StmtKind::Fail(e) | StmtKind::Expect(e) | StmtKind::Clock(e) | StmtKind::Expr(e) => {
+            StmtKind::Expr(e) => {
+                self.discard_next = matches!(
+                    e.kind,
+                    ExprKind::Match { .. } | ExprKind::If { .. } | ExprKind::When(_)
+                );
+                self.infer(e);
+                self.discard_next = false;
+            }
+            StmtKind::Fail(e) | StmtKind::Expect(e) | StmtKind::Clock(e) => {
                 self.infer(e);
             }
             StmtKind::Emit(e) => {
@@ -1154,7 +1377,27 @@ impl<'m> Checker<'m> {
             StmtKind::As { body, .. } => self.stmts(body),
             StmtKind::Assign { target, value, .. } => {
                 let vt = self.infer(value);
+                // the target as declared: a test on it does not make it required
+                let saved = std::mem::take(&mut self.narrowed);
                 let tt = self.infer(target);
+                self.narrowed = saved;
+                // what a test proved about the target holds no more after it is assigned
+                if let Some(p) = self.path(target) {
+                    let p = path_str(&p);
+                    let prefix = format!("{p}.");
+                    self.narrowed.retain(|n| n != &p && !n.starts_with(&prefix));
+                }
+                if matches!(vt, T::None) && !matches!(tt, T::Opt(_) | T::Unknown | T::None) {
+                    let name = match &target.kind {
+                        ExprKind::Field { name, .. } | ExprKind::Name(name) => name.clone(),
+                        _ => print::expr(target),
+                    };
+                    self.error(
+                        value.span,
+                        format!("`{name}` is required: it cannot be none"),
+                    );
+                    return;
+                }
                 if let ExprKind::Field { base, name, .. } = &target.kind {
                     let bt = self.type_only(base);
                     if let T::Ent(en) = bt.unopt() {
@@ -1256,6 +1499,12 @@ impl<'m> Checker<'m> {
             } if !is_none(rhs) => {
                 // `x?.kind is Kit` → x is not none
                 let mut out = Vec::new();
+                // `x.state is Shipped`: a fact on the value, for the fields `required when` it
+                if let (Some(p), ExprKind::Name(v)) = (self.path(lhs), &rhs.kind) {
+                    if v.chars().next().is_some_and(char::is_uppercase) {
+                        out.push(format!("{}=={v}", path_str(&p)));
+                    }
+                }
                 let mut cur = lhs.as_ref();
                 while let ExprKind::Field { base, optional, .. } = &cur.kind {
                     if *optional {
@@ -1426,7 +1675,42 @@ impl<'m> Checker<'m> {
         t
     }
 
+    /// The type of an expression where the tests around it hold: after `if x != none:`, `x`
+    /// is not optional any more.
     fn infer(&mut self, e: &Expr) -> T {
+        let t = self.infer_raw(e);
+        // a field of the record itself, `required when` a condition the tests prove
+        if let (T::Opt(inner), ExprKind::Name(n)) = (&t, &e.kind) {
+            if self.local(n).is_none() {
+                if let Some(en) = self.entity {
+                    let base = T::Ent(en.name.clone());
+                    let root = self.normalize(vec!["self".to_string()]);
+                    if self.required_by_facts(&base, Some(&root), n) {
+                        return (**inner).clone();
+                    }
+                }
+            }
+        }
+        if let T::Opt(inner) = &t {
+            if matches!(
+                e.kind,
+                ExprKind::Name(_)
+                    | ExprKind::Field {
+                        optional: false,
+                        ..
+                    }
+                    | ExprKind::SelfRef
+            ) && self
+                .path(e)
+                .is_some_and(|p| self.narrowed.contains(&path_str(&p)))
+            {
+                return (**inner).clone();
+            }
+        }
+        t
+    }
+
+    fn infer_raw(&mut self, e: &Expr) -> T {
         match &e.kind {
             ExprKind::Lit(l) => match l {
                 Lit::Number(n) if n == "0" => T::Zero,
@@ -1508,6 +1792,7 @@ impl<'m> Checker<'m> {
                 then,
                 otherwise,
             } => {
+                let discarded = std::mem::take(&mut self.discard_next);
                 self.infer(cond);
                 let n = self.narrowed.len();
                 let ft = self.facts_true(cond);
@@ -1518,7 +1803,11 @@ impl<'m> Checker<'m> {
                 self.narrowed.extend(ff);
                 let b = self.infer(otherwise);
                 self.narrowed.truncate(n);
-                unify(a, b)
+                if discarded {
+                    unify(a, b)
+                } else {
+                    self.unify_at(a, b, e.span)
+                }
             }
             ExprKind::Lambda { params, body } => {
                 self.push();
@@ -1571,13 +1860,18 @@ impl<'m> Checker<'m> {
                 }
             }
             ExprKind::When(arms) => {
+                let discarded = std::mem::take(&mut self.discard_next);
                 let mut out = T::Unknown;
                 for (c, v) in arms {
                     if let Some(c) = c {
                         self.infer(c);
                     }
                     let t = self.infer(v);
-                    out = unify(out, t);
+                    out = if discarded {
+                        unify(out, t)
+                    } else {
+                        self.unify_at(out, t, v.span)
+                    };
                 }
                 out
             }
@@ -1676,7 +1970,7 @@ impl<'m> Checker<'m> {
                 return T::Unknown;
             }
             match n {
-                "id" => return T::text(),
+                "id" => return T::Num(Num::Int),
                 "created_at" | "updated_at" => return T::DateTime,
                 "created_by" | "updated_by" => return T::Ent("User".into()),
                 "version" => return T::Num(Num::Int),
@@ -1763,10 +2057,8 @@ impl<'m> Checker<'m> {
             T::Unknown
         };
         let mut t = self.rebase(local, receiver.as_deref(), company.as_deref());
-        // a `T? required when …` field is read as T: the interpreter enforces it
-        if f.required_when.is_some() {
-            t = t.unopt().clone();
-        }
+        // a `T? required when …` field stays optional: it is required only in some states,
+        // and a read must say what it does when the value is missing (`??`, `if let`)
         // collections of children carry the fact `child.<back-ref> == receiver`
         if let T::Coll { elem, set, .. } = &t {
             if let (T::Ent(child), Some(rp)) = (elem.as_ref(), &receiver) {
@@ -2830,12 +3122,81 @@ impl<'m> Checker<'m> {
         }
         self.record_access(&inner, name, span);
         self.retention_access(&inner, name, span);
+        let required = self.required_by_facts(&inner, bpath.as_deref(), name);
         let t = self.member(&inner, bpath, name, span);
+        let t = if required && !optional {
+            t.unopt().clone()
+        } else {
+            t
+        };
         if optional && !matches!(t, T::Opt(_)) && was_opt {
             T::opt(t)
         } else {
             t
         }
+    }
+
+    /// A field `required when <condition>` whose condition the tests around prove: after
+    /// `o.state is Shipped`, `o.shipped_at` (`required when state in {Shipped, Completed}`)
+    /// is there.
+    fn required_by_facts(&self, base: &T, bpath: Option<&[String]>, name: &str) -> bool {
+        let (T::Ent(en), Some(bp)) = (base, bpath) else {
+            return false;
+        };
+        let Some(f) = self.m.entity(en).and_then(|e| self.m.find_field(e, name)) else {
+            return false;
+        };
+        let Some(cond) = &f.required_when else {
+            return false;
+        };
+        let prefix = path_str(bp);
+        let value_of = |field: &str| -> Option<String> {
+            let key = format!("{prefix}.{field}==");
+            self.narrowed
+                .iter()
+                .rev()
+                .find_map(|n| n.strip_prefix(key.as_str()).map(str::to_string))
+        };
+        fn holds(e: &Expr, value_of: &dyn Fn(&str) -> Option<String>) -> bool {
+            let field = |x: &Expr| match &x.kind {
+                ExprKind::Name(n) => Some(n.clone()),
+                ExprKind::Field { base, name, .. } if matches!(base.kind, ExprKind::SelfRef) => {
+                    Some(name.clone())
+                }
+                _ => None,
+            };
+            let variants = |x: &Expr| -> Vec<String> {
+                match &x.kind {
+                    ExprKind::Name(n) => vec![n.clone()],
+                    ExprKind::Set(items) => items
+                        .iter()
+                        .filter_map(|i| match &i.kind {
+                            ExprKind::Name(n) => Some(n.clone()),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                }
+            };
+            match &e.kind {
+                ExprKind::Binary { op, lhs, rhs } => match op {
+                    BinOp::And => holds(lhs, value_of) && holds(rhs, value_of),
+                    BinOp::Or => holds(lhs, value_of) || holds(rhs, value_of),
+                    BinOp::Is | BinOp::Eq | BinOp::In => field(lhs)
+                        .and_then(|f| value_of(&f))
+                        .is_some_and(|v| variants(rhs).contains(&v)),
+                    BinOp::IsNot | BinOp::Ne | BinOp::NotIn => {
+                        field(lhs).and_then(|f| value_of(&f)).is_some_and(|v| {
+                            let vs = variants(rhs);
+                            !vs.is_empty() && !vs.contains(&v)
+                        })
+                    }
+                    _ => false,
+                },
+                _ => false,
+            }
+        }
+        holds(cond, &value_of)
     }
 
     fn member(&mut self, base: &T, bpath: Option<Vec<String>>, name: &str, span: Span) -> T {
@@ -2854,7 +3215,7 @@ impl<'m> Checker<'m> {
                         };
                     }
                     match name {
-                        "id" => return T::text(),
+                        "id" => return T::Num(Num::Int),
                         "created_at" | "updated_at" => return T::DateTime,
                         "created_by" | "updated_by" => return T::Ent("User".into()),
                         "version" => return T::Num(Num::Int),
@@ -2948,7 +3309,7 @@ impl<'m> Checker<'m> {
         let rt = self.infer(rhs);
         self.narrowed.truncate(n);
         match op {
-            BinOp::Coalesce => unify(lt.unopt().clone(), rt),
+            BinOp::Coalesce => self.unify_at(lt.unopt().clone(), rt, span),
             BinOp::And | BinOp::Or | BinOp::Implies | BinOp::In | BinOp::NotIn => T::Bool,
             BinOp::Is | BinOp::IsNot => {
                 if let (T::Enum { name, variants }, T::Variant(v)) = (lt.unopt(), &rt) {
@@ -2972,12 +3333,40 @@ impl<'m> Checker<'m> {
                     x == y || self.units.get(x).is_some() && self.units.get(x) == self.units.get(y)
                 }
             }
+            // currencies never convert by themselves: one read from the data may be another
+            _ if money => !currencies_may_differ(a, b),
+            // units of the data convert when they are of the same kind, at run time
             _ => true,
+        }
+    }
+
+    /// The error for two amounts whose currencies may differ.
+    fn currency_error(&mut self, span: Span, verb: &str, l: &T, r: &T, a: &Unit, b: &Unit) {
+        let and = if verb == "divide" { "by" } else { "and" };
+        if matches!((a, b), (Unit::Const(_), Unit::Const(_))) {
+            self.error(span, format!("cannot {verb} {l} {and} {r}"));
+        } else {
+            self.error(
+                span,
+                format!("cannot {verb} {l} {and} {r}: they may be in different currencies (convert one with `convert(…, to=…)`)"),
+            );
         }
     }
 
     fn binary_types(&mut self, op: BinOp, lt: T, rt: T, span: Span) -> T {
         use BinOp::*;
+        // arithmetic and ordering need both values: a missing one is not zero
+        if matches!(op, Add | Sub | Mul | Div | Lt | Le | Gt | Ge) && self.in_fstring == 0 {
+            for t in [&lt, &rt] {
+                if matches!(t, T::Opt(_)) {
+                    self.error(
+                        span,
+                        format!("{t} may be none: give a default with `??`, or check it is not none first"),
+                    );
+                    return T::Unknown;
+                }
+            }
+        }
         let (l, r) = (lt.unopt().clone(), rt.unopt().clone());
         let verb = match op {
             Add => "add",
@@ -2990,7 +3379,8 @@ impl<'m> Checker<'m> {
                 let out = match (&l, &r) {
                     (T::Money { cur: a, exact: ea }, T::Money { cur: b, exact: eb }) => {
                         if !self.same_unit(a, b, true) {
-                            self.error(span, format!("cannot {verb} {l} and {r}"));
+                            let (a, b) = (a.clone(), b.clone());
+                            self.currency_error(span, verb, &l, &r, &a, &b);
                         }
                         T::Money {
                             cur: a.clone(),
@@ -3006,8 +3396,18 @@ impl<'m> Checker<'m> {
                             exact: *ea || *eb,
                         }
                     }
-                    (T::Price { cur: a, .. }, T::Price { cur: b, .. }) => {
+                    (
+                        T::Price {
+                            cur: a, per: pa, ..
+                        },
+                        T::Price {
+                            cur: b, per: pb, ..
+                        },
+                    ) => {
                         if !self.same_unit(a, b, true) {
+                            let (a, b) = (a.clone(), b.clone());
+                            self.currency_error(span, verb, &l, &r, &a, &b);
+                        } else if !self.same_unit(pa, pb, false) {
                             self.error(span, format!("cannot {verb} {l} and {r}"));
                         }
                         l.clone()
@@ -3033,8 +3433,8 @@ impl<'m> Checker<'m> {
                     }),
                     (T::Num(n), T::Zero) | (T::Zero, T::Num(n)) => T::Num(n.clone()),
                     (T::Zero, T::Zero) => T::Zero,
-                    (T::Coll { .. }, _) => l.clone(),
-                    (T::Text(_), T::Text(_)) => T::text(),
+                    (T::Coll { .. }, T::Coll { .. } | T::Unknown) if op == Add => l.clone(),
+                    (T::Text(_), T::Text(_)) if op != Sub => T::text(),
                     // different kinds of measure, or a measure and a plain number
                     (
                         T::Money { .. } | T::Qty { .. } | T::Price { .. },
@@ -3044,7 +3444,42 @@ impl<'m> Checker<'m> {
                         self.error(span, format!("cannot {verb} {l} and {r}"));
                         T::Unknown
                     }
-                    _ => T::Unknown,
+                    (T::Enum { name, variants }, T::Variant(v))
+                    | (T::Variant(v), T::Enum { name, variants })
+                        if matches!(op, Eq | Ne) =>
+                    {
+                        if !variants.contains(v) {
+                            self.error(span, format!("`{v}` is not a value of {name}"));
+                        }
+                        T::Bool
+                    }
+                    (a, b) if matches!(op, Lt | Le | Gt | Ge) && orderable(a, b) => T::Bool,
+                    (T::Ent(a), T::Ent(b)) if matches!(op, Eq | Ne) => {
+                        if a != b && !self.compatible_entities(a, b) {
+                            self.error(span, format!("cannot {verb} {l} and {r}"));
+                        }
+                        T::Bool
+                    }
+                    (T::Enum { name: a, .. }, T::Enum { name: b, .. }) if matches!(op, Eq | Ne) => {
+                        if a != b {
+                            self.error(span, format!("cannot {verb} {l} and {r}"));
+                        }
+                        T::Bool
+                    }
+                    // an instant and a day: the day of the instant in the project's zone
+                    (T::Date, T::DateTime) | (T::DateTime, T::Date) if matches!(op, Eq | Ne) => {
+                        T::Bool
+                    }
+                    // the same kind of value is compared with `==`; two kinds never are
+                    (a, b) => {
+                        let same = matches!((kind_of(a), kind_of(b)), (Some(x), Some(y)) if x == y);
+                        let known = kind_of(a).is_some() && kind_of(b).is_some();
+                        let equality = matches!(op, Eq | Ne);
+                        if known && !(equality && same) {
+                            self.error(span, format!("cannot {verb} {l} and {r}"));
+                        }
+                        T::Unknown
+                    }
                 };
                 if cmp {
                     T::Bool
@@ -3117,12 +3552,33 @@ impl<'m> Checker<'m> {
                     self.error(span, format!("cannot multiply {l} by {r}"));
                     T::Unknown
                 }
-                _ => T::Unknown,
+                (T::Num(_) | T::Zero, T::Duration) => T::Duration,
+                (a, b) => {
+                    if kind_of(a).is_some() && kind_of(b).is_some() {
+                        self.error(span, format!("cannot multiply {l} by {r}"));
+                    }
+                    T::Unknown
+                }
             },
             Div => match (&l, &r) {
-                (T::Money { .. }, T::Money { .. })
-                | (T::Qty { .. }, T::Qty { .. })
-                | (T::Price { .. }, T::Price { .. }) => T::Num(Num::Decimal),
+                // a ratio: of the same currency, of units of the same kind
+                (T::Money { cur: a, .. }, T::Money { cur: b, .. })
+                | (T::Price { cur: a, .. }, T::Price { cur: b, .. }) => {
+                    if !self.same_unit(a, b, true) {
+                        let (a, b) = (a.clone(), b.clone());
+                        self.currency_error(span, "divide", &l, &r, &a, &b);
+                        let _ = (a, b);
+                    }
+                    T::Num(Num::Decimal)
+                }
+                (T::Qty { unit: a, .. }, T::Qty { unit: b, .. }) => {
+                    if !self.same_unit(a, b, false) {
+                        self.error(span, format!("cannot divide {l} by {r}"));
+                    }
+                    T::Num(Num::Decimal)
+                }
+                (T::Duration, T::Duration) => T::Num(Num::Decimal),
+                (T::Duration, n) if n.is_numeric() => T::Duration,
                 (T::Money { cur, .. }, T::Qty { unit, .. }) => T::Price {
                     cur: cur.clone(),
                     per: unit.clone(),
@@ -3141,8 +3597,13 @@ impl<'m> Checker<'m> {
                     unit: unit.clone(),
                     exact: true,
                 },
-                (T::Num(_), T::Num(_)) | (T::Zero, _) => T::Num(Num::Decimal),
-                _ => T::Unknown,
+                (T::Num(_), T::Num(_)) | (T::Zero, T::Num(_)) => T::Num(Num::Decimal),
+                (a, b) => {
+                    if kind_of(a).is_some() && kind_of(b).is_some() {
+                        self.error(span, format!("cannot divide {l} by {r}"));
+                    }
+                    T::Unknown
+                }
             },
             _ => T::Unknown,
         }
@@ -3151,6 +3612,7 @@ impl<'m> Checker<'m> {
     // ---- match ------------------------------------------------------------------------
 
     fn match_expr(&mut self, subject: &Expr, arms: &[Arm], span: Span) -> T {
+        let discarded = std::mem::take(&mut self.discard_next);
         let st = self.infer(subject);
         let mut covered: HashSet<String> = HashSet::new();
         let mut catch_all = false;
@@ -3179,7 +3641,11 @@ impl<'m> Checker<'m> {
             }
             let t = self.infer(&arm.body);
             self.pop();
-            out = unify(out, t);
+            out = if discarded {
+                unify(out, t)
+            } else {
+                self.unify_at(out, t, arm.body.span)
+            };
         }
         if !catch_all {
             let mut missing: Vec<String> = Vec::new();
@@ -3359,7 +3825,7 @@ impl<'m> Checker<'m> {
     fn call_name(&mut self, n: &str, args: &[Arg], span: Span) -> T {
         // local function (fn defined inside a reaction)
         if let Some(f) = self.local(n).and_then(|l| l.func.clone()) {
-            return self.call_fn(&f, args);
+            return self.call_fn_at(&f, args, span);
         }
         match n {
             // a document of a `.trp` file, rendered
@@ -3634,7 +4100,7 @@ impl<'m> Checker<'m> {
             _ => {}
         }
         if let Some(f) = self.m.function(n) {
-            return self.call_fn(f, args);
+            return self.call_fn_at(f, args, span);
         }
         if let Some(metric) = self.m.metrics.iter().find(|x| x.name == n && !x.control) {
             self.record_read("metric", n, span);
@@ -3646,7 +4112,7 @@ impl<'m> Checker<'m> {
                 builtin: false,
                 span: metric.span,
             };
-            return self.call_fn(&f, args);
+            return self.call_fn_at(&f, args, span);
         }
         if let Some(ev) = self.m.event(n) {
             let fields: Vec<String> = ev.fields.iter().map(|(f, _)| f.clone()).collect();
@@ -3674,13 +4140,14 @@ impl<'m> Checker<'m> {
         if let Some(en) = self.entity {
             if let Some(a) = en.actions.iter().find(|a| a.name == n) {
                 let ret = a.ret.clone();
-                self.args(args);
+                let ts = self.args(args);
+                self.check_args(n, &a.params, args, &ts, span);
                 return ret
                     .map(|t| self.decl_ty(&t, &["self".into()]))
                     .unwrap_or(T::Unknown);
             }
             if let Some(f) = en.methods.iter().find(|f| f.name == n) {
-                return self.call_fn(f, args);
+                return self.call_fn_at(f, args, span);
             }
         }
         self.name(n, span);
@@ -3688,8 +4155,88 @@ impl<'m> Checker<'m> {
         T::Unknown
     }
 
-    fn call_fn(&mut self, f: &FnDef, args: &[Arg]) -> T {
+    /// The arguments of a call against the parameters: their number, their names, their
+    /// types. A parameter without a type takes anything.
+    fn check_args(&mut self, name: &str, params: &[Param], args: &[Arg], ts: &[T], span: Span) {
+        let positional = args.iter().filter(|a| a.name.is_none()).count();
+        let n = params.len();
+        let takes = |n: usize| match n {
+            0 => "no arguments".to_string(),
+            1 => "1 argument".to_string(),
+            n => format!("{n} arguments"),
+        };
+        if positional > n {
+            self.error(
+                span,
+                format!("`{name}` takes {}, not {positional}", takes(n)),
+            );
+            return;
+        }
+        for a in args {
+            if let Some(an) = &a.name {
+                if !params.iter().any(|p| &p.name == an) {
+                    self.error(a.value.span, format!("`{name}` has no argument `{an}`"));
+                }
+            }
+        }
+        // the types of the parameters, as their definition reads them (its own errors are
+        // reported there, not at each call)
+        let saved = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let n_diags = self.diags.len();
+        for p in params {
+            self.bind(&p.name, T::Unknown);
+        }
+        let wants: Vec<Option<T>> = params
+            .iter()
+            .map(|p| p.ty.as_ref().map(|t| self.decl_ty(t, &["self".into()])))
+            .collect();
+        self.diags.truncate(n_diags);
+        self.scopes = saved;
+        let param_names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+        for (i, p) in params.iter().enumerate() {
+            let found = args
+                .iter()
+                .position(|a| a.name.as_deref() == Some(&p.name))
+                .or_else(|| {
+                    args.iter()
+                        .enumerate()
+                        .filter(|(_, a)| a.name.is_none())
+                        .nth(i)
+                        .map(|(k, _)| k)
+                });
+            let Some(k) = found else {
+                if p.default.is_none() {
+                    self.error(
+                        span,
+                        format!("`{name}` takes {}: `{}` is missing", takes(n), p.name),
+                    );
+                }
+                continue;
+            };
+            let Some(want) = wants[i].clone() else {
+                continue;
+            };
+            // a unit read from the data (`Qty<uom>` of a method: the receiver's unit, `Money`
+            // of the argument's own currency) is checked when the program runs; one written out
+            // (`Money<EUR>`) is checked here
+            let _ = &param_names;
+            let want = map_units(want, &|u| match &u {
+                Unit::Const(c) if self.units.contains_key(c) || self.currencies.contains(c) => u,
+                _ => Unit::Unknown,
+            });
+            let at = ts.get(k).cloned().unwrap_or(T::Unknown);
+            self.assign(
+                &want,
+                &at,
+                args[k].value.span,
+                &format!("the argument `{}` of `{name}`", p.name),
+            );
+        }
+    }
+
+    fn call_fn_at(&mut self, f: &FnDef, args: &[Arg], span: Span) -> T {
         let ts = self.args(args);
+        self.check_args(&f.name, &f.params, args, &ts, span);
         let Some(ret) = &f.ret else { return T::Unknown };
         let local = {
             let saved = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
@@ -3990,7 +4537,8 @@ impl<'m> Checker<'m> {
                 };
                 if let Some(a) = e.actions.iter().find(|a| a.name == name) {
                     let ret = a.ret.clone();
-                    self.args(args);
+                    let ts = self.args(args);
+                    self.check_args(name, &a.params, args, &ts, span);
                     return ret
                         .map(|t| {
                             let d = self.decl_ty(&t, &["self".into()]);
@@ -4001,12 +4549,13 @@ impl<'m> Checker<'m> {
                 if let Some(f) = e.methods.iter().find(|f| f.name == name) {
                     let f = f.clone();
                     let saved = self.entity;
-                    let t = self.call_fn(&f, args);
+                    let t = self.call_fn_at(&f, args, span);
                     self.entity = saved;
                     return self.rebase(t, bpath.as_deref(), None);
                 }
                 if self.is_flow_action(e, name) {
-                    self.args(args);
+                    let ts = self.args(args);
+                    self.check_args(name, &[], args, &ts, span);
                     return T::Unknown;
                 }
                 match name {
@@ -4413,6 +4962,45 @@ const BUILTIN_FNS: &[&str] = &[
     "some",
 ];
 
+/// The names a function of the program may not take: the builtin functions, the documents'
+/// `render`/`zpl`, the signatures, and `add` of the postings to a ledger.
+const RESERVED_FNS: &[&str] = &[
+    "convert",
+    "today",
+    "now",
+    "datetime",
+    "why",
+    "login",
+    "affected",
+    "count_distinct",
+    "add",
+    "provisional",
+    "sum",
+    "some",
+    "render",
+    "zpl",
+    "sign",
+    "p7m",
+    "xades",
+    "pgp_sign",
+    "pgp_encrypt",
+    "next_number",
+];
+
+/// The statements end with a `return` or a `fail` on every path.
+fn always_returns(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match &s.kind {
+        StmtKind::Return(_) | StmtKind::Fail(_) => true,
+        StmtKind::If {
+            then,
+            otherwise: Some(o),
+            ..
+        } => always_returns(then) && always_returns(o),
+        StmtKind::Block { body, .. } | StmtKind::As { body, .. } => always_returns(body),
+        _ => false,
+    })
+}
+
 fn is_none(e: &Expr) -> bool {
     matches!(e.kind, ExprKind::Lit(Lit::None))
 }
@@ -4500,6 +5088,7 @@ fn unify(a: T, b: T) -> T {
         (T::Zero, b) => b,
         (a, T::Zero) => a,
         (T::Variant(_), b @ T::Enum { .. }) => b,
+        (T::Num(a), T::Num(b)) => T::Num(if a == b { a } else { Num::Decimal }),
         (T::Opt(a), b) => T::opt(unify(*a, b)),
         (a, T::Opt(b)) => T::opt(unify(a, *b)),
         (T::Money { cur, exact: e1 }, T::Money { exact: e2, .. }) => T::Money {
@@ -4531,9 +5120,39 @@ fn kind_of(t: &T) -> Option<&'static str> {
         T::Num(_) => "number",
         T::Text(_) => "text",
         T::Bool => "boolean",
-        T::Date | T::DateTime => "date",
+        T::Date => "date",
+        T::DateTime => "instant",
         T::Duration => "duration",
         T::DateRange => "date range",
+        T::YearMonth => "month",
+        T::Ent(_) => "record",
+        T::Enum { .. } | T::Variant(_) => "choice",
+        T::Coll { .. } => "collection",
+        T::Tuple(_) => "tuple",
+        T::Role => "role",
         _ => return None,
     })
+}
+
+/// Two currencies known to differ: both written out (`Money<EUR>` and `Money<USD>`). A
+/// currency read from the data (`Money<company.currency>`) is known when the program runs,
+/// and the engine refuses there any operation, comparison or field that mixes two currencies.
+fn currencies_may_differ(a: &Unit, b: &Unit) -> bool {
+    matches!((a, b), (Unit::Const(x), Unit::Const(y)) if x != y)
+}
+
+/// Values of types that can be ordered with `<`, `>`.
+fn orderable(a: &T, b: &T) -> bool {
+    matches!(
+        (a, b),
+        (T::Date, T::Date)
+            | (T::DateTime, T::DateTime)
+            | (T::Date, T::DateTime)
+            | (T::DateTime, T::Date)
+            | (T::YearMonth, T::YearMonth)
+            | (T::Text(_), T::Text(_))
+            | (T::Duration, T::Duration)
+            | (T::Num(_) | T::Zero, T::Num(_) | T::Zero)
+            | (T::Tuple(_), T::Tuple(_))
+    )
 }

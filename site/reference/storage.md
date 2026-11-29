@@ -115,6 +115,14 @@ that refer to each other.
 `typerule db verify` compares every column of every table, formulas included, with the values
 rebuilt from the history, and reports tables changed by hand.
 
+A value of the engine's tables that cannot be read back (JSON that does not parse, a creation
+time that is not an instant) is an error that names where the damage is, never a stand-in
+value (an empty list, a null, a zero date) that would then pass for true:
+
+```text
+the database is damaged: _typerule_records.created_at of row 42 cannot be read back (`yesterday` is not an instant); it was changed outside TypeRule: restore it from a backup (`typerule db verify` lists what differs)
+```
+
 ### Indexes
 
 Every access path of the engine is an index search, never a scan of the history:
@@ -186,6 +194,10 @@ engine answers. The columns of incremental formulas (below) are read like stored
 the transaction has written nothing yet: conditions, orders and aggregates on them are SQL
 (a row whose formula column is empty, because the formula has no value or failed, is decided
 by the engine). During a deploy (migrations), queries are evaluated by the engine.
+
+A query SQL cannot express is answered by the engine, with no error. A query SQL can express
+that fails when it runs (an error of the database, a limit of the job) is an error of the
+job: it is never answered silently by reading every row instead.
 
 ### Formulas kept up to date
 
@@ -281,6 +293,11 @@ blocks and never reused, even after a rollback.
 | Writers | one at a time (`BEGIN IMMEDIATE`) | concurrent processes, serialized on the commit log |
 | Backups | copy the file, or Litestream | WAL archiving and point-in-time recovery |
 | Tests | `typerule test --db sqlite` | `typerule test --db postgres://…` (a schema per test) |
+
+On SQLite, `typerule db import` loads with a rollback journal and then puts the database back
+in WAL mode, which the engine's readers and writer need. The mode is checked: a database left
+in another one is an error, `` the import is done, but the database could not go back to its
+WAL journal (it is in `delete`): restart the server before using it ``.
 
 One `typerule serve` process serves one project and one database. Its engine runs on a single
 thread that owns the model, the cache and the connection, so its commits are queued without

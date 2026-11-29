@@ -987,7 +987,7 @@ fn evaluate(
     interp.system += 1;
     interp.company = interp.ids("Company", None).first().copied();
     let fail = |e: Flow| match e {
-        Flow::Fail(m) => m,
+        Flow::Fail(m) | Flow::Denied(m) => m,
         other => format!("{other:?}"),
     };
     let plans: Vec<(String, Id, usize)> = mem
@@ -2544,8 +2544,9 @@ fn finish_write(
         Ok(())
     })();
     let r = db.finish(r);
+    // back to the WAL, which the engine's readers and writer need: an error if it is not
+    let r = if sqlite { r.and(restore_wal(db)) } else { r };
     if sqlite {
-        let _ = db.conn.batch("PRAGMA journal_mode = WAL");
         if r.is_ok() {
             // statistics for the planner: which tables are small (a row rule's sets of ids
             // start from the regions, not from every order); a sample of each index
@@ -2807,8 +2808,25 @@ impl Pipeline {
         db.conn.put_conn(conn);
         let _ = db.conn.batch("ROLLBACK");
         if db.dialect() == Dialect::Sqlite {
-            let _ = db.conn.batch("PRAGMA journal_mode = WAL");
+            if let Err(e) = restore_wal(db) {
+                eprintln!("typerule: {e}");
+            }
         }
+    }
+}
+
+/// The journal of a SQLite database back to the WAL after an import: checked, since a database
+/// left in another mode would make the engine's readers wait for its writer.
+fn restore_wal(db: &mut Database) -> Result<(), String> {
+    let rows = db.conn.query("PRAGMA journal_mode = WAL", &[])?;
+    let mode = rows
+        .first()
+        .and_then(|r| r.first().cloned().flatten())
+        .unwrap_or_default();
+    if mode.eq_ignore_ascii_case("wal") {
+        Ok(())
+    } else {
+        Err(format!("the import is done, but the database could not go back to its WAL journal (it is in `{mode}`): restart the server before using it"))
     }
 }
 

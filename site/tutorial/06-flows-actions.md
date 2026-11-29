@@ -184,7 +184,9 @@ entity Order:
 ```
 
 `confirmed_at: DateTime? required when state in {Confirmed, Shipped}` ties a field to the
-state: a confirmed order without a confirmation time cannot exist.
+state: a confirmed order without a confirmation time cannot exist. The field stays a
+`DateTime?` (a draft has none); after a test of the state, `if o.state is Confirmed:`, the
+compiler knows it is there and reads it as a `DateTime`.
 
 ## Tests
 

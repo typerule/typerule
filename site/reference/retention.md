@@ -392,7 +392,7 @@ role Editor:
 | in code | `delete page`, `restore page` |
 | the API | `DELETE /v1/records/Page/12`, `POST /v1/records/Page/12/restore`, `GET /v1/trash`, or the operations `delete` and `restore` of `POST /v1/tx` ([HTTP API](/reference/http-api#deleting-records)) |
 | the studio | **Delete** in the record's panel; the **Trash**, with **Restore** |
-| who | the permission `delete Page` (it restores too) |
+| who | the permission `delete Page` (it restores too); with a condition, `delete Page where …`, a user restores only the records the condition lets them delete |
 
 A record deleted goes with its lines. The optional references to it become none; a required
 reference holds it, and so does a retention:

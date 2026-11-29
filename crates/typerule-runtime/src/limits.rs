@@ -154,6 +154,11 @@ pub fn hit(message: impl Into<String>) {
     });
 }
 
+/// The job hit its time limit (what was recorded by the engine, not words of a message).
+pub fn timed_out() -> bool {
+    HIT.with(|h| h.borrow().as_deref() == Some(TIMEOUT)) || expired()
+}
+
 /// The limit hit by the job so far, if any.
 pub fn take_hit() -> Option<String> {
     HIT.with(|h| h.borrow_mut().take())

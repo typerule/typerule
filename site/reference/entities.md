@@ -52,7 +52,7 @@ Every entity has these fields without declaring them:
 
 | Field | Type | Value |
 |---|---|---|
-| `id` | `Text` | the record's identifier |
+| `id` | `Int` | the record's identifier |
 | `created_at` | `DateTime` | when it was created (the clock of the transaction) |
 | `created_by` | `User?` | who created it; `none` for the system |
 | `updated_at` | `DateTime` | when it was last written (the clock of that transaction); `created_at` until then |
@@ -110,7 +110,7 @@ Modifiers follow the type, in any order:
 | `where > x` (also `>=`, `<`, `<=`, `==`, `!=`) | The value must compare that way to `x`. | `qty: Qty<pcs> where > 0` |
 | `where a..b` | The value must lie between `a` and `b`, both included. | `decimals: Int where 0..4 default 2` |
 | `where v => cond` | The value must satisfy the condition. For a list or a set, each element must. | `code: Code where c => c.len() == 3` |
-| `required when cond` | On an optional field: a value is required while `cond` holds. Reading it gives `T`, not `T?`. | `vat_number: VatNumber? required when kind is Organization` |
+| `required when cond` | On an optional field: a value is required while `cond` holds. Reading it gives `T?`; where the program has just tested `cond`, `T` ([Rules](/reference/rules#required-values)). | `vat_number: VatNumber? required when kind is Organization` |
 | `unique` | No two records may have the same value (`none` excepted). | `login: Code unique` |
 | `personal` | Data about a person: `erase` empties it. Optional fields only. | `email: Email? personal` |
 | `expire N unit after field` | Emptied when the time ends ([Retention and erasure](/reference/retention)). Optional fields only. | `notes: Text? expire 30 days after created_at` |
@@ -208,8 +208,21 @@ downloaded. SVG and HTML are never shown in the page. See the [HTTP API](/refere
 | `vendors: {Partner} through SupplierInfo` | many-to-many through a linking entity with attributes |
 | `origin: Document?` | a reference to any entity that implements the trait `Document` |
 
-For `orders: [Order]`, the inverse field is the first field of `Order` whose type is the
-owner (or one of the owner's traits). Use `via` to name it explicitly.
+For `orders: [Order]`, the inverse field is the field of `Order` whose type is the owner (or
+one of the owner's traits). When `Order` has more than one such field, the collection is
+ambiguous and `via` must say which one: `` `Warehouse.transfers` is ambiguous: Transfer
+refers to Warehouse in `source` and `dest`; say which one with `via` ``.
+
+```typerule
+entity Warehouse:
+    name: Text
+    outgoing: [Transfer] via source
+    incoming: [Transfer] via dest
+
+entity Transfer:
+    source: Warehouse
+    dest: Warehouse
+```
 
 A list of child records can be given when the parent is created; their back-reference is set
 automatically:
@@ -299,6 +312,11 @@ entity Invoice is Document:
     number default next_number(company, "INV")   # a new default for an inherited field
     total: Money<company.currency>
 ```
+
+Two traits of an entity may not define the same member: `` `status` is defined by both
+Approvable and Shippable, the traits of Order: rename one, or define `status` in Order
+itself ``. A member the entity defines itself wins over its traits'. Traits are searched in
+the order the entity names them.
 
 A trait is also a type: a field of type `Document` can refer to any entity that implements
 it, and in the database the reference is a real foreign key. Test which entity it is with

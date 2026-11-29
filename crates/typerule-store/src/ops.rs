@@ -11,8 +11,8 @@ use typerule_types::Report;
 
 fn flow(prefix: &str, e: Flow) -> String {
     match e {
-        Flow::Fail(m) if prefix.is_empty() => m,
-        Flow::Fail(m) => format!("{prefix}: {m}"),
+        Flow::Fail(m) | Flow::Denied(m) if prefix.is_empty() => m,
+        Flow::Fail(m) | Flow::Denied(m) => format!("{prefix}: {m}"),
         Flow::Return(_) => format!("{prefix}: unexpected return"),
         Flow::Conflict(c) => format!(
             "{prefix}: changed by others in the meantime: {}",
@@ -1627,7 +1627,7 @@ pub fn handle_inbound(
                     ctx.bind(&inbound.binding, row);
                     match i.stmts(&inbound.body, &mut ctx) {
                         Err(Flow::Return(_)) | Ok(()) => {}
-                        Err(Flow::Fail(e)) if rows => {
+                        Err(Flow::Fail(e) | Flow::Denied(e)) if rows => {
                             return Err(Flow::Fail(format!("row {}: {e}", n + 1)))
                         }
                         Err(e) => return Err(e),
@@ -1729,7 +1729,7 @@ pub fn handle_inbound_rows(
             Ok(()) => Ok(Ok((interp.store.tx > before
                 && !interp.store.dirty.is_empty())
             .then_some(interp.store.tx))),
-            Err(Flow::Fail(e)) => Ok(Err((failed_at.get(), e))),
+            Err(Flow::Fail(e) | Flow::Denied(e)) => Ok(Err((failed_at.get(), e))),
             Err(e) => Err(flow(&what, e)),
         }
     };

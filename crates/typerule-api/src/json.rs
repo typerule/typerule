@@ -460,7 +460,7 @@ pub fn decode_fields(
 
 pub fn describe(f: typerule_runtime::Flow) -> String {
     match f {
-        typerule_runtime::Flow::Fail(m) => m,
+        typerule_runtime::Flow::Fail(m) | typerule_runtime::Flow::Denied(m) => m,
         typerule_runtime::Flow::Return(_) => "unexpected return".into(),
         typerule_runtime::Flow::Conflict(c) => format!(
             "changed by others: {}",

@@ -39,6 +39,13 @@ A line break does not end a statement when:
 5. the next line starts with `else` that is not followed by `:` or `=>` (the `a if c else b`
    form).
 
+A line that continues the one above must be indented **more** than the line where the
+statement begins; otherwise it is an error: `` this line continues the line above (it starts
+with `-`): indent it more than the line where the statement begins ``. Written at the same
+indentation or less, it would read as a statement of its own, or as part of the block above.
+Two lines may align with the statement's first line: the `else` of an `a if c else b`, and a
+line after a trailing `,` (a list of enum variants, for instance).
+
 ```typerule
 total = lines
     .where(l => l.qty > 0 pcs)
@@ -46,7 +53,7 @@ total = lines
 
 incoming =
     StockMove.where(m => m.product == product and m.state is Ready).sum(m => m.qty_base)
-  + PurchaseLine.where(l => l.product == product).sum(l => l.qty.to(product.uom))
+        + PurchaseLine.where(l => l.product == product).sum(l => l.qty.to(product.uom))
 
 partner_account: Account =
     (partner.as_customer?.account ?? company.receivable) if direction is Out
@@ -118,6 +125,13 @@ and is an ordinary name elsewhere. This keeps common words available as field na
 So `key` and `items` (the parts of a group), `to` (in `convert(x, to=EUR)`), or `parent`
 (a field name) all work as ordinary names.
 
+A function of the program may not take the name of a builtin function of the language
+(`convert`, `today`, `now`, `datetime`, `why`, `login`, `affected`, `count_distinct`, `add`,
+`provisional`, `sum`, `some`, `render`, `zpl`, `sign`, `p7m`, `xades`, `pgp_sign`,
+`pgp_encrypt`, `next_number`): it would replace the builtin everywhere, the standard library
+included. `fn render(x: Text)` is an error: `` `render` is a builtin function of the language:
+give this function another name ``.
+
 A statement keyword at the start of a statement always starts that statement, also when a
 `(` or `[` follows: `expect (a + b) == c` checks `(a + b) == c`, and
 `expect [1, 2].count() == 2` checks the count. It is an ordinary name only when it is used as
@@ -138,7 +152,7 @@ one: followed by `.`, `=`, `:=`, `+=`, `-=`, `,`, `)` or the end of the line.
 | F-string | `f"Credit limit {limit} exceeded"` | `Text` |
 | Date | `2026-11-21` | `Date` |
 | Date and time | `2026-11-21 09:00` `2026-11-21T09:00:30` | `DateTime` |
-| Year and month | `2026-11` | year-month (the type of `date.month`) |
+| Year and month | `2026-11` | `YearMonth` (the type of `date.month`) |
 | Boolean | `true` `false` | `Bool` |
 | No value | `none` | the empty value of an optional type |
 
@@ -150,6 +164,11 @@ floating point. A number immediately followed by `%` (no space) is a percent; th
 modulo operator.
 
 A negative number is the unary minus applied to a literal: `-3 pcs`.
+
+A number keeps at most 28 significant digits (29 up to `79228162514264337593543950335`); a
+literal with more is a compile error, `` `…` is too large to be kept exactly: at most 28
+digits ``, never a rounded value. An integer literal beyond the largest `Int`
+(9223372036854775807) is a compile error too: write it as a decimal, `99999999999999999999.0`.
 
 ### Amounts, quantities and prices
 
@@ -211,6 +230,11 @@ require exposure <= limit, f"Credit limit exceeded: exposure {exposure}, limit {
 fail f"Missing exchange rate {src.code}/{dst.code} on {on}"
 ```
 
+An amount is shown with every decimal it has, and at least its currency's: `f"{1000 JPY}"` is
+`1000 JPY`, a third of `10.00 EUR` not yet rounded is `3.3333333333333333333333333333 EUR`.
+An error inside the braces (a division by zero, a `single()` with no element) is an error of
+the whole expression: it is never printed as `none`.
+
 A format can follow the expression after a `:`: `{expr:spec}`, where `spec` is an optional
 alignment (`<`, `>` or `^`), an optional `0`, an optional width and an optional `.precision`.
 
@@ -243,7 +267,12 @@ formats: `"FT/{year}/{n:05}"` numbers `FT/2026/00042`.
 | `YYYY-MM-DDThh:mm[:ss]` | `2026-11-21T09:00:30` | a date and time |
 | `YYYY-MM` | `2026-11` | a year and month |
 
-Because `2026-11` is a year-month literal, write a subtraction of two numbers with spaces:
-`2026 - 11`.
+`YYYY-MM` written without spaces is always a year-month: `2000-10` is October 2000, not
+990. A subtraction of two numbers is written with spaces: `2000 - 10`. Where a number is
+expected, a year-month is a type error, so the mistake does not go unnoticed.
+
+Date literals are checked when the program compiles: `2026-13` (`not a valid month`),
+`2026-02-30` (`not a valid date`) and `2026-02-10 25:00` (`not a valid time of day`) are
+errors.
 
 Date and time values have no time zone.

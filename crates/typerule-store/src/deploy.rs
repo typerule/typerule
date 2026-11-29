@@ -1107,8 +1107,8 @@ fn subst(e: &Expr, param: &str, field: &str) -> Option<Expr> {
 
 fn flow(prefix: &str, e: Flow) -> String {
     match e {
-        Flow::Fail(m) if prefix.is_empty() => m,
-        Flow::Fail(m) => format!("{prefix}: {m}"),
+        Flow::Fail(m) | Flow::Denied(m) if prefix.is_empty() => m,
+        Flow::Fail(m) | Flow::Denied(m) => format!("{prefix}: {m}"),
         Flow::Return(_) => format!("{prefix}: unexpected return"),
         Flow::Conflict(c) => format!(
             "{prefix}: changed by others in the meantime: {}",
@@ -2241,7 +2241,7 @@ fn fill_ledger(conn: &mut Conn, t: &Table) -> Result<(), String> {
         }
         let mut out = Vec::new();
         for r in &rows {
-            let row = crate::source::decode_row(r);
+            let row = crate::source::decode_row(r)?;
             last = row.id as i64;
             let (src_ent, src_id) = match &row.source {
                 Some(V::Ref { ent, id }) => (Sql::Text(ent.to_string()), Sql::Int(*id as i64)),

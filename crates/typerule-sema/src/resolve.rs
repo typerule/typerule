@@ -167,6 +167,7 @@ pub const BUILTIN_TYPES: &[&str] = &[
     "DateTime",
     "Duration",
     "DateRange",
+    "YearMonth",
     "Percent",
     "Email",
     "Phone",
@@ -1280,7 +1281,20 @@ impl<'p> Resolver<'p> {
         };
         let segs = ast::path_segments(&path);
         if segs.len() != 1 {
-            return; // field paths in generic arguments (`order.currency`) or `old.Text`
+            // field paths in generic arguments (`order.currency`) and the types of a migration's
+            // old schema (`old.Text`) are paths; any other type is one name: `sales.Ordr` is
+            // not a type, and must not silently turn the checking of what uses it off
+            let in_generic = node.parent().is_some_and(|p| p.kind() == GENERIC_ARGS);
+            if !in_generic && segs.first().map(|t| t.text()) != Some("old") {
+                let text = segs.iter().map(|t| t.text()).collect::<Vec<_>>().join(".");
+                let last = segs.last().map(|t| t.text()).unwrap_or_default();
+                self.error(
+                    file,
+                    path.text_range(),
+                    format!("unknown type `{text}`: a type is named by itself (`{last}`), imported with `from … import {last}`"),
+                );
+            }
+            return;
         }
         let tok = &segs[0];
         let name = tok.text();
