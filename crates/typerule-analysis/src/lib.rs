@@ -80,6 +80,7 @@ pub fn check(project: &Project) -> Checked {
     diagnostics.extend(reactions(&model, &report));
     diagnostics.extend(reserved_names(project, &model));
     let interfaces = interfaces(project, Some(&model), &mut diagnostics);
+    diagnostics.extend(locales(project, &model));
     diagnostics.sort_by_key(|d| (d.file, d.range.start()));
     Checked {
         model: Some(model),
@@ -110,6 +111,445 @@ fn reserved_names(project: &Project, model: &Model) -> Vec<Diagnostic> {
                     ),
                 });
             }
+        }
+    }
+    out
+}
+
+/// The variants of a field's choice (`enum(Draft, Shipped)`, or an enum of the model).
+fn variants_of(model: &Model, ty: Option<&typerule_ir::Ty>) -> Vec<String> {
+    use typerule_ir::Ty;
+    match ty {
+        Some(Ty::Enum(vs)) => vs.iter().map(|v| v.name.clone()).collect(),
+        Some(Ty::Optional(t)) => variants_of(model, Some(t)),
+        Some(Ty::Path { segments, .. }) => segments
+            .last()
+            .and_then(|n| model.enum_def(n))
+            .map(|d| d.variants.iter().map(|v| v.name.clone()).collect())
+            .unwrap_or_default(), // fallback: not a choice: no variants
+        _ => Vec::new(),
+    }
+}
+
+/// What a name of the model is, for the comment of its entry (`Field of Order, Invoice: a date`).
+fn kind_of(f: &typerule_ir::Field) -> String {
+    use typerule_ir::Ty;
+    let ty = match f.ty.as_ref() {
+        Some(Ty::Optional(t)) => Some(&**t),
+        t => t,
+    };
+    match ty {
+        Some(Ty::Enum(vs)) => format!(
+            "a choice of {}",
+            vs.iter()
+                .map(|v| v.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Some(Ty::List(_)) | Some(Ty::Set(_)) => "a list".into(),
+        Some(Ty::Path { segments, .. }) => {
+            let n = segments.last().map(String::as_str).unwrap_or("");
+            match n {
+                "Date" => "a date".into(),
+                "DateTime" => "a date and time".into(),
+                "Money" => "an amount".into(),
+                "Qty" => "a quantity".into(),
+                "Price" => "a price".into(),
+                "Bool" => "yes or no".into(),
+                "Text" | "Code" | "Email" | "Phone" => "a text".into(),
+                "Int" | "Decimal" | "Percent" => "a number".into(),
+                other if other.chars().next().is_some_and(char::is_uppercase) => {
+                    format!("a reference to {other}")
+                }
+                _ => "a value".into(),
+            }
+        }
+        _ if f.formula.is_some() => "a computed value".into(),
+        _ => "a value".into(),
+    }
+}
+
+/// Where an item of the model is written: `orders.tr:12`.
+fn reference(project: &Project, span: typerule_ir::Span) -> Option<String> {
+    let f = project.files().find(|f| f.id == span.file)?;
+    if f.kind == typerule_sema::FileKind::Std {
+        return None;
+    }
+    let rel = f.path.strip_prefix(&project.root).unwrap_or(&f.path);
+    let at = usize::from(span.range.start()).min(f.text.len());
+    let line = f.text[..at].matches('\n').count() + 1;
+    Some(format!(
+        "{}:{line}",
+        rel.to_string_lossy().replace('\\', "/")
+    ))
+}
+
+/// The template of the project's translations (`locales/messages.pot`, `typerule locales
+/// extract`): each name of the model once (`msgctxt "name"`), with what it is and where; then
+/// the texts of the interface files a reader sees (record views' titles, alerts, labels), with
+/// their values to keep.
+pub fn catalog(project: &Project, model: &Model) -> typerule_sema::locales::Catalog {
+    use typerule_sema::locales::{placeholders, Catalog, Entry};
+    let mut names: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    let mut add = |name: &str, what: String, at: Option<String>| {
+        if name.starts_with('_') || name.is_empty() {
+            return;
+        }
+        match names.iter_mut().find(|(n, ..)| n == name) {
+            Some((_, whats, refs)) => {
+                if !whats.contains(&what) {
+                    whats.push(what);
+                }
+                if let Some(a) = at {
+                    if !refs.contains(&a) && refs.len() < 6 {
+                        refs.push(a);
+                    }
+                }
+            }
+            None => names.push((name.to_string(), vec![what], at.into_iter().collect())),
+        }
+    };
+    for e in model
+        .entities
+        .iter()
+        .filter(|e| !e.temporary && e.kind != EntityKind::Trait)
+    {
+        let std = project
+            .files()
+            .find(|f| f.id == e.span.file)
+            .is_some_and(|f| f.kind == typerule_sema::FileKind::Std);
+        add(
+            &e.name,
+            if std {
+                "An entity (of the standard library)".into()
+            } else {
+                "An entity".into()
+            },
+            reference(project, e.span),
+        );
+        for f in &e.fields {
+            add(
+                &f.name,
+                format!("Field of {}: {}", e.name, kind_of(f)),
+                reference(project, f.span),
+            );
+            for v in variants_of(model, f.ty.as_ref()) {
+                add(&v, format!("A value of {}.{}", e.name, f.name), None);
+            }
+        }
+        for a in &e.actions {
+            add(
+                &a.name,
+                format!("Action of {} (a button)", e.name),
+                reference(project, a.span),
+            );
+        }
+        // the actions a flow's transitions are run by (`Draft -> Shipped by ship`)
+        for fl in &e.flows {
+            for t in &fl.transitions {
+                if let Some(by) = &t.by {
+                    add(
+                        by,
+                        format!(
+                            "Action of {} (a button: {} → {})",
+                            e.name,
+                            t.from.join(" | "),
+                            t.to
+                        ),
+                        reference(project, t.span),
+                    );
+                }
+            }
+        }
+    }
+    for r in &model.roles {
+        add(&r.name, "A role".into(), reference(project, r.span));
+    }
+    let mut cat = Catalog {
+        preamble: vec![
+            "The names and texts of the project, to translate (typerule locales extract).".into(),
+            "Each language is a copy of it, locales/<language>.po (typerule locales update <language>).".into(),
+        ],
+        ..Default::default()
+    };
+    cat.set_header("MIME-Version", "1.0");
+    cat.set_header("Content-Type", "text/plain; charset=UTF-8");
+    cat.set_header("Content-Transfer-Encoding", "8bit");
+    for (name, whats, refs) in names {
+        // what it is, one line per place (a name of fields of many entities: the first ones)
+        let mut extracted: Vec<String> = whats.into_iter().take(4).collect();
+        if extracted.len() == 4 {
+            extracted.push("(and more)".into());
+        }
+        cat.entries.push(Entry {
+            extracted,
+            references: refs,
+            context: Some("name".into()),
+            id: name,
+            ..Default::default()
+        });
+    }
+    // the texts of the interface files
+    let mut texts: Vec<(String, String, String)> = Vec::new();
+    for f in project.interface_files() {
+        let rel = f
+            .path
+            .strip_prefix(&project.root)
+            .unwrap_or(&f.path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Ok(defs) = typerule_tri::to_json(&f.text) else {
+            continue;
+        };
+        for d in defs.iter().filter(|d| d["kind"] == "record") {
+            let view = match d["name"].as_str().filter(|n| !n.is_empty()) {
+                Some(n) => format!(
+                    "the record view \"{n}\" of {}",
+                    d["entity"].as_str().unwrap_or("")
+                ),
+                None => format!("the record view of {}", d["entity"].as_str().unwrap_or("")),
+            };
+            let c = &d["config"];
+            for p in c["parts"].as_array().into_iter().flatten() {
+                for (k, what) in [
+                    ("section", "A section's title"),
+                    ("summary", "A summary's title"),
+                ] {
+                    if let Some(t) = p[k]["title"].as_str().filter(|t| !t.is_empty()) {
+                        texts.push((t.to_string(), format!("{what} in {view}"), rel.clone()));
+                    }
+                }
+                if let Some(t) = p["alert"]["text"].as_str().filter(|t| !t.is_empty()) {
+                    texts.push((
+                        t.to_string(),
+                        format!(
+                            "An alert ({}) in {view}",
+                            p["alert"]["level"].as_str().unwrap_or("info")
+                        ),
+                        rel.clone(),
+                    ));
+                }
+            }
+            for (a, o) in c["action"].as_object().into_iter().flatten() {
+                if let Some(t) = o["label"].as_str() {
+                    texts.push((
+                        t.to_string(),
+                        format!("The label of the action {a} in {view}"),
+                        rel.clone(),
+                    ));
+                }
+                if let Some(t) = o["confirm"].as_str() {
+                    texts.push((
+                        t.to_string(),
+                        format!("The question before the action {a} in {view}"),
+                        rel.clone(),
+                    ));
+                }
+            }
+        }
+    }
+    for (text, what, at) in texts {
+        if let Some(e) = cat
+            .entries
+            .iter_mut()
+            .find(|e| e.context.is_none() && e.id == text)
+        {
+            if !e.extracted.contains(&what) {
+                e.extracted.push(what);
+            }
+            if !e.references.contains(&at) {
+                e.references.push(at);
+            }
+            continue;
+        }
+        let mut extracted = vec![what];
+        let ph = placeholders(&text);
+        if !ph.is_empty() {
+            extracted.push(format!(
+                "{} {}: values of the record, keep {} as written",
+                ph.iter()
+                    .map(|p| format!("{{{p}}}"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                if ph.len() == 1 { "is" } else { "are" },
+                if ph.len() == 1 { "it" } else { "them" }
+            ));
+        }
+        cat.entries.push(Entry {
+            extracted,
+            references: vec![at],
+            id: text,
+            ..Default::default()
+        });
+    }
+    cat
+}
+
+/// Whether an entry of a translation still names something of the project: `name` a name of
+/// the model, `Order.number` a member of the entity, a text one of the template's.
+pub fn known_entry(
+    model: &Model,
+    template: &typerule_sema::locales::Catalog,
+    e: &typerule_sema::locales::Entry,
+) -> bool {
+    match e.context.as_deref() {
+        None | Some("name") => template.find(e.context.as_deref(), &e.id).is_some(),
+        Some(c) => {
+            let Some((ent, member)) = c.split_once('.') else {
+                return false;
+            };
+            let Some(en) = model.entity(ent) else {
+                return false;
+            };
+            member == e.id
+                && (en.fields.iter().any(|f| {
+                    f.name == member
+                        || variants_of(model, f.ty.as_ref())
+                            .iter()
+                            .any(|v| v == member)
+                }) || en.actions.iter().any(|a| a.name == member)
+                    || en
+                        .flows
+                        .iter()
+                        .flat_map(|f| &f.transitions)
+                        .any(|t| t.by.as_deref() == Some(member)))
+        }
+    }
+}
+
+/// The translations (`locales/it.po`) against the project: a file named by its language that
+/// reads as a `.po`; every translation keeps the values of its text (`{short}`), has the plural
+/// forms of its language; its entries name something of the project (else a warning: it is
+/// shown nowhere); what is left to translate or to look at again is said once.
+fn locales(project: &Project, model: &Model) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let template = catalog(project, model);
+    for (lang, f) in project.locale_files() {
+        // the line of an entry (its `msgid`), else the start of the file
+        let at = |e: Option<&typerule_sema::locales::Entry>| -> typerule_syntax::TextRange {
+            let Some(e) = e else {
+                return typerule_syntax::TextRange::new(0.into(), 0.into());
+            };
+            let want = format!(
+                "msgid \"{}",
+                e.id.replace('\\', "\\\\").replace('"', "\\\"")
+            );
+            let mut pos = 0usize;
+            let mut ctx_ok = e.context.is_none();
+            for line in f.text.split_inclusive('\n') {
+                let t = line.trim();
+                if let Some(c) = &e.context {
+                    if t == format!("msgctxt \"{c}\"") {
+                        ctx_ok = true;
+                    }
+                }
+                if ctx_ok && t.starts_with(&want) {
+                    let start = pos + (line.len() - line.trim_start().len());
+                    return typerule_syntax::TextRange::new(
+                        (start as u32).into(),
+                        ((pos + line.trim_end().len()) as u32).into(),
+                    );
+                }
+                pos += line.len();
+            }
+            typerule_syntax::TextRange::new(0.into(), 0.into())
+        };
+        let mut say =
+            |e: Option<&typerule_sema::locales::Entry>, severity: Severity, message: String| {
+                out.push(Diagnostic {
+                    file: f.id,
+                    range: at(e),
+                    severity,
+                    message,
+                })
+            };
+        if !typerule_sema::locales::is_language(lang) {
+            say(None, Severity::Error, format!("`{lang}.po`: a translation is named by its language (`it.po`, `de.po`, `pt-BR.po`)"));
+            continue;
+        }
+        let cat = match typerule_sema::locales::parse(&f.text) {
+            Ok(c) => c,
+            Err((line, e)) => {
+                say(
+                    None,
+                    Severity::Error,
+                    format!("{lang}.po, line {line}: {e}"),
+                );
+                continue;
+            }
+        };
+        let (want, forms) = typerule_sema::locales::plural_forms(lang);
+        let n = cat.nplurals().unwrap_or(want);
+        if cat.nplurals().is_some_and(|n| n != want) {
+            say(None, Severity::Warning, format!("{lang}.po says {n} plural forms; the language has {want}: `Plural-Forms: {forms}`"));
+        }
+        let (mut todo, mut fuzzy) = (0usize, 0usize);
+        for e in cat.entries.iter().filter(|e| !e.obsolete) {
+            if !e.translated() {
+                todo += 1;
+            } else if e.fuzzy() {
+                fuzzy += 1;
+            }
+            if e.translated() && !e.fuzzy() {
+                let want_ph = typerule_sema::locales::placeholders(&e.id);
+                for s in &e.strs {
+                    let got = typerule_sema::locales::placeholders(s);
+                    let mut a = want_ph.clone();
+                    let mut b = got.clone();
+                    a.sort();
+                    b.sort();
+                    if a != b {
+                        let shown = |v: &[String]| {
+                            if v.is_empty() {
+                                "none".to_string()
+                            } else {
+                                v.iter()
+                                    .map(|p| format!("{{{p}}}"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            }
+                        };
+                        say(Some(e), Severity::Error, format!("the translation of \"{}\" has the values {}, the text {}: keep them as written", e.id, shown(&got), shown(&want_ph)));
+                        break;
+                    }
+                }
+                if e.plural.is_some() && e.strs.len() != n {
+                    say(
+                        Some(e),
+                        Severity::Error,
+                        format!(
+                            "\"{}\": {} forms, the language has {n} (`msgstr[0]` … `msgstr[{}]`)",
+                            e.id,
+                            e.strs.len(),
+                            n - 1
+                        ),
+                    );
+                }
+            }
+            if !known_entry(model, &template, e) {
+                let what = match e.context.as_deref() {
+                    Some("name") => format!("`{}` is not a name of the project (an entity, a field, an action, a choice's value, a role)", e.id),
+                    Some(c) if c.contains('.') => format!("`{c}`: not a field, an action or a value of an entity of the project"),
+                    Some(c) => format!("`msgctxt \"{c}\"`: `name`, an entity's member (`Order.number`), or none for a text"),
+                    None => format!("\"{}\" is not a text of the interface files", e.id),
+                };
+                say(Some(e), Severity::Warning, format!("{what}: it is shown nowhere (`typerule locales update {lang}` keeps it as obsolete)"));
+            }
+        }
+        let missing = template
+            .entries
+            .iter()
+            .filter(|t| cat.find(t.context.as_deref(), &t.id).is_none())
+            .count();
+        if todo + missing + fuzzy > 0 {
+            let mut parts = Vec::new();
+            if todo + missing > 0 {
+                parts.push(format!("{} not translated", todo + missing));
+            }
+            if fuzzy > 0 {
+                parts.push(format!("{fuzzy} to look at again (fuzzy)"));
+            }
+            say(None, Severity::Warning, format!("{lang}.po: {}: `typerule locales update {lang}`, then `typerule locales todo {lang}`", parts.join(", ")));
         }
     }
     out

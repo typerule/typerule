@@ -723,6 +723,160 @@ impl<'m> Interp<'m> {
         Ok(())
     }
 
+    /// A duplicate merged: every stored reference to `from` (in any record: a document, a line,
+    /// its own lines through their parent, a list or a set) is changed to `into`, then `from`
+    /// goes, its history kept as its entity keeps it (`merge: Customer#5 into Customer#3`).
+    /// The two are records of one `mergeable` entity the user may change; what `into` keeps
+    /// of `from`'s values is set before, in the same transaction (the client asks which). A
+    /// frozen record's reference moves too: it named the same thing. Refused while a retention
+    /// keeps `from` (as `delete` would be), and when a ledger's rows name it (they are history,
+    /// signed: never rewritten). The number of references moved.
+    pub fn merge(&mut self, into: &V, from: &V) -> R<usize> {
+        if let Some(why) = self.read_only {
+            return fail(format!("merging cannot run here ({why})"));
+        }
+        let (V::Ref { id: iid, .. }, V::Ref { id: fid, .. }) = (into, from) else {
+            return fail(format!("`merge` takes two records, not {into} and {from}"));
+        };
+        let (iid, fid) = (*iid, *fid);
+        for (r, id) in [(into, iid), (from, fid)] {
+            if !self.store.exists(id, None) {
+                return fail(format!("{r} does not exist"));
+            }
+        }
+        let ent = self.ent_of(fid).to_string();
+        if *self.ent_of(iid) != *ent {
+            return fail(format!(
+                "{ent}#{fid} and {}#{iid} are not records of the same entity",
+                self.ent_of(iid)
+            ));
+        }
+        if iid == fid {
+            return fail(format!("{ent}#{fid} is merged into itself"));
+        }
+        let e = self.entity(&ent)?;
+        if !e.mergeable {
+            return fail(format!(
+                "records of {ent} are not merged: add `mergeable` to it"
+            ));
+        }
+        let keep_values = e.keep == Keep::Full;
+        let traceless = e.keep == Keep::None;
+        let stored: Vec<String> = e
+            .fields
+            .iter()
+            .filter(|f| f.formula.is_none())
+            .map(|f| f.name.clone())
+            .collect();
+        self.check_permission("edit", &ent, None, Some(into))?;
+        self.check_permission("edit", &ent, None, Some(from))?;
+        let target = V::Ref {
+            ent: Rc::from(ent.as_str()),
+            id: iid,
+        };
+        // a ledger's rows are history, signed in the chain of the commits: one naming the
+        // duplicate keeps naming it, so the duplicate cannot go
+        for (of, field) in self.references_to(&ent) {
+            if of.is_ledger
+                && !self
+                    .store
+                    .ledger_rows(&of.name, Some((&field.name, from)))
+                    .is_empty()
+            {
+                return fail(format!(
+                    "{ent}#{fid} cannot be merged: rows of the ledger {} name it (`{}`), and a \
+                     ledger's rows are history that is never rewritten. Merge duplicates before \
+                     they post, or move what they hold with an action",
+                    of.name, field.name
+                ));
+            }
+        }
+        let mut moved = 0;
+        for (of, field) in self.references_to(&ent) {
+            if field.per_company || of.is_ledger {
+                continue;
+            }
+            for r in self.referrers(of, field, fid, &ent) {
+                if r == fid {
+                    continue;
+                }
+                let v = self.store.read(r, &field.name, None).unwrap_or(V::None); // fallback: none refers to nothing
+                let swap = |x: &V| {
+                    if x.as_ref_id() == Some(fid) {
+                        target.clone()
+                    } else {
+                        x.clone()
+                    }
+                };
+                let to = match &v {
+                    V::List(l) => {
+                        // the same record twice in a list: once
+                        let mut seen = Vec::new();
+                        V::List(Rc::new(
+                            l.iter()
+                                .map(swap)
+                                .filter(|x| {
+                                    let id = x.as_ref_id();
+                                    if id.is_some() && seen.contains(&id) {
+                                        return false;
+                                    }
+                                    seen.push(id);
+                                    true
+                                })
+                                .collect(),
+                        ))
+                    }
+                    V::Set(l) => {
+                        let mut out: Vec<V> = Vec::new();
+                        for x in l.iter().map(swap) {
+                            if !out.iter().any(|y| y.as_ref_id() == x.as_ref_id()) {
+                                out.push(x);
+                            }
+                        }
+                        V::Set(Rc::new(out))
+                    }
+                    _ => target.clone(),
+                };
+                let oe = self.ent_of(r).to_string();
+                self.write_field(&oe, r, field, to, None)?;
+                moved += 1;
+            }
+        }
+        if let Some((at, why)) = self.kept_until(&ent, fid)? {
+            return fail(format!(
+                "{ent}#{fid} cannot be merged before {}: {why}",
+                at.format("%Y-%m-%d")
+            ));
+        }
+        let before = self.store.get(fid).cloned();
+        for f in &stored {
+            if self.store.read(fid, f, None).is_some_and(|v| !v.is_none()) {
+                self.store.write(fid, f, V::None);
+            }
+        }
+        self.store.remove_record(fid);
+        if let Some(r) = before {
+            self.store.removed.insert(fid, r);
+        }
+        self.store.erasures.push(Erasure {
+            id: fid,
+            ent: Rc::from(ent.as_str()),
+            fields: if traceless { Vec::new() } else { stored },
+            whole: true,
+            reason: if traceless {
+                String::new()
+            } else {
+                format!("merge: {ent}#{fid} into {ent}#{iid}")
+            },
+            by: self.user,
+            before: None,
+            last: None,
+            keep_values,
+            traceless,
+        });
+        Ok(moved)
+    }
+
     /// `restore rec`: a record in the trash back with its lines, its values and its id, and
     /// the references emptied when it went given back (where they are still empty). Refused
     /// when a value of it that is unique was taken meanwhile (by the check of the commit).

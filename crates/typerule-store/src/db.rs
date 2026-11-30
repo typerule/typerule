@@ -87,6 +87,17 @@ const SYSTEM_DDL: &[&str] = &[
 /// of an entity (scans), those written or created after a transaction (the cache, conflicts),
 /// the rows of a ledger.
 pub const SYSTEM_INDEXES: &[(&str, &str, &[&str])] = &[
+    // a record's comments, a user's inbox (crate::comments)
+    (
+        "qx__typerule_comments_record",
+        "_typerule_comments",
+        &["record_id", "id"],
+    ),
+    (
+        "qx__typerule_notices_user",
+        "_typerule_notices",
+        &["user_id", "id"],
+    ),
     // the messages of an inbound by their key (duplicates), and those to handle
     (
         "qx__typerule_inbox_inbound_key",
@@ -159,7 +170,8 @@ pub const SYSTEM_INDEXES: &[(&str, &str, &[&str])] = &[
 /// `_typerule_files` without the bytes (they are in the store of files), `_typerule_uploads`.
 /// 16: `_typerule_trash`, the records of `deletable, trash …` deleted and not yet for good.
 /// 17: `_typerule_cold`, `_typerule_volumes`: the records gone cold (crate::cold).
-const SYSTEM_VERSION: &str = "17";
+/// 18: `_typerule_comments`, `_typerule_notices`, `_typerule_user_settings` (crate::comments).
+const SYSTEM_VERSION: &str = "18";
 
 /// The system tables as created on a dialect (SQLite: a `BIGINT PRIMARY KEY` is the table's
 /// rowid, `INTEGER PRIMARY KEY`: one B-tree instead of two).
@@ -167,6 +179,7 @@ fn system_ddl(d: Dialect) -> Vec<String> {
     SYSTEM_DDL
         .iter()
         .chain(crate::cold::DDL)
+        .chain(crate::comments::DDL)
         .map(|s| {
             if d == Dialect::Sqlite {
                 s.replacen("BIGINT PRIMARY KEY", "INTEGER PRIMARY KEY", 1)

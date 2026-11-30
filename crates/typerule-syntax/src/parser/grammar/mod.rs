@@ -1144,7 +1144,7 @@ fn role(p: &mut Parser) {
 }
 
 const VERBS: &[&str] = &[
-    "read", "create", "edit", "run", "erase", "all", "hide", "show", "derived", "delete",
+    "read", "create", "edit", "run", "erase", "all", "hide", "show", "derived", "delete", "comment",
 ];
 
 fn rule(p: &mut Parser) {
@@ -1301,6 +1301,20 @@ fn member(p: &mut Parser, ctx: MemberCtx) {
                 }
                 end_line(p);
                 m.complete(p, ARCHIVE);
+                return;
+            }
+            "mergeable" if matches!(p.nth(1), NEWLINE | DEDENT) => {
+                let m = p.start();
+                p.bump_ctx();
+                end_line(p);
+                m.complete(p, MERGEABLE);
+                return;
+            }
+            "commented" if matches!(p.nth(1), NEWLINE | DEDENT) => {
+                let m = p.start();
+                p.bump_ctx();
+                end_line(p);
+                m.complete(p, COMMENTED);
                 return;
             }
             "deletable" if matches!(p.nth(1), NEWLINE | COMMA | DEDENT) => {

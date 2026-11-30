@@ -1,0 +1,977 @@
+# The wholesaler's names and texts in Italian: what the web client shows a user who reads
+# Italian. Kept in step with the code by `typerule locales update it`.
+msgid ""
+msgstr ""
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "Currency"
+msgstr "Valuta"
+
+#. Field of Currency: a text
+#. Field of Uom: a text
+#. Field of Sequence: a text
+#. Field of Supplier: a text
+#. (and more)
+#: catalog.tr:25 catalog.tr:31 catalog.tr:42 lots.tr:34
+msgctxt "name"
+msgid "code"
+msgstr "Codice"
+
+#. Field of Currency: a text
+#. Field of UomCategory: a text
+#. Field of Uom: a text
+#. Field of Company: a text
+#. (and more)
+#: catalog.tr:16 catalog.tr:26 catalog.tr:32 catalog.tr:43
+msgctxt "name"
+msgid "name"
+msgstr "Nome"
+
+#. Field of Currency: a text
+msgctxt "name"
+msgid "symbol"
+msgstr "Simbolo"
+
+#. Field of Currency: a number
+msgctxt "name"
+msgid "decimals"
+msgstr "Decimali"
+
+#. Field of Currency: a reference to Rounding
+msgctxt "name"
+msgid "rounding"
+msgstr "Arrotondamento"
+
+#. A value of Currency.rounding
+msgctxt "name"
+msgid "HalfEven"
+msgstr "Al pari più vicino"
+
+#. A value of Currency.rounding
+msgctxt "name"
+msgid "HalfUp"
+msgstr "Per eccesso da metà"
+
+#. A value of Currency.rounding
+msgctxt "name"
+msgid "Up"
+msgstr "Per eccesso"
+
+#. A value of Currency.rounding
+msgctxt "name"
+msgid "Down"
+msgstr "Per difetto"
+
+#. Field of Currency: yes or no
+#. Field of Product: yes or no
+#. Field of Customer: yes or no
+#: catalog.tr:21 catalog.tr:38
+msgctxt "name"
+msgid "active"
+msgstr "Attivo"
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "ExchangeRate"
+msgstr "Cambio"
+
+#. Field of ExchangeRate: a reference to Currency
+msgctxt "name"
+msgid "base"
+msgstr "Base"
+
+#. Field of ExchangeRate: a reference to Currency
+msgctxt "name"
+msgid "quote"
+msgstr "Quotata"
+
+#. Field of ExchangeRate: a date
+#. Field of ZonedTime: a date
+#. Field of Receipt: a date
+#. Field of WriteOff: a date
+#. (and more)
+#: lots.tr:13 lots.tr:82
+msgctxt "name"
+msgid "date"
+msgstr "Data"
+
+#. Field of ExchangeRate: a number
+msgctxt "name"
+msgid "rate"
+msgstr "Tasso"
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "UomCategory"
+msgstr "Categoria di unità"
+
+#. Field of UomCategory: a list
+msgctxt "name"
+msgid "uoms"
+msgstr "Unità"
+
+#. Field of UomCategory: a computed value
+msgctxt "name"
+msgid "reference"
+msgstr "Riferimento"
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "Uom"
+msgstr "Unità di misura"
+
+#. Field of Uom: a reference to UomCategory
+msgctxt "name"
+msgid "category"
+msgstr "Categoria"
+
+#. Field of Uom: a number
+msgctxt "name"
+msgid "factor"
+msgstr "Fattore"
+
+#. Field of Uom: a number
+msgctxt "name"
+msgid "divisor"
+msgstr "Divisore"
+
+#. Field of Uom: a number
+#. Field of ZonedTime: a reference to Duration
+msgctxt "name"
+msgid "offset"
+msgstr "Scostamento"
+
+#. Field of Uom: a number
+msgctxt "name"
+msgid "precision"
+msgstr "Precisione"
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "Company"
+msgstr "Azienda"
+
+#. Field of Company: a reference to Currency
+msgctxt "name"
+msgid "currency"
+msgstr "Valuta"
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "User"
+msgstr "Utente"
+
+#. Field of User: a text
+msgctxt "name"
+msgid "login"
+msgstr "Accesso"
+
+#. Field of User: a list
+msgctxt "name"
+msgid "roles"
+msgstr "Ruoli"
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "Sequence"
+msgstr "Numerazione"
+
+#. Field of Sequence: a reference to Company
+msgctxt "name"
+msgid "company"
+msgstr "Azienda"
+
+#. Field of Sequence: a text
+msgctxt "name"
+msgid "pattern"
+msgstr "Formato"
+
+#. Field of Sequence: yes or no
+msgctxt "name"
+msgid "gapless"
+msgstr "Senza salti"
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "ZonedTime"
+msgstr "Ora con fuso"
+
+#. Field of ZonedTime: a date and time
+msgctxt "name"
+msgid "instant"
+msgstr "Istante"
+
+#. Field of ZonedTime: a text
+msgctxt "name"
+msgid "timezone"
+msgstr "Fuso orario"
+
+#. Field of ZonedTime: a number
+msgctxt "name"
+msgid "hour"
+msgstr "Ora"
+
+#. Field of ZonedTime: a number
+msgctxt "name"
+msgid "minute"
+msgstr "Minuto"
+
+#. Field of ZonedTime: a number
+msgctxt "name"
+msgid "weekday"
+msgstr "Giorno della settimana"
+
+#. An entity
+#: catalog.tr:14
+msgctxt "name"
+msgid "Product"
+msgstr "Prodotto"
+
+#. Field of Product: a text
+#: catalog.tr:15
+msgctxt "name"
+msgid "sku"
+msgstr "Codice articolo"
+
+#. Field of Product: a reference to Uom
+#: catalog.tr:17
+msgctxt "name"
+msgid "uom"
+msgstr "Unità di misura"
+
+#. Field of Product: a reference to Storage
+#. Field of Room: a reference to Storage
+#: catalog.tr:18 catalog.tr:44
+msgctxt "name"
+msgid "storage"
+msgstr "Conservazione"
+
+#. A value of Product.storage
+#. A value of Room.storage
+msgctxt "name"
+msgid "Ambient"
+msgstr "Ambiente"
+
+#. A value of Product.storage
+#. A value of Room.storage
+msgctxt "name"
+msgid "Chilled"
+msgstr "Refrigerato"
+
+#. A value of Product.storage
+#. A value of Room.storage
+msgctxt "name"
+msgid "Frozen"
+msgstr "Surgelato"
+
+#. Field of Product: a reference to Duration
+#: catalog.tr:19
+msgctxt "name"
+msgid "shelf_life"
+msgstr "Vita commerciale"
+
+#. Field of Product: a price
+#. Field of OrderLine: a price
+#: catalog.tr:20 orders.tr:61
+msgctxt "name"
+msgid "price"
+msgstr "Prezzo"
+
+#. Field of Product: a list
+#. Field of Receipt: a list
+#: lots.tr:92 lots.tr:15
+msgctxt "name"
+msgid "lots"
+msgstr "Lotti"
+
+#. Field of Product: a quantity
+#. Field of Lot: a quantity
+#: lots.tr:93 lots.tr:49
+msgctxt "name"
+msgid "on_hand"
+msgstr "In giacenza"
+
+#. Field of Product: an amount
+#: lots.tr:94
+msgctxt "name"
+msgid "stock_value"
+msgstr "Valore della giacenza"
+
+#. Field of Product: an amount
+#: lots.tr:95
+msgctxt "name"
+msgid "wasted_value"
+msgstr "Valore scartato"
+
+#. An entity
+#: catalog.tr:24
+msgctxt "name"
+msgid "Supplier"
+msgstr "Fornitore"
+
+#. Field of Supplier: a text
+#. Field of Customer: a text
+#: catalog.tr:27 catalog.tr:37
+msgctxt "name"
+msgid "email"
+msgstr "Email"
+
+#. Field of Supplier: a list
+#: lots.tr:99
+msgctxt "name"
+msgid "receipts"
+msgstr "Ricevimenti"
+
+#. An entity
+#: catalog.tr:30
+msgctxt "name"
+msgid "Customer"
+msgstr "Cliente"
+
+#. Field of Customer: a choice of Retail, Restaurant, Outlet
+#: catalog.tr:33
+msgctxt "name"
+msgid "kind"
+msgstr "Tipo"
+
+#. A value of Customer.kind
+msgctxt "name"
+msgid "Retail"
+msgstr "Dettaglio"
+
+#. A value of Customer.kind
+msgctxt "name"
+msgid "Restaurant"
+msgstr "Ristorante"
+
+#. A value of Customer.kind
+msgctxt "name"
+msgid "Outlet"
+msgstr "Outlet"
+
+#. Field of Customer: a reference to Duration
+#: catalog.tr:36
+msgctxt "name"
+msgid "min_shelf"
+msgstr "Vita minima"
+
+#. Field of Customer: a list
+#. Field of RecallNotice: a text
+#: orders.tr:116 recalls.tr:46
+msgctxt "name"
+msgid "orders"
+msgstr "Ordini"
+
+#. Field of Customer: an amount
+#: orders.tr:117
+msgctxt "name"
+msgid "revenue"
+msgstr "Fatturato"
+
+#. An entity
+#: catalog.tr:41
+msgctxt "name"
+msgid "Room"
+msgstr "Cella"
+
+#. An entity
+#: lots.tr:10
+msgctxt "name"
+msgid "Receipt"
+msgstr "Ricevimento"
+
+#. Field of Receipt: a text
+#. Field of Order: a text
+#: lots.tr:11 orders.tr:10
+msgctxt "name"
+msgid "number"
+msgstr "Numero"
+
+#. Field of Receipt: a reference to Supplier
+#. Field of Lot: a computed value
+#. Field of Recall: a computed value
+#: lots.tr:12 lots.tr:44 recalls.tr:32
+msgctxt "name"
+msgid "supplier"
+msgstr "Fornitore"
+
+#. Field of Receipt: a choice of Draft, Received
+#. Field of Lot: a choice of Pending, Available, Rejected, Expired, Recalled
+#. Field of Order: a choice of Draft, Confirmed, Shipped, Cancelled
+#. Field of Recall: a choice of Open, Closed
+#. (and more)
+#: lots.tr:14 lots.tr:40 orders.tr:13 recalls.tr:29
+msgctxt "name"
+msgid "state"
+msgstr "Stato"
+
+#. A value of Receipt.state
+#. A value of Order.state
+msgctxt "name"
+msgid "Draft"
+msgstr "Bozza"
+
+#. A value of Receipt.state
+msgctxt "name"
+msgid "Received"
+msgstr "Ricevuto"
+
+#. Field of Receipt: a computed value
+#: lots.tr:17
+msgctxt "name"
+msgid "lot_count"
+msgstr "Numero di lotti"
+
+#. Field of Receipt: an amount
+#. Field of Lot: an amount
+#. Field of Stock: an amount
+#. Field of WriteOff: an amount
+#. (and more)
+#: lots.tr:18 lots.tr:47 lots.tr:70 lots.tr:85 orders.tr:85
+msgctxt "name"
+msgid "value"
+msgstr "Valore"
+
+#. Field of Receipt: a computed value
+#: lots.tr:19
+msgctxt "name"
+msgid "rejected"
+msgstr "Respinti"
+
+#. Action of Receipt (a button)
+#. Action of Receipt (a button: Draft → Received)
+#: lots.tr:25 lots.tr:22
+msgctxt "name"
+msgid "receive"
+msgstr "Ricevi"
+
+#. An entity
+#: lots.tr:31
+msgctxt "name"
+msgid "Lot"
+msgstr "Lotto"
+
+#. Field of Lot: a reference to Receipt
+#: lots.tr:32
+msgctxt "name"
+msgid "receipt"
+msgstr "Ricevimento"
+
+#. Field of Lot: a reference to Product
+#. Field of Stock: a reference to Product
+#. Field of OrderLine: a reference to Product
+#: lots.tr:33 lots.tr:67 orders.tr:59
+msgctxt "name"
+msgid "product"
+msgstr "Prodotto"
+
+#. Field of Lot: a date
+#: lots.tr:35
+msgctxt "name"
+msgid "expiry"
+msgstr "Scadenza"
+
+#. Field of Lot: a quantity
+#. Field of Stock: a quantity
+#. Field of WriteOff: a quantity
+#. Field of OrderLine: a quantity
+#. (and more)
+#: lots.tr:36 lots.tr:69 lots.tr:80 orders.tr:60 orders.tr:79 recalls.tr:45
+msgctxt "name"
+msgid "qty"
+msgstr "Quantità"
+
+#. Field of Lot: a price
+#. Field of Order: an amount
+#. Field of OrderLine: an amount
+#: lots.tr:37 orders.tr:19 orders.tr:70
+msgctxt "name"
+msgid "cost"
+msgstr "Costo"
+
+#. Field of Lot: a quantity
+#: lots.tr:38
+msgctxt "name"
+msgid "arrival_temp"
+msgstr "Temperatura all'arrivo"
+
+#. Field of Lot: a reference to Room
+#: lots.tr:39
+msgctxt "name"
+msgid "room"
+msgstr "Cella"
+
+#. A value of Lot.state
+msgctxt "name"
+msgid "Pending"
+msgstr "In attesa"
+
+#. A value of Lot.state
+msgctxt "name"
+msgid "Available"
+msgstr "Disponibile"
+
+#. A value of Lot.state
+msgctxt "name"
+msgid "Rejected"
+msgstr "Respinto"
+
+#. A value of Lot.state
+#. A value of WriteOff.reason
+msgctxt "name"
+msgid "Expired"
+msgstr "Scaduto"
+
+#. A value of Lot.state
+#. A value of WriteOff.reason
+msgctxt "name"
+msgid "Recalled"
+msgstr "Richiamato"
+
+#. Field of Lot: a computed value
+#: lots.tr:45
+msgctxt "name"
+msgid "received"
+msgstr "Ricevuto"
+
+#. Field of Lot: a computed value
+#: lots.tr:46
+msgctxt "name"
+msgid "temp_ok"
+msgstr "Temperatura corretta"
+
+#. Field of Lot: a list
+#: lots.tr:48
+msgctxt "name"
+msgid "write_offs"
+msgstr "Scarti"
+
+#. Field of Lot: a quantity
+#: lots.tr:50
+msgctxt "name"
+msgid "wasted"
+msgstr "Scartato"
+
+#. Field of Lot: a list
+#. Field of OrderLine: a list
+#: orders.tr:95 orders.tr:62
+msgctxt "name"
+msgid "picks"
+msgstr "Prelievi"
+
+#. Field of Lot: a quantity
+#: orders.tr:97
+msgctxt "name"
+msgid "reserved"
+msgstr "Impegnato"
+
+#. Field of Lot: a quantity
+#: orders.tr:98
+msgctxt "name"
+msgid "available"
+msgstr "Disponibile"
+
+#. Field of Lot: a quantity
+#: orders.tr:99
+msgctxt "name"
+msgid "sold"
+msgstr "Venduto"
+
+#. Action of Lot (a button)
+#: orders.tr:103
+msgctxt "name"
+msgid "withdraw"
+msgstr "Ritira"
+
+#. Action of Lot (a button: Pending → Available)
+#. Action of Lot (a button: Pending → Rejected)
+#: lots.tr:57 lots.tr:58
+msgctxt "name"
+msgid "check_in"
+msgstr "Accetta"
+
+#. Action of Lot (a button: Available → Expired)
+#: lots.tr:59
+msgctxt "name"
+msgid "expire"
+msgstr "Fai scadere"
+
+#. Action of Lot (a button: Available | Expired → Recalled)
+#. Field of RecallNotice: a reference to Recall
+#: lots.tr:60 recalls.tr:43
+msgctxt "name"
+msgid "recall"
+msgstr "Richiamo"
+
+#. An entity
+#: lots.tr:66
+msgctxt "name"
+msgid "Stock"
+msgstr "Giacenza"
+
+#. Field of Stock: a reference to Lot
+#. Field of WriteOff: a reference to Lot
+#. Field of Pick: a reference to Lot
+#. Field of Recall: a reference to Lot
+#. (and more)
+#: lots.tr:68 lots.tr:79 orders.tr:78 recalls.tr:26
+msgctxt "name"
+msgid "lot"
+msgstr "Lotto"
+
+#. An entity
+#: lots.tr:78
+msgctxt "name"
+msgid "WriteOff"
+msgstr "Scarto"
+
+#. Field of WriteOff: a reference to WriteOffReason
+#. Field of Recall: a text
+#: lots.tr:81 recalls.tr:27
+msgctxt "name"
+msgid "reason"
+msgstr "Motivo"
+
+#. A value of WriteOff.reason
+msgctxt "name"
+msgid "Damaged"
+msgstr "Danneggiato"
+
+#. Field of WriteOff: a text
+#: lots.tr:83
+msgctxt "name"
+msgid "note"
+msgstr "Nota"
+
+#. An entity
+#: orders.tr:9
+msgctxt "name"
+msgid "Order"
+msgstr "Ordine"
+
+#. Field of Order: a reference to Customer
+#. Field of RecallNotice: a reference to Customer
+#: orders.tr:11 recalls.tr:44
+msgctxt "name"
+msgid "customer"
+msgstr "Cliente"
+
+#. Field of Order: a date
+#: orders.tr:12
+msgctxt "name"
+msgid "delivery"
+msgstr "Consegna"
+
+#. A value of Order.state
+msgctxt "name"
+msgid "Confirmed"
+msgstr "Confermato"
+
+#. A value of Order.state
+msgctxt "name"
+msgid "Shipped"
+msgstr "Spedito"
+
+#. A value of Order.state
+msgctxt "name"
+msgid "Cancelled"
+msgstr "Annullato"
+
+#. Field of Order: a list
+#: orders.tr:14
+msgctxt "name"
+msgid "lines"
+msgstr "Righe"
+
+#. Field of Order: a date
+#: orders.tr:17
+msgctxt "name"
+msgid "accepts_from"
+msgstr "Scadenza minima"
+
+#. Field of Order: an amount
+#: orders.tr:18
+msgctxt "name"
+msgid "total"
+msgstr "Totale"
+
+#. Field of Order: an amount
+#: orders.tr:20
+msgctxt "name"
+msgid "margin"
+msgstr "Margine"
+
+#. Field of Order: a computed value
+#: orders.tr:21
+msgctxt "name"
+msgid "line_count"
+msgstr "Numero di righe"
+
+#. Field of Order: a computed value
+#: orders.tr:22
+msgctxt "name"
+msgid "short_lines"
+msgstr "Righe mancanti"
+
+#. Action of Order (a button)
+#. Action of Order (a button: Draft → Confirmed)
+#: orders.tr:33 orders.tr:29
+msgctxt "name"
+msgid "confirm"
+msgstr "Conferma"
+
+#. Action of Order (a button)
+#. Action of Order (a button: Confirmed → Shipped)
+#: orders.tr:39 orders.tr:30
+msgctxt "name"
+msgid "ship"
+msgstr "Spedisci"
+
+#. Action of Order (a button)
+#: orders.tr:44
+msgctxt "name"
+msgid "allocate"
+msgstr "Preleva"
+
+#. Action of Order (a button: Draft | Confirmed → Cancelled)
+#: orders.tr:31
+msgctxt "name"
+msgid "cancel"
+msgstr "Annulla"
+
+#. An entity
+#: orders.tr:57
+msgctxt "name"
+msgid "OrderLine"
+msgstr "Riga d'ordine"
+
+#. Field of OrderLine: a reference to Order
+#: orders.tr:58
+msgctxt "name"
+msgid "order"
+msgstr "Ordine"
+
+#. Field of OrderLine: a computed value
+#: orders.tr:65
+msgctxt "name"
+msgid "live_picks"
+msgstr "Prelievi attivi"
+
+#. Field of OrderLine: an amount
+#: orders.tr:67
+msgctxt "name"
+msgid "amount"
+msgstr "Importo"
+
+#. Field of OrderLine: a quantity
+#: orders.tr:68
+msgctxt "name"
+msgid "allocated"
+msgstr "Prelevato"
+
+#. Field of OrderLine: a quantity
+#: orders.tr:69
+msgctxt "name"
+msgid "short"
+msgstr "Mancante"
+
+#. An entity
+#: orders.tr:76
+msgctxt "name"
+msgid "Pick"
+msgstr "Prelievo"
+
+#. Field of Pick: a reference to OrderLine
+#: orders.tr:77
+msgctxt "name"
+msgid "line"
+msgstr "Riga"
+
+#. Field of Pick: yes or no
+#: orders.tr:82
+msgctxt "name"
+msgid "withdrawn"
+msgstr "Ritirato"
+
+#. An entity
+#: recalls.tr:25
+msgctxt "name"
+msgid "Recall"
+msgstr "Richiamo"
+
+#. Field of Recall: a date
+#: recalls.tr:28
+msgctxt "name"
+msgid "opened"
+msgstr "Aperto"
+
+#. A value of Recall.state
+msgctxt "name"
+msgid "Open"
+msgstr "Aperto"
+
+#. A value of Recall.state
+msgctxt "name"
+msgid "Closed"
+msgstr "Chiuso"
+
+#. Field of Recall: a list
+#: recalls.tr:30
+msgctxt "name"
+msgid "notices"
+msgstr "Avvisi"
+
+#. Field of Recall: a computed value
+#: recalls.tr:33
+msgctxt "name"
+msgid "customer_count"
+msgstr "Numero di clienti"
+
+#. Field of Recall: a quantity
+#: recalls.tr:34
+msgctxt "name"
+msgid "shipped"
+msgstr "Spedito"
+
+#. Field of Recall: a computed value
+#: recalls.tr:35
+msgctxt "name"
+msgid "pending"
+msgstr "In sospeso"
+
+#. Action of Recall (a button: Open → Closed)
+#: recalls.tr:38
+msgctxt "name"
+msgid "close"
+msgstr "Chiudi"
+
+#. An entity
+#: recalls.tr:42
+msgctxt "name"
+msgid "RecallNotice"
+msgstr "Avviso di richiamo"
+
+#. Field of RecallNotice: yes or no
+#: recalls.tr:47
+msgctxt "name"
+msgid "acknowledged"
+msgstr "Preso atto"
+
+#. A role
+#: security.tr:9
+msgctxt "name"
+msgid "Admin"
+msgstr "Amministratore"
+
+#. A role
+#: security.tr:13
+msgctxt "name"
+msgid "Buyer"
+msgstr "Acquisti"
+
+#. A role
+#: security.tr:20
+msgctxt "name"
+msgid "Sales"
+msgstr "Vendite"
+
+#. A role
+#: security.tr:27
+msgctxt "name"
+msgid "Warehouse"
+msgstr "Magazzino"
+
+#. A role
+#: security.tr:35
+msgctxt "name"
+msgid "Quality"
+msgstr "Qualità"
+
+#. An alert (warning) in the record view of Order
+#. {short_lines} is: values of the record, keep it as written
+#: interfaces/fresh/records.tri
+msgid "{short_lines} lines are not fully picked: pick again or change their quantities"
+msgstr "{short_lines} righe non sono prelevate del tutto: preleva di nuovo o cambia le quantità"
+
+#. An alert (info) in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "Delivered tomorrow: confirm it today to pick its lots"
+msgstr "Si consegna domani: confermalo oggi per prelevare i lotti"
+
+#. A section's title in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "Order"
+msgstr "Ordine"
+
+#. A section's title in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "Totals"
+msgstr "Totali"
+
+#. A section's title in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "Shelf life"
+msgstr "Vita residua"
+
+#. A summary's title in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "By product"
+msgstr "Per prodotto"
+
+#. The question before the action cancel in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "Cancel this order? Its picks free the stock."
+msgstr "Annullare l'ordine? I suoi prelievi liberano la merce."
+
+#. An alert (warning) in the record view "Warehouse" of Order
+#. {short_lines} is: values of the record, keep it as written
+#: interfaces/fresh/records.tri
+msgid "{short_lines} lines to complete before shipping"
+msgstr "{short_lines} righe da completare prima della spedizione"
+
+#. A section's title in the record view "Warehouse" of Order
+#: interfaces/fresh/records.tri
+msgid "To ship"
+msgstr "Da spedire"
+
+#. A section's title in the record view "Picking" of OrderLine
+#: interfaces/fresh/records.tri
+msgid "Line"
+msgstr "Riga"
+
+#. An alert (danger) in the record view of Lot
+#: interfaces/fresh/records.tri
+msgid "Recalled: take it off the shelves"
+msgstr "Richiamato: toglilo dagli scaffali"
+
+#. An alert (warning) in the record view of Lot
+#. {expiry} is: values of the record, keep it as written
+#: interfaces/fresh/records.tri
+msgid "Expires on {expiry}: offer it to the outlet first"
+msgstr "Scade il {expiry}: proponilo prima all'outlet"
+
+#. A section's title in the record view of Lot
+#: interfaces/fresh/records.tri
+msgid "Lot"
+msgstr "Lotto"
+
+#. A section's title in the record view of Lot
+#: interfaces/fresh/records.tri
+msgid "Stock"
+msgstr "Giacenza"
+
+#. A section's title in the record view of Lot
+#: interfaces/fresh/records.tri
+msgid "Cost"
+msgstr "Costo"
+
+#. Only in Order: the number of an order reads otherwise than `number` elsewhere
+msgctxt "Order.number"
+msgid "number"
+msgstr "Numero d'ordine"

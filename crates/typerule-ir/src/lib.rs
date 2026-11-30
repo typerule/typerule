@@ -922,6 +922,10 @@ pub struct Entity {
     pub keep_span: Option<Span>,
     /// `deletable`, `deletable, trash 30 days`: its records can be deleted
     pub deletable: Option<Deletable>,
+    /// `mergeable`: a duplicate record is merged into another (`Interp::merge`)
+    pub mergeable: bool,
+    /// `commented`: its records have comments (typerule_store::comments)
+    pub commented: bool,
     /// `archive 2 years after paid_at` (or the project's `[data] cold_after`, counted from
     /// `updated_at`), `archive never`: when a closed record goes cold
     pub cold: Option<Cold>,

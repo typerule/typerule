@@ -35,6 +35,7 @@ mod cloud;
 mod deploy;
 mod dev;
 mod http;
+mod locales;
 mod saved;
 mod stress;
 mod upgrade;
@@ -47,6 +48,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("check") => check(&args[1..]),
         Some("apps") => apps::apps(&args[1..]),
+        Some("locales") => locales::main(&args[1..]),
         Some("parse") => match args.get(1) {
             Some(file) => parse(Path::new(file)),
             None => usage(),
@@ -116,6 +118,7 @@ fn usage() -> ExitCode {
          typerule apps pull [<name|id>|--all] [--to interfaces/] [path] [--url URL]   apps and views made in the client as .tri files\n  \
          typerule apps push <file.tri> [path] [--url URL]   install interface files now (`typerule serve`/`dev` do at start)\n  \
          typerule apps new <\"Name\"> [--entity E] [--to interfaces/] [path]   a starting .tri file of an app\n  \
+         typerule locales extract|update <language>…|todo <language>|merge <language> <file> [path]   the translations (locales/*.po) in step with the code\n  \
          typerule trace <Entity.field> [path]   what a value depends on and who writes it\n  \
          typerule certify [name…] [path] [--approved-by login]   record metric fingerprints in metrics.lock\n  \
          typerule fmt [--check] [path]          format sources\n  \
@@ -1634,10 +1637,13 @@ fn check(args: &[String]) -> ExitCode {
         let _ = term::emit(&mut writer.lock(), &config, &files, &diag);
     }
     let interfaces = project.interface_files().count();
-    let what = if interfaces > 0 {
-        format!("{modules} modules ({interfaces} interface files)")
-    } else {
-        format!("{modules} modules")
+    let translations = project.locale_files().count();
+    let modules = modules - translations;
+    let what = match (interfaces, translations) {
+        (0, 0) => format!("{modules} modules"),
+        (i, 0) => format!("{modules} modules ({i} interface files)"),
+        (0, t) => format!("{modules} modules ({t} translations)"),
+        (i, t) => format!("{modules} modules ({i} interface files, {t} translations)"),
     };
     if errors == 0 {
         eprintln!("✓ {what} checked, {warnings} warnings");

@@ -1354,6 +1354,24 @@ fn view_body(o: &mut Obj, prefix: &str, out: &mut Vec<Line>) {
             }
         }
     }
+    // a calendar, a timeline, a matrix
+    let shown_as: Vec<Opt> = [
+        "display",
+        "calendar_date",
+        "calendar_end",
+        "timeline_start",
+        "timeline_end",
+        "timeline_lanes",
+        "timeline_scale",
+        "matrix_rows",
+        "matrix_columns",
+        "matrix_cells",
+        "matrix_span",
+    ]
+    .into_iter()
+    .map(by_key)
+    .collect();
+    simple_opts(o, ty, &shown_as, prefix, &[], out);
     simple_opts(o, ty, &[by_key("known")], prefix, &[], out);
     if let Some(d) = o.get(&p("drill")) {
         if options::is_default(ty, "drill", d) {
@@ -1619,6 +1637,10 @@ fn lift_saved_view(d: &J, warnings: &mut Vec<String>) -> Result<SavedView, Strin
         }
     }
     let comment = comment_of(&mut o);
+    // the display a calendar's, a timeline's, a matrix's type already says
+    if cfg.get("display").and_then(J::as_str) == Some(ty) {
+        o.use_("display");
+    }
     view_body(&mut o, "", &mut lines);
     lines.extend(o.raws(false).into_iter().map(Line::Raw));
     Ok(SavedView {

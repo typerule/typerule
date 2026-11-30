@@ -1,0 +1,970 @@
+# The names and texts of the project, to translate (typerule locales extract).
+# Each language is a copy of it, locales/<language>.po (typerule locales update <language>).
+msgid ""
+msgstr ""
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "Currency"
+msgstr ""
+
+#. Field of Currency: a text
+#. Field of Uom: a text
+#. Field of Sequence: a text
+#. Field of Supplier: a text
+#. (and more)
+#: catalog.tr:25 catalog.tr:31 catalog.tr:42 lots.tr:34
+msgctxt "name"
+msgid "code"
+msgstr ""
+
+#. Field of Currency: a text
+#. Field of UomCategory: a text
+#. Field of Uom: a text
+#. Field of Company: a text
+#. (and more)
+#: catalog.tr:16 catalog.tr:26 catalog.tr:32 catalog.tr:43
+msgctxt "name"
+msgid "name"
+msgstr ""
+
+#. Field of Currency: a text
+msgctxt "name"
+msgid "symbol"
+msgstr ""
+
+#. Field of Currency: a number
+msgctxt "name"
+msgid "decimals"
+msgstr ""
+
+#. Field of Currency: a reference to Rounding
+msgctxt "name"
+msgid "rounding"
+msgstr ""
+
+#. A value of Currency.rounding
+msgctxt "name"
+msgid "HalfEven"
+msgstr ""
+
+#. A value of Currency.rounding
+msgctxt "name"
+msgid "HalfUp"
+msgstr ""
+
+#. A value of Currency.rounding
+msgctxt "name"
+msgid "Up"
+msgstr ""
+
+#. A value of Currency.rounding
+msgctxt "name"
+msgid "Down"
+msgstr ""
+
+#. Field of Currency: yes or no
+#. Field of Product: yes or no
+#. Field of Customer: yes or no
+#: catalog.tr:21 catalog.tr:38
+msgctxt "name"
+msgid "active"
+msgstr ""
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "ExchangeRate"
+msgstr ""
+
+#. Field of ExchangeRate: a reference to Currency
+msgctxt "name"
+msgid "base"
+msgstr ""
+
+#. Field of ExchangeRate: a reference to Currency
+msgctxt "name"
+msgid "quote"
+msgstr ""
+
+#. Field of ExchangeRate: a date
+#. Field of ZonedTime: a date
+#. Field of Receipt: a date
+#. Field of WriteOff: a date
+#. (and more)
+#: lots.tr:13 lots.tr:82
+msgctxt "name"
+msgid "date"
+msgstr ""
+
+#. Field of ExchangeRate: a number
+msgctxt "name"
+msgid "rate"
+msgstr ""
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "UomCategory"
+msgstr ""
+
+#. Field of UomCategory: a list
+msgctxt "name"
+msgid "uoms"
+msgstr ""
+
+#. Field of UomCategory: a computed value
+msgctxt "name"
+msgid "reference"
+msgstr ""
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "Uom"
+msgstr ""
+
+#. Field of Uom: a reference to UomCategory
+msgctxt "name"
+msgid "category"
+msgstr ""
+
+#. Field of Uom: a number
+msgctxt "name"
+msgid "factor"
+msgstr ""
+
+#. Field of Uom: a number
+msgctxt "name"
+msgid "divisor"
+msgstr ""
+
+#. Field of Uom: a number
+#. Field of ZonedTime: a reference to Duration
+msgctxt "name"
+msgid "offset"
+msgstr ""
+
+#. Field of Uom: a number
+msgctxt "name"
+msgid "precision"
+msgstr ""
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "Company"
+msgstr ""
+
+#. Field of Company: a reference to Currency
+msgctxt "name"
+msgid "currency"
+msgstr ""
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "User"
+msgstr ""
+
+#. Field of User: a text
+msgctxt "name"
+msgid "login"
+msgstr ""
+
+#. Field of User: a list
+msgctxt "name"
+msgid "roles"
+msgstr ""
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "Sequence"
+msgstr ""
+
+#. Field of Sequence: a reference to Company
+msgctxt "name"
+msgid "company"
+msgstr ""
+
+#. Field of Sequence: a text
+msgctxt "name"
+msgid "pattern"
+msgstr ""
+
+#. Field of Sequence: yes or no
+msgctxt "name"
+msgid "gapless"
+msgstr ""
+
+#. An entity (of the standard library)
+msgctxt "name"
+msgid "ZonedTime"
+msgstr ""
+
+#. Field of ZonedTime: a date and time
+msgctxt "name"
+msgid "instant"
+msgstr ""
+
+#. Field of ZonedTime: a text
+msgctxt "name"
+msgid "timezone"
+msgstr ""
+
+#. Field of ZonedTime: a number
+msgctxt "name"
+msgid "hour"
+msgstr ""
+
+#. Field of ZonedTime: a number
+msgctxt "name"
+msgid "minute"
+msgstr ""
+
+#. Field of ZonedTime: a number
+msgctxt "name"
+msgid "weekday"
+msgstr ""
+
+#. An entity
+#: catalog.tr:14
+msgctxt "name"
+msgid "Product"
+msgstr ""
+
+#. Field of Product: a text
+#: catalog.tr:15
+msgctxt "name"
+msgid "sku"
+msgstr ""
+
+#. Field of Product: a reference to Uom
+#: catalog.tr:17
+msgctxt "name"
+msgid "uom"
+msgstr ""
+
+#. Field of Product: a reference to Storage
+#. Field of Room: a reference to Storage
+#: catalog.tr:18 catalog.tr:44
+msgctxt "name"
+msgid "storage"
+msgstr ""
+
+#. A value of Product.storage
+#. A value of Room.storage
+msgctxt "name"
+msgid "Ambient"
+msgstr ""
+
+#. A value of Product.storage
+#. A value of Room.storage
+msgctxt "name"
+msgid "Chilled"
+msgstr ""
+
+#. A value of Product.storage
+#. A value of Room.storage
+msgctxt "name"
+msgid "Frozen"
+msgstr ""
+
+#. Field of Product: a reference to Duration
+#: catalog.tr:19
+msgctxt "name"
+msgid "shelf_life"
+msgstr ""
+
+#. Field of Product: a price
+#. Field of OrderLine: a price
+#: catalog.tr:20 orders.tr:61
+msgctxt "name"
+msgid "price"
+msgstr ""
+
+#. Field of Product: a list
+#. Field of Receipt: a list
+#: lots.tr:92 lots.tr:15
+msgctxt "name"
+msgid "lots"
+msgstr ""
+
+#. Field of Product: a quantity
+#. Field of Lot: a quantity
+#: lots.tr:93 lots.tr:49
+msgctxt "name"
+msgid "on_hand"
+msgstr ""
+
+#. Field of Product: an amount
+#: lots.tr:94
+msgctxt "name"
+msgid "stock_value"
+msgstr ""
+
+#. Field of Product: an amount
+#: lots.tr:95
+msgctxt "name"
+msgid "wasted_value"
+msgstr ""
+
+#. An entity
+#: catalog.tr:24
+msgctxt "name"
+msgid "Supplier"
+msgstr ""
+
+#. Field of Supplier: a text
+#. Field of Customer: a text
+#: catalog.tr:27 catalog.tr:37
+msgctxt "name"
+msgid "email"
+msgstr ""
+
+#. Field of Supplier: a list
+#: lots.tr:99
+msgctxt "name"
+msgid "receipts"
+msgstr ""
+
+#. An entity
+#: catalog.tr:30
+msgctxt "name"
+msgid "Customer"
+msgstr ""
+
+#. Field of Customer: a choice of Retail, Restaurant, Outlet
+#: catalog.tr:33
+msgctxt "name"
+msgid "kind"
+msgstr ""
+
+#. A value of Customer.kind
+msgctxt "name"
+msgid "Retail"
+msgstr ""
+
+#. A value of Customer.kind
+msgctxt "name"
+msgid "Restaurant"
+msgstr ""
+
+#. A value of Customer.kind
+msgctxt "name"
+msgid "Outlet"
+msgstr ""
+
+#. Field of Customer: a reference to Duration
+#: catalog.tr:36
+msgctxt "name"
+msgid "min_shelf"
+msgstr ""
+
+#. Field of Customer: a list
+#. Field of RecallNotice: a text
+#: orders.tr:116 recalls.tr:46
+msgctxt "name"
+msgid "orders"
+msgstr ""
+
+#. Field of Customer: an amount
+#: orders.tr:117
+msgctxt "name"
+msgid "revenue"
+msgstr ""
+
+#. An entity
+#: catalog.tr:41
+msgctxt "name"
+msgid "Room"
+msgstr ""
+
+#. An entity
+#: lots.tr:10
+msgctxt "name"
+msgid "Receipt"
+msgstr ""
+
+#. Field of Receipt: a text
+#. Field of Order: a text
+#: lots.tr:11 orders.tr:10
+msgctxt "name"
+msgid "number"
+msgstr ""
+
+#. Field of Receipt: a reference to Supplier
+#. Field of Lot: a computed value
+#. Field of Recall: a computed value
+#: lots.tr:12 lots.tr:44 recalls.tr:32
+msgctxt "name"
+msgid "supplier"
+msgstr ""
+
+#. Field of Receipt: a choice of Draft, Received
+#. Field of Lot: a choice of Pending, Available, Rejected, Expired, Recalled
+#. Field of Order: a choice of Draft, Confirmed, Shipped, Cancelled
+#. Field of Recall: a choice of Open, Closed
+#. (and more)
+#: lots.tr:14 lots.tr:40 orders.tr:13 recalls.tr:29
+msgctxt "name"
+msgid "state"
+msgstr ""
+
+#. A value of Receipt.state
+#. A value of Order.state
+msgctxt "name"
+msgid "Draft"
+msgstr ""
+
+#. A value of Receipt.state
+msgctxt "name"
+msgid "Received"
+msgstr ""
+
+#. Field of Receipt: a computed value
+#: lots.tr:17
+msgctxt "name"
+msgid "lot_count"
+msgstr ""
+
+#. Field of Receipt: an amount
+#. Field of Lot: an amount
+#. Field of Stock: an amount
+#. Field of WriteOff: an amount
+#. (and more)
+#: lots.tr:18 lots.tr:47 lots.tr:70 lots.tr:85 orders.tr:85
+msgctxt "name"
+msgid "value"
+msgstr ""
+
+#. Field of Receipt: a computed value
+#: lots.tr:19
+msgctxt "name"
+msgid "rejected"
+msgstr ""
+
+#. Action of Receipt (a button)
+#. Action of Receipt (a button: Draft → Received)
+#: lots.tr:25 lots.tr:22
+msgctxt "name"
+msgid "receive"
+msgstr ""
+
+#. An entity
+#: lots.tr:31
+msgctxt "name"
+msgid "Lot"
+msgstr ""
+
+#. Field of Lot: a reference to Receipt
+#: lots.tr:32
+msgctxt "name"
+msgid "receipt"
+msgstr ""
+
+#. Field of Lot: a reference to Product
+#. Field of Stock: a reference to Product
+#. Field of OrderLine: a reference to Product
+#: lots.tr:33 lots.tr:67 orders.tr:59
+msgctxt "name"
+msgid "product"
+msgstr ""
+
+#. Field of Lot: a date
+#: lots.tr:35
+msgctxt "name"
+msgid "expiry"
+msgstr ""
+
+#. Field of Lot: a quantity
+#. Field of Stock: a quantity
+#. Field of WriteOff: a quantity
+#. Field of OrderLine: a quantity
+#. (and more)
+#: lots.tr:36 lots.tr:69 lots.tr:80 orders.tr:60 orders.tr:79 recalls.tr:45
+msgctxt "name"
+msgid "qty"
+msgstr ""
+
+#. Field of Lot: a price
+#. Field of Order: an amount
+#. Field of OrderLine: an amount
+#: lots.tr:37 orders.tr:19 orders.tr:70
+msgctxt "name"
+msgid "cost"
+msgstr ""
+
+#. Field of Lot: a quantity
+#: lots.tr:38
+msgctxt "name"
+msgid "arrival_temp"
+msgstr ""
+
+#. Field of Lot: a reference to Room
+#: lots.tr:39
+msgctxt "name"
+msgid "room"
+msgstr ""
+
+#. A value of Lot.state
+msgctxt "name"
+msgid "Pending"
+msgstr ""
+
+#. A value of Lot.state
+msgctxt "name"
+msgid "Available"
+msgstr ""
+
+#. A value of Lot.state
+msgctxt "name"
+msgid "Rejected"
+msgstr ""
+
+#. A value of Lot.state
+#. A value of WriteOff.reason
+msgctxt "name"
+msgid "Expired"
+msgstr ""
+
+#. A value of Lot.state
+#. A value of WriteOff.reason
+msgctxt "name"
+msgid "Recalled"
+msgstr ""
+
+#. Field of Lot: a computed value
+#: lots.tr:45
+msgctxt "name"
+msgid "received"
+msgstr ""
+
+#. Field of Lot: a computed value
+#: lots.tr:46
+msgctxt "name"
+msgid "temp_ok"
+msgstr ""
+
+#. Field of Lot: a list
+#: lots.tr:48
+msgctxt "name"
+msgid "write_offs"
+msgstr ""
+
+#. Field of Lot: a quantity
+#: lots.tr:50
+msgctxt "name"
+msgid "wasted"
+msgstr ""
+
+#. Field of Lot: a list
+#. Field of OrderLine: a list
+#: orders.tr:95 orders.tr:62
+msgctxt "name"
+msgid "picks"
+msgstr ""
+
+#. Field of Lot: a quantity
+#: orders.tr:97
+msgctxt "name"
+msgid "reserved"
+msgstr ""
+
+#. Field of Lot: a quantity
+#: orders.tr:98
+msgctxt "name"
+msgid "available"
+msgstr ""
+
+#. Field of Lot: a quantity
+#: orders.tr:99
+msgctxt "name"
+msgid "sold"
+msgstr ""
+
+#. Action of Lot (a button)
+#: orders.tr:103
+msgctxt "name"
+msgid "withdraw"
+msgstr ""
+
+#. Action of Lot (a button: Pending → Available)
+#. Action of Lot (a button: Pending → Rejected)
+#: lots.tr:57 lots.tr:58
+msgctxt "name"
+msgid "check_in"
+msgstr ""
+
+#. Action of Lot (a button: Available → Expired)
+#: lots.tr:59
+msgctxt "name"
+msgid "expire"
+msgstr ""
+
+#. Action of Lot (a button: Available | Expired → Recalled)
+#. Field of RecallNotice: a reference to Recall
+#: lots.tr:60 recalls.tr:43
+msgctxt "name"
+msgid "recall"
+msgstr ""
+
+#. An entity
+#: lots.tr:66
+msgctxt "name"
+msgid "Stock"
+msgstr ""
+
+#. Field of Stock: a reference to Lot
+#. Field of WriteOff: a reference to Lot
+#. Field of Pick: a reference to Lot
+#. Field of Recall: a reference to Lot
+#. (and more)
+#: lots.tr:68 lots.tr:79 orders.tr:78 recalls.tr:26
+msgctxt "name"
+msgid "lot"
+msgstr ""
+
+#. An entity
+#: lots.tr:78
+msgctxt "name"
+msgid "WriteOff"
+msgstr ""
+
+#. Field of WriteOff: a reference to WriteOffReason
+#. Field of Recall: a text
+#: lots.tr:81 recalls.tr:27
+msgctxt "name"
+msgid "reason"
+msgstr ""
+
+#. A value of WriteOff.reason
+msgctxt "name"
+msgid "Damaged"
+msgstr ""
+
+#. Field of WriteOff: a text
+#: lots.tr:83
+msgctxt "name"
+msgid "note"
+msgstr ""
+
+#. An entity
+#: orders.tr:9
+msgctxt "name"
+msgid "Order"
+msgstr ""
+
+#. Field of Order: a reference to Customer
+#. Field of RecallNotice: a reference to Customer
+#: orders.tr:11 recalls.tr:44
+msgctxt "name"
+msgid "customer"
+msgstr ""
+
+#. Field of Order: a date
+#: orders.tr:12
+msgctxt "name"
+msgid "delivery"
+msgstr ""
+
+#. A value of Order.state
+msgctxt "name"
+msgid "Confirmed"
+msgstr ""
+
+#. A value of Order.state
+msgctxt "name"
+msgid "Shipped"
+msgstr ""
+
+#. A value of Order.state
+msgctxt "name"
+msgid "Cancelled"
+msgstr ""
+
+#. Field of Order: a list
+#: orders.tr:14
+msgctxt "name"
+msgid "lines"
+msgstr ""
+
+#. Field of Order: a date
+#: orders.tr:17
+msgctxt "name"
+msgid "accepts_from"
+msgstr ""
+
+#. Field of Order: an amount
+#: orders.tr:18
+msgctxt "name"
+msgid "total"
+msgstr ""
+
+#. Field of Order: an amount
+#: orders.tr:20
+msgctxt "name"
+msgid "margin"
+msgstr ""
+
+#. Field of Order: a computed value
+#: orders.tr:21
+msgctxt "name"
+msgid "line_count"
+msgstr ""
+
+#. Field of Order: a computed value
+#: orders.tr:22
+msgctxt "name"
+msgid "short_lines"
+msgstr ""
+
+#. Action of Order (a button)
+#. Action of Order (a button: Draft → Confirmed)
+#: orders.tr:33 orders.tr:29
+msgctxt "name"
+msgid "confirm"
+msgstr ""
+
+#. Action of Order (a button)
+#. Action of Order (a button: Confirmed → Shipped)
+#: orders.tr:39 orders.tr:30
+msgctxt "name"
+msgid "ship"
+msgstr ""
+
+#. Action of Order (a button)
+#: orders.tr:44
+msgctxt "name"
+msgid "allocate"
+msgstr ""
+
+#. Action of Order (a button: Draft | Confirmed → Cancelled)
+#: orders.tr:31
+msgctxt "name"
+msgid "cancel"
+msgstr ""
+
+#. An entity
+#: orders.tr:57
+msgctxt "name"
+msgid "OrderLine"
+msgstr ""
+
+#. Field of OrderLine: a reference to Order
+#: orders.tr:58
+msgctxt "name"
+msgid "order"
+msgstr ""
+
+#. Field of OrderLine: a computed value
+#: orders.tr:65
+msgctxt "name"
+msgid "live_picks"
+msgstr ""
+
+#. Field of OrderLine: an amount
+#: orders.tr:67
+msgctxt "name"
+msgid "amount"
+msgstr ""
+
+#. Field of OrderLine: a quantity
+#: orders.tr:68
+msgctxt "name"
+msgid "allocated"
+msgstr ""
+
+#. Field of OrderLine: a quantity
+#: orders.tr:69
+msgctxt "name"
+msgid "short"
+msgstr ""
+
+#. An entity
+#: orders.tr:76
+msgctxt "name"
+msgid "Pick"
+msgstr ""
+
+#. Field of Pick: a reference to OrderLine
+#: orders.tr:77
+msgctxt "name"
+msgid "line"
+msgstr ""
+
+#. Field of Pick: yes or no
+#: orders.tr:82
+msgctxt "name"
+msgid "withdrawn"
+msgstr ""
+
+#. An entity
+#: recalls.tr:25
+msgctxt "name"
+msgid "Recall"
+msgstr ""
+
+#. Field of Recall: a date
+#: recalls.tr:28
+msgctxt "name"
+msgid "opened"
+msgstr ""
+
+#. A value of Recall.state
+msgctxt "name"
+msgid "Open"
+msgstr ""
+
+#. A value of Recall.state
+msgctxt "name"
+msgid "Closed"
+msgstr ""
+
+#. Field of Recall: a list
+#: recalls.tr:30
+msgctxt "name"
+msgid "notices"
+msgstr ""
+
+#. Field of Recall: a computed value
+#: recalls.tr:33
+msgctxt "name"
+msgid "customer_count"
+msgstr ""
+
+#. Field of Recall: a quantity
+#: recalls.tr:34
+msgctxt "name"
+msgid "shipped"
+msgstr ""
+
+#. Field of Recall: a computed value
+#: recalls.tr:35
+msgctxt "name"
+msgid "pending"
+msgstr ""
+
+#. Action of Recall (a button: Open → Closed)
+#: recalls.tr:38
+msgctxt "name"
+msgid "close"
+msgstr ""
+
+#. An entity
+#: recalls.tr:42
+msgctxt "name"
+msgid "RecallNotice"
+msgstr ""
+
+#. Field of RecallNotice: yes or no
+#: recalls.tr:47
+msgctxt "name"
+msgid "acknowledged"
+msgstr ""
+
+#. A role
+#: security.tr:9
+msgctxt "name"
+msgid "Admin"
+msgstr ""
+
+#. A role
+#: security.tr:13
+msgctxt "name"
+msgid "Buyer"
+msgstr ""
+
+#. A role
+#: security.tr:20
+msgctxt "name"
+msgid "Sales"
+msgstr ""
+
+#. A role
+#: security.tr:27
+msgctxt "name"
+msgid "Warehouse"
+msgstr ""
+
+#. A role
+#: security.tr:35
+msgctxt "name"
+msgid "Quality"
+msgstr ""
+
+#. An alert (warning) in the record view of Order
+#. {short_lines} is: values of the record, keep it as written
+#: interfaces/fresh/records.tri
+msgid "{short_lines} lines are not fully picked: pick again or change their quantities"
+msgstr ""
+
+#. An alert (info) in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "Delivered tomorrow: confirm it today to pick its lots"
+msgstr ""
+
+#. A section's title in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "Order"
+msgstr ""
+
+#. A section's title in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "Totals"
+msgstr ""
+
+#. A section's title in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "Shelf life"
+msgstr ""
+
+#. A summary's title in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "By product"
+msgstr ""
+
+#. The question before the action cancel in the record view of Order
+#: interfaces/fresh/records.tri
+msgid "Cancel this order? Its picks free the stock."
+msgstr ""
+
+#. An alert (warning) in the record view "Warehouse" of Order
+#. {short_lines} is: values of the record, keep it as written
+#: interfaces/fresh/records.tri
+msgid "{short_lines} lines to complete before shipping"
+msgstr ""
+
+#. A section's title in the record view "Warehouse" of Order
+#: interfaces/fresh/records.tri
+msgid "To ship"
+msgstr ""
+
+#. A section's title in the record view "Picking" of OrderLine
+#: interfaces/fresh/records.tri
+msgid "Line"
+msgstr ""
+
+#. An alert (danger) in the record view of Lot
+#: interfaces/fresh/records.tri
+msgid "Recalled: take it off the shelves"
+msgstr ""
+
+#. An alert (warning) in the record view of Lot
+#. {expiry} is: values of the record, keep it as written
+#: interfaces/fresh/records.tri
+msgid "Expires on {expiry}: offer it to the outlet first"
+msgstr ""
+
+#. A section's title in the record view of Lot
+#: interfaces/fresh/records.tri
+msgid "Lot"
+msgstr ""
+
+#. A section's title in the record view of Lot
+#: interfaces/fresh/records.tri
+msgid "Stock"
+msgstr ""
+
+#. A section's title in the record view of Lot
+#: interfaces/fresh/records.tri
+msgid "Cost"
+msgstr ""

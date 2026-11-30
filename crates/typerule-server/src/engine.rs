@@ -20,6 +20,7 @@ use typerule_store::source::{head, load_renames, renamed, Cache, DbSource, Renam
 use typerule_store::{materialized_formulas, Conn, Database, Sink};
 
 mod apps;
+mod comments;
 mod complete;
 mod consent;
 mod dev;
@@ -391,6 +392,11 @@ pub enum Req {
     UploadsChecked {
         body: J,
     },
+    /// `GET /v1/search?q=`: every entity at once (⌘K)
+    SearchAll {
+        q: String,
+        limit: usize,
+    },
     Search {
         entity: String,
         q: String,
@@ -496,7 +502,8 @@ impl Req {
             | Req::History { .. }
             | Req::Trash { .. }
             | Req::File { .. }
-            | Req::Search { .. } => true,
+            | Req::Search { .. }
+            | Req::SearchAll { .. } => true,
             // formulas evaluated as the caller and completions are reads sent as `POST`
             Req::Views { method, path, .. } => {
                 method == "GET" || path == "/v1/eval" || path == "/v1/complete"
@@ -697,6 +704,8 @@ pub struct Engine {
     files: Vec<(PathBuf, String)>,
     /// the record views of the interface files (`record of Order:`), as JSON definitions
     records: Vec<J>,
+    /// the translations of the project's names and texts (`locales/it.po`), by language
+    locales: J,
     checked: Rc<Checked>,
     /// the values of typerule.toml's variables here (`Outside::env`): every model it checks gets them
     env: std::collections::BTreeMap<String, String>,
@@ -789,6 +798,26 @@ fn record_views(project: &Project) -> Vec<J> {
         .flatten()
         .filter(|d| d["kind"] == json!("record"))
         .collect()
+}
+
+/// The translations of a project (`locales/it.po`), by language: `{it: {names, entities,
+/// texts}}`. A file that does not read gives none (the checker says why).
+fn locales(project: &Project) -> J {
+    let mut out = serde_json::Map::new();
+    for (lang, f) in project.locale_files() {
+        if !typerule_sema::locales::is_language(lang) {
+            continue;
+        }
+        // (the entries translated and not fuzzy: those someone looked at)
+        if let Ok(c) = typerule_sema::locales::parse(&f.text) {
+            let l = typerule_sema::locales::locale(&c);
+            out.insert(
+                lang.to_string(),
+                json!({ "names": l.names, "entities": l.entities, "texts": l.texts }),
+            );
+        }
+    }
+    J::Object(out)
 }
 
 /// The interface files of a project, as `typerule dev` compares them.
@@ -897,6 +926,7 @@ impl Engine {
             root: cfg.root.clone(),
             files,
             records: record_views(&project),
+            locales: locales(&project),
             checked: Rc::new(checked),
             url: cfg.url.clone(),
             schema,
@@ -3438,6 +3468,7 @@ impl Engine {
                 after,
                 shown,
             } => self.search(&who, &entity, &q, limit, after.as_deref(), shown),
+            Req::SearchAll { q, limit } => self.search_all(&who, &q, limit),
             Req::Tx { body, key } => self.tx(&who, &body, &key),
             Req::DevFiles => self.dev_files(&who),
             Req::DevRead { path } => self.dev_read(&who, &path),
@@ -3890,7 +3921,7 @@ impl Engine {
         // shows the records; a file that does not convert gives none (the checker says why)
         Ok(reply(
             200,
-            json!({ "entities": entities, "base": i.store.base, "records": self.records }),
+            json!({ "entities": entities, "base": i.store.base, "records": self.records, "locales": self.locales }),
         ))
     }
 
@@ -4281,6 +4312,16 @@ impl Engine {
         Ok(reply(200, out))
     }
 
+    fn search_all(&mut self, who: &Principal, q: &str, limit: usize) -> Result<Reply, Fail> {
+        let checked = self.checked.clone();
+        let model = checked.model.as_ref().unwrap();
+        let mut i = self.interp(model, Some(who), None)?;
+        Ok(reply(
+            200,
+            typerule_api::search_all(&mut i, model, q, limit)?,
+        ))
+    }
+
     fn search(
         &mut self,
         who: &Principal,
@@ -4538,18 +4579,29 @@ impl Engine {
                 ));
             }
         }
+        // (a merge decides on both records: the one that stays, `id`, and its duplicate, `from`)
         let targets: Vec<u64> = ops
             .iter()
             .filter(|o| o["op"] != json!("create"))
-            .filter_map(|o| o["id"].as_u64())
+            .flat_map(|o| [o["id"].as_u64(), o["from"].as_u64()])
+            .flatten()
             .collect();
         // `"conflicts": "fields"`: an update conflicts only with changes of the fields it
         // writes (what others changed in the other fields is kept, the update goes on top of
         // it); an action, a removal or a deletion decides on the whole record
         let by_field = body["conflicts"] == json!("fields");
         let mut written: HashMap<u64, Option<HashSet<String>>> = HashMap::new();
-        for o in ops.iter().filter(|o| o["op"] != json!("create")) {
-            let Some(id) = o["id"].as_u64() else { continue };
+        let whole_from: Vec<(u64, &J)> = ops
+            .iter()
+            .filter(|o| o["op"] == json!("merge"))
+            .filter_map(|o| Some((o["from"].as_u64()?, o)))
+            .collect();
+        for (id, o) in ops
+            .iter()
+            .filter(|o| o["op"] != json!("create"))
+            .filter_map(|o| Some((o["id"].as_u64()?, o)))
+            .chain(whole_from)
+        {
             let fields = (by_field && o["op"] == json!("update"))
                 .then(|| {
                     o["values"]

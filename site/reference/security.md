@@ -70,6 +70,7 @@ hide | show target[, target…]
 | `edit` | changing fields (`edit Entity` covers every field) |
 | `run` | running an action (`run Entity.action`) |
 | `erase` | erasing the personal data of a record (`erase Customer`: [Retention and erasure](/reference/retention#erase)) |
+| `comment` | writing comments on the records of a `commented` entity (reading them comes with `read`: [Entities](/reference/entities#comments-commented)) |
 | `all` | every verb |
 | `hide` | hides fields from the role's users: `hide Product.cost` |
 | `show` | gives back fields that another role of the user hides: `show Product.cost` |

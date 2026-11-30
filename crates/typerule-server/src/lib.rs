@@ -32,7 +32,7 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value as J};
 use std::collections::{HashMap, HashSet};
@@ -534,6 +534,16 @@ pub enum SignInMail {
     Code { to: String, code: String },
     /// an admin invited the user of `login` to the app
     Invite { to: String, login: String },
+    /// a comment that mentions the user (`mention`), or answers in a record they commented
+    /// on: who wrote it, the record, the start of its text, the record's address in the app
+    Notice {
+        to: String,
+        by: String,
+        record: String,
+        excerpt: String,
+        path: String,
+        mention: bool,
+    },
 }
 
 /// Sends the sign-in's emails: with it, users sign in with a code sent by email
@@ -1419,6 +1429,22 @@ async fn blob(
     r
 }
 
+async fn search_all(
+    State(app): State<Shared>,
+    Ten(t): Ten,
+    method: Method,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let text = q.get("q").cloned().unwrap_or_default(); // fallback: no text finds nothing
+    let limit = q.get("limit").and_then(|v| v.parse().ok()); // fallback: not a number: 5
+    let limit = limit.unwrap_or(5); // fallback: the first five of each
+    match authenticate(&app, &t, &method, &headers).await {
+        Ok(who) => call(&t, who, Req::SearchAll { q: text, limit }).await,
+        Err(r) => r,
+    }
+}
+
 async fn search(
     State(app): State<Shared>,
     Ten(t): Ten,
@@ -2075,8 +2101,22 @@ async fn views_api(
         Err(r) => return r,
     };
     match answer {
-        Some(Reply { status, body, .. }) => {
-            if write && status < 300 {
+        Some(Reply {
+            status, mut body, ..
+        }) => {
+            // the emails of the notices of a comment: sent after the answer, by the host's sender
+            if let Some(J::Array(mails)) = body.as_object_mut().and_then(|o| o.remove("_mail")) {
+                send_notices(&app, &t.id, &host_of(&headers), mails);
+            }
+            if write && status < 300 && uri.path().starts_with("/v1/records/") {
+                let event = json!({ "type": "comments", "path": uri.path() });
+                let _ = t.events.send(event); // fallback: no one listening
+            } else if write
+                && status < 300
+                && !uri.path().starts_with("/v1/notices")
+                && !uri.path().starts_with("/v1/me/")
+                && !uri.path().starts_with("/v1/comments/")
+            {
                 let entity = body["view"]["entity"].clone();
                 let _ = t.events.send(json!({ "type": "views", "entity": entity }));
             }
@@ -2149,6 +2189,40 @@ async fn auth_methods(State(app): State<Shared>, Ten(_t): Ten) -> Response {
 }
 
 /// The email's details, taken out of the engine's answer before it goes to the browser.
+/// The emails of comments' notices, each sent on its own (a failure is logged: the notice is
+/// in the inbox anyway); without a sender (`typerule dev`), written to the log.
+fn send_notices(app: &Shared, tenant: &str, host: &str, mails: Vec<J>) {
+    for m in mails {
+        let s = |k: &str| m[k].as_str().unwrap_or("").to_string(); // fallback: the engine wrote them all
+        let mail = SignInMail::Notice {
+            to: s("to"),
+            by: s("by"),
+            record: s("record"),
+            excerpt: s("excerpt"),
+            path: s("path"),
+            mention: s("kind") == "mention",
+        };
+        match app.sign_in.clone() {
+            Some(sender) => {
+                let (tenant, host) = (tenant.to_string(), host.to_string());
+                tokio::spawn(async move {
+                    if let Err(e) = sender.send(&tenant, &host, mail).await {
+                        eprintln!(
+                            "typerule: the email of a comment's notice could not be sent: {e}"
+                        );
+                    }
+                });
+            }
+            None => eprintln!(
+                "typerule: (no sender of emails) a notice for {}: {} on {}",
+                s("to"),
+                s("by"),
+                s("record")
+            ),
+        }
+    }
+}
+
 fn take_send(body: &mut J) -> Option<J> {
     body.as_object_mut().and_then(|o| o.remove("_send"))
 }
@@ -3157,6 +3231,7 @@ impl Host {
                 "/v1/blobs/{*key}",
                 get(blob).put(blob).layer(DefaultBodyLimit::disable()),
             )
+            .route("/v1/search", get(search_all))
             .route("/v1/search/{entity}", get(search))
             .route("/v1/tx", post(tx))
             .route("/v1/stream", get(stream))
@@ -3207,6 +3282,14 @@ impl Host {
                 get(views_api).put(views_api).delete(views_api),
             )
             .route("/v1/directory", get(views_api))
+            .route(
+                "/v1/records/{entity}/{id}/comments",
+                get(views_api).post(views_api),
+            )
+            .route("/v1/comments/{id}", put(views_api).delete(views_api))
+            .route("/v1/notices", get(views_api))
+            .route("/v1/notices/read", post(views_api))
+            .route("/v1/me/settings", get(views_api).put(views_api))
             .route("/v1/eval", post(views_api))
             .route("/v1/complete", post(views_api))
             .route("/v1/apps/{*rest}", get(views_api).post(views_api))

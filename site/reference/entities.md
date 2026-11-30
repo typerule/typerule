@@ -40,6 +40,8 @@ An entity's body is a list of **members**:
 | `shown as f"…"`, `shown as short: f"…"` | [how its records are shown](#how-records-are-shown) |
 | `check`, `warn`, `unique (…)`, `frozen when …`, `live …` | [Rules](/reference/rules) |
 | `retain 10 years after date`, `expire 2 days after created_at`, `history 1 year`, `history last 10`, `history none`, `deletable, trash 30 days` | [Retention and erasure](/reference/retention) |
+| `mergeable` | [duplicates merged](#duplicates-mergeable) |
+| `commented` | [comments on its records](#comments-commented) |
 | `flow field:` and `action name:` | [Flows and actions](/reference/flows-and-actions) |
 | `post to Ledger:` | [Ledgers](/reference/ledgers) |
 | `fn name(…):` | [methods](#functions) |
@@ -503,6 +505,56 @@ entity Page:
     slug: Text unique
     title: Text
 ```
+
+### Duplicates: `mergeable`
+
+Two records that are the same thing (a customer entered twice: `Rossi Trattoria` and
+`Trattoria Rossi`) are merged when their entity says `mergeable`:
+
+```typerule
+entity Customer:
+    mergeable
+    name: Text
+    email: Email?
+```
+
+The merge keeps one record and takes the other away, in one transaction (`{"op": "merge",
+"entity": "Customer", "id": 3, "from": 5}` in [`/v1/tx`](/reference/http-api#transactions), or
+**Merge a duplicate into this…** in the record pane, which compares the two field by field and
+lets you pick what the record keeps of the duplicate):
+
+- every stored reference to the duplicate becomes a reference to the record that stays: a
+  document's (frozen ones too: they named the same customer), a line's, a list's or a set's
+  (once, if both were there), and its own lines (`parent`) move with it;
+- the duplicate goes, as a deleted record does: reading it answers `410` with `merge:
+  Customer#5 into Customer#3`, and its history stays as the entity keeps it;
+- it needs `edit` on both records; it is refused while a retention keeps the duplicate, and
+  when rows of a [ledger](/reference/ledgers) name it: they are history, signed in the chain of
+  the commits, and are never rewritten (merge duplicates before they post).
+
+### Comments: `commented`
+
+The records of an entity that says `commented` have comments: a conversation about the
+record, beside it, that is not data of the model (it is not in formulas, ledgers or checks,
+nor in the chain of the commits, and it is kept through every deploy):
+
+```typerule
+entity Customer:
+    commented
+    name: Text
+
+role Sales:
+    read, edit, comment Customer
+```
+
+Whoever may read a record reads its comments; writing one needs the `comment` permission
+([Security](/reference/security#rules)). A comment mentions people with `@`: the web client's
+picker finds them by name, login or email and writes `@[Anna Rossi](user:12)`; `@anna` and
+`@anna@example.com` mention too. Each person mentioned who may read the record is told
+(`mention`), and so is everyone else who commented there (`reply`), never the author: in
+their **Inbox**, and by email, each as they choose (both on by default). Its author changes or
+deletes a comment (an admin deletes too); a deleted one keeps its place, without its text.
+The API: [comments](/reference/http-api#comments-and-the-inbox).
 
 ## Temporary entities
 

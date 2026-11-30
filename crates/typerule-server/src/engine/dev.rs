@@ -726,6 +726,7 @@ impl Engine {
             .map(|f| (f.path.clone(), f.text.clone()))
             .collect();
         self.records = super::record_views(&project);
+        self.locales = super::locales(&project);
         self.modules = project
             .files()
             .map(|f| {

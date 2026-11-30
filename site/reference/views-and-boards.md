@@ -127,6 +127,48 @@ with parameters asks for them in a form beside its button.
 How a record is laid out (sections, alerts, the tables and their columns, where the actions
 go) is a [record view](/reference/interfaces#record-views) of an interface file.
 
+The record of a `commented` entity has its **Comments** under it: `@` finds the people to
+mention by name, login or email; who is mentioned, and who commented there before, find it
+in their **🔔 Inbox** (the menu shows how many are unread) and by email, as each chooses at the
+foot of the inbox. The record of a `mergeable` entity has **Merge a duplicate into this…** in
+its `…` menu: the duplicate is searched for, the two are compared field by field, and what the
+record keeps of the duplicate is ticked ([Entities](/reference/entities#duplicates-mergeable)).
+
+## Searching everything: ⌘K
+
+⌘K (Ctrl+K), or the **⌘K** button of the menu, opens one box that finds everything: the
+entities and the apps by their name, and the records of every entity the user may read by
+their name and their text (`GET /v1/search`). ↑ ↓ choose, Enter opens: an entity's grid, an
+app, a record in the pane beside its grid.
+
+## Calendars, timelines and matrices
+
+Beside **Rows**, **Groups** and **Board**, a view is shown as:
+
+- **Calendar**: a month, each record on its day (from its day to its end when it has one,
+  `Until`); dragging it to another day changes its date, its end moves with it, the time of a
+  date and time kept. A day with many records shows four and **+n more**.
+- **Timeline**: a bar per record from its start to its end, one lane per value of a field
+  (**Lanes**: a project, a person), the bars of a lane packed in rows; by day, week or month,
+  today marked. Dragging a bar moves it, dragging its right edge changes its end; a click
+  opens it.
+- **Matrix**: one row per value of a field, one column per value of another, the records that
+  meet there in each cell. With a date in the columns they are the days of a week or a month,
+  or the months of a year, with **‹ Today ›** to move; with a choice or a reference, their
+  values. A timesheet is one (`TimeEntry`: projects × days, the hours in the cells, a filter
+  `user == me`), so are a budget (accounts × months) and a plan (products × weeks). Typing in a
+  cell with no record creates one (its row, its column, the value: other fields take their
+  defaults); in a cell of one record it changes its value; a cell of several shows their sum
+  and opens them. Numbers are totalled by row and by column, unit by unit. **+ Project** adds
+  a row with nothing in it yet.
+
+The view's filter, search and groups drilled into apply to each; each reads only its period
+(at most 1,000 records: more and it says so). Their fields are chosen at the top of the view
+and saved with it; in an interface file, `type: calendar` with `calendar_date`, `calendar_end`;
+`type: timeline` with `timeline_start`, `timeline_end`, `timeline_lanes`, `timeline_scale`;
+`type: matrix` with `matrix_rows`, `matrix_columns`, `matrix_cells`, `matrix_span`
+([Interface files](/reference/interfaces)).
+
 ## Boards
 
 A board shows the rows of a view as cards, one column per value of a field:

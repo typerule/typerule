@@ -162,6 +162,12 @@ pub enum SyntaxKind {
     /// `deletable`, `deletable, trash 30 days`: an entity whose records can be deleted (through
     /// a trash first)
     DELETABLE,
+    /// `mergeable`: an entity whose duplicates are merged (every reference to one moves to the
+    /// other, which stays)
+    MERGEABLE,
+    /// `commented`: an entity whose records have comments (who may write them: `comment` in
+    /// the roles)
+    COMMENTED,
     /// `archive 2 years after paid_at`, `archive never`: when a closed record of the entity
     /// goes cold (to the archive of the project, read on demand)
     ARCHIVE,

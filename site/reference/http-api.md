@@ -63,6 +63,7 @@ The entities the user may read (temporary entities, records and traits excluded)
 |---|---|
 | `name`, `module`, `ledger`, `traits` | the entity |
 | `can_create` | whether the user may create records |
+| `can_merge`, `commented`, `can_comment` | `mergeable` and the user may change its records; `commented`, and whether the user may write comments ([Entities](/reference/entities#duplicates-mergeable)) |
 | `frozen_when` | the `frozen when` condition, as text |
 | `fields` | for each visible field: `name`, `kind` (`text`, `int`, `decimal`, `percent`, `money`, `price`, `qty`, `date`, `datetime`, `duration`, `bool`, `enum`, `ref`, `record`, `list`, `set`, `role`, `other`), the currency or unit (`currency`, `unit`, `per`, or `currency_from`… when it comes from another field), `variants` of an enum, `entity` of a reference, `fields` of a value record (`record`: an address, each of its fields described the same way), `of` of a `list` or a `set` (the kind of its elements: a `record` with its `fields` for a list of value records, `[RecipeIngredient]`), `formula`, `required`, `optional`, `has_default`, `editable`, `parent`, `per_company`; a `File` field also `file`: `{"accept": ["pdf", "image"], "max": 10485760}` (none: any file; `max` in bytes, `null` when not said) |
 | `shown` | the other ways its records can be shown, by name (`shown as short:`): `["short"]` |
@@ -72,7 +73,19 @@ The entities the user may read (temporary entities, records and traits excluded)
 The answer also has `base`, the latest transaction, and `records`: the record views of the
 interface files (`record of Order:`, [Interface files](/reference/interfaces#record-views)), as
 their JSON definitions (`{"kind": "record", "entity", "name", "description", "config"}`). Their
-expressions are computed for a record by `POST /v1/query` with `ids` and `columns`.
+expressions are computed for a record by `POST /v1/query` with `ids` and `columns`. And
+`locales`: the translations of the project's names, by language (`{"it": {"names", "entities",
+"texts"}}`, [Projects and modules](/reference/projects-and-modules#translations)).
+
+### `GET /v1/search`
+
+`?q=rossi&limit=5`: the search of everything (⌘K in the web client): for each entity the user
+may read, in the order of the model, the first `limit` records (at most 10) the entity's
+search below finds, the entities with none left out. Fewer than 2 characters find nothing.
+
+```json
+{ "groups": [{ "entity": "Customer", "rows": [{ "id": 12, "name": "Rossi Trattoria" }], "more": false }] }
+```
 
 ### `POST /v1/query`
 
@@ -379,6 +392,7 @@ Content-Type: application/json
 | `update` | `entity`, `id`, `values` |
 | `action` | `entity`, `id`, `action`, and optionally `args` (named parameters) |
 | `erase` | `entity`, `id`, `reason`: the record's `personal` fields emptied ([Retention and erasure](#retention-and-erasure)); needs no `base` |
+| `merge` | `entity`, `id` (the record that stays), `from` (its duplicate): every reference to the duplicate moves to it, the duplicate goes ([Entities](/reference/entities#duplicates-mergeable)). The entity is `mergeable`; `edit` on both; refused (`422`) when a ledger's rows name the duplicate. What the record keeps of the duplicate is an `update` before it in the same transaction |
 | `remove` | `entity`, `id`: a line taken off its document (a record with a `parent` field), with its own lines: an edit of the document, so it needs `edit`, not `deletable`, and the history keeps it. Refused (`422`) when the document is frozen, when the line or one of its lines has posted to a ledger (those rows are history), when a required reference holds it |
 
 All the operations are **one transaction**: everything is written or nothing is. Rules are
@@ -533,6 +547,23 @@ A permission refused by the engine is a failure of its own kind: it answers `403
 failure of the program answers `422`, whatever its message says. A program's own
 `fail "permission denied: …"` is a `422`: the status comes from what failed, never from the
 words of the message.
+
+## Comments and the inbox
+
+For the records of a `commented` entity ([Entities](/reference/entities#comments-commented)):
+
+| Request | |
+|---|---|
+| `GET /v1/records/{Entity}/{id}/comments` | `{comments: [{id, author: {id, login, name}, body, mentions: [{id, login, name}], created_at, edited_at, deleted, mine}], can_comment}`, oldest first, for whoever may read the record (`404` for an entity without `commented`) |
+| `POST /v1/records/{Entity}/{id}/comments` | `{"body": "Ciao @[Anna](user:12)"}`: a comment (at most 10,000 characters), with the `comment` permission (`403` otherwise); the answer is the comments. The people mentioned, and those who commented there before, are told |
+| `PUT /v1/comments/{id}` | `{"body": …}`: its new text, by its author; those mentioned now and not before are told |
+| `DELETE /v1/comments/{id}` | by its author or an admin: its place stays, without its text; its notices go |
+| `GET /v1/notices?limit=30&before=…` | the caller's inbox, newest first: `{notices: [{id, kind: "mention" \| "reply", at, read, entity, record, display, comment, by, excerpt}], unread, next}` (the notices of records the caller can no longer read are left out) |
+| `POST /v1/notices/read` | `{"record": 12}`: the notices of a record whose comments were read; `{"ids": […]}`: these; `{}`: every one. The answer is the inbox |
+| `GET`, `PUT /v1/me/settings` | `{"notify_inbox": true, "notify_email": true, "language": null}`: how the caller is told (both on by default) and the language of the project's names (`"it"`; `""`: the browser's; `"-"`: as the code writes them) |
+
+A notice is emailed by the server's sender of emails (TypeRule Cloud's, for an app there; `typerule
+dev` writes it to its log): who wrote what, on which record, and the link to it.
 
 ## Views and teams
 

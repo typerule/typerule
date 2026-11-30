@@ -41,6 +41,10 @@ product; the board of orders with buttons confirming (picking), picking again, s
 cancelling, a form writing an order, and the picks of the order selected on the board
 (`apply Pick: order -> line.order`). `interfaces/fresh/views.tri` has the saved views, among
 them the lots that expire in the next three days (`expiry <= today() + 3 days`).
+`interfaces/fresh/records.tri` lays out the records in the pane beside the grid: an order with
+its alerts, sections and lines, the warehouse's way of seeing it, a line with its picks, a lot.
+`locales/it.po` has every name and text in Italian (`typerule locales update it` keeps it in
+step with the code): a browser in Italian shows the app in Italian.
 
 Things to try in the app: confirm the outlet's draft `O-503` and look at which lots it took;
 recall the lot `ADR-4471` and watch the outlet's salmon picked again from another lot and the

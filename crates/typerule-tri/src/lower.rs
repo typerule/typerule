@@ -761,6 +761,15 @@ fn lower_saved_view(v: &SavedView, diags: &mut Vec<Diag>) -> J {
         }
     }
     complete_view_parts(&mut cfg, v.span, diags);
+    // a calendar, a timeline, a matrix: the client shows the type its configuration names
+    if let Some(t) = def["type"]
+        .as_str()
+        .filter(|t| options::DISPLAYS.contains(t))
+    {
+        if cfg.get("display").is_none() {
+            cfg["display"] = json!(t);
+        }
+    }
     apply_raws(&mut cfg, &config_raws);
     def["config"] = cfg;
     apply_raws(&mut def, &meta_raws);

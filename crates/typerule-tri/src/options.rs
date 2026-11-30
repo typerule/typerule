@@ -59,7 +59,11 @@ pub const KPI_STYLES: &[&str] = &["auto", "number", "money", "percent", "compact
 pub const CHART_KINDS: &[&str] = &["bar", "line", "area", "pie", "scatter"];
 pub const BUTTON_STYLES: &[&str] = &["primary", "secondary", "danger"];
 pub const FORM_MODES: &[&str] = &["create", "edit", "custom"];
-pub const VIEW_TYPES: &[&str] = &["grid", "groups", "kanban"];
+pub const VIEW_TYPES: &[&str] = &["grid", "groups", "kanban", "calendar", "timeline", "matrix"];
+/// The views that are not rows, groups nor a board: their `display` (the same as their type).
+pub const DISPLAYS: &[&str] = &["calendar", "timeline", "matrix"];
+pub const TIMELINE_SCALES: &[&str] = &["day", "week", "month"];
+pub const MATRIX_SPANS: &[&str] = &["week", "month", "year"];
 pub const FILTER_LAYOUTS: &[&str] = &["row", "column"];
 pub const VIEW_EDITS: &[&str] = &["cells", "add", "move"];
 pub const WIDGETS: &[&str] = &[
@@ -236,7 +240,7 @@ pub const FORM: &[Opt] = &[
 pub const VIEW: &[Opt] = &[
     o("of", Vt::Word(&[]), "entity", "the entity of the rows"),
     o("view_id", Vt::Int, "view_id", "a saved view, by id, instead of the options below"),
-    o("type", Vt::Word(VIEW_TYPES), "type", "grid, groups or kanban"),
+    o("type", Vt::Word(VIEW_TYPES), "type", "grid, groups, kanban, calendar, timeline or matrix"),
     o("select", Vt::Word(&[]), "select", "the clicked row is `@<name>`"),
     o("page_size", Vt::Int, "page_size", "rows (or cards per column) read at once"),
     o("edit", Vt::Flags(VIEW_EDITS), "edit", "what may be changed through it: `cells`, `add` (a grid), `move` (a board); read-only when left out"),
@@ -324,6 +328,72 @@ pub const VIEW_BODY: &[Opt] = &[
         "a field summed in each column's header",
     ),
     o(
+        "display",
+        Vt::Word(DISPLAYS),
+        "display",
+        "shown as a calendar, a timeline or a matrix (its `type` says it too)",
+    ),
+    o(
+        "calendar_date",
+        Vt::Word(&[]),
+        "calendar.date",
+        "a calendar's day: a date (or date and time) field",
+    ),
+    o(
+        "calendar_end",
+        Vt::Word(&[]),
+        "calendar.end",
+        "the last day, for records that last several days",
+    ),
+    o(
+        "timeline_start",
+        Vt::Word(&[]),
+        "timeline.start",
+        "a timeline bar's start: a date field",
+    ),
+    o(
+        "timeline_end",
+        Vt::Word(&[]),
+        "timeline.end",
+        "a timeline bar's end: a date field",
+    ),
+    o(
+        "timeline_lanes",
+        Vt::Word(&[]),
+        "timeline.lane",
+        "one row of bars per value of this field (a project, a person)",
+    ),
+    o(
+        "timeline_scale",
+        Vt::Word(TIMELINE_SCALES),
+        "timeline.scale",
+        "day, week (when left out) or month",
+    ),
+    o(
+        "matrix_rows",
+        Vt::Word(&[]),
+        "matrix.row",
+        "a matrix's rows: one per value of this field",
+    ),
+    o(
+        "matrix_columns",
+        Vt::Word(&[]),
+        "matrix.column",
+        "its columns: a date (the days of a week or month, the months of a year), a choice, a reference",
+    ),
+    o(
+        "matrix_cells",
+        Vt::Word(&[]),
+        "matrix.value",
+        "the field each cell shows and changes (summed when several records meet there)",
+    ),
+    o(
+        "matrix_span",
+        Vt::Word(MATRIX_SPANS),
+        "matrix.span",
+        "with a date's columns: a week (when left out), a month or a year",
+    ),
+    o(
         "known",
         Vt::Names,
         "known",
@@ -344,7 +414,7 @@ pub const SAVED_VIEW: &[Opt] = &[
         "type",
         Vt::Word(VIEW_TYPES),
         "",
-        "grid (when left out), groups or kanban",
+        "grid (when left out), groups, kanban, calendar, timeline or matrix",
     ),
 ];
 

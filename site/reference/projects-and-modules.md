@@ -20,6 +20,10 @@ shop/
 ├── tests/
 │   ├── fixtures.tr        script: tests.fixtures
 │   └── sales.test.tr      script: tests.sales.test
+├── interfaces/            apps, views, record views (`.tri`)
+├── locales/
+│   ├── messages.pot       the names and texts to translate (`typerule locales extract`)
+│   └── it.po              their translation in Italian
 └── .typerule/
     └── data.db            default SQLite database (created by `typerule db init`)
 ```
@@ -101,6 +105,62 @@ written one after the other (`/prod/files/ab12…1767225600`). The CDN checks th
 edge (as Bunny's and CloudFront's signed URLs do) and fetches the object from the bucket. A
 download forced with `?download` goes to the bucket, so that it gets the disposition asked
 for.
+
+## Translations
+
+The names of the code are the project's: `Order`, `delivery`, `confirm`, `Draft`; so are the
+texts of its interface files (a section's title, an alert). A user who reads another language
+sees them translated, from a file per language in `locales/`, in gettext's format (`.po`: the
+one Poedit, Weblate, Crowdin and language models all read), named by the language (`it.po`,
+`de.po`, `pt-BR.po`). The code does not change:
+
+```po
+#. Field of Order: a date
+#: orders.tr:12
+msgctxt "name"
+msgid "delivery"
+msgstr "Consegna"
+
+#. Only in Order: the number of an order
+msgctxt "Order.number"
+msgid "number"
+msgstr "Numero d'ordine"
+
+#. An alert (warning) in the record view of Order
+#. {short_lines} is: values of the record, keep it as written
+#: interfaces/fresh/records.tri
+msgid "{short_lines} lines are not fully picked"
+msgstr "{short_lines} righe non sono prelevate del tutto"
+```
+
+| Entry | What it translates |
+|---|---|
+| `msgctxt "name"` | a name of the model wherever it is shown: an entity, a field, an action (or a flow's transition), the value of a choice, a role |
+| `msgctxt "Order.number"` | a name of one entity, where it reads otherwise there (written by hand; kept while the entity has it) |
+| no `msgctxt` | a text of the interface files, as written: record views' sections, alerts, summaries, actions' labels and questions |
+
+The files are kept in step with the code by `typerule locales` ([CLI](/reference/cli#translations-typerule-locales)):
+
+1. `typerule locales extract` writes the template, `locales/messages.pot`: every entry, with
+   what it is (`#.`) and where it is written (`#:`);
+2. `typerule locales update it` makes `locales/it.po`, or brings it in step: translations kept,
+   new entries empty, a text that changed carried over and marked `#, fuzzy` (not shown until
+   someone looks at it again and takes the mark away), what the project no longer has kept
+   as obsolete (`#~`, its translation not lost);
+3. `typerule locales todo it -o todo.po` writes only what is left to translate or to look at:
+   what to give a translator or a language model (the comments say what each entry is, so
+   little else is needed);
+4. `typerule locales merge it todo.po` takes the translations in, then checks them.
+
+`typerule check` refuses a translation that loses or adds a value (`{short_lines}`), a plural
+without the forms of its language (`Plural-Forms`, written by `update`), a file not named by a
+language or that does not read; it warns of an entry that names nothing of the project (shown
+nowhere), and says how many entries are left to translate or to look at again.
+
+The web client shows the user's language: the one chosen in the menu (**Language**), else the
+browser's (`it-IT` reads `it.po`), else the names as the code writes them; an entry not
+translated, or fuzzy, is shown as written. The server sends the translations with the model
+(`GET /v1/model`, `locales`).
 
 ## Modules
 

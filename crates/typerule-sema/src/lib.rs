@@ -5,6 +5,7 @@
 //! `migrations/` are *scripts*: they see every declaration of the project without imports.
 
 pub mod ide;
+pub mod locales;
 pub mod manifest;
 mod resolve;
 
@@ -29,6 +30,9 @@ pub enum FileKind {
     /// An interface file (`interfaces/**/*.tri`: apps and saved views). It is not TypeRule code:
     /// its text is checked by `typerule_tri::check` (its `parse` is that of an empty file).
     Interface,
+    /// A translation of the project's names and texts (`locales/it.po`): checked against the model
+    /// (`typerule_analysis`), sent to the web client with it; not code either.
+    Locale,
 }
 
 /// The standard library sources, bundled into the binary.
@@ -221,6 +225,8 @@ const SCRIPT_DIRS: &[&str] = &["tests", "migrations"];
 
 /// The directory of a project's interface files (`.tri`).
 pub const INTERFACES_DIR: &str = "interfaces";
+/// The directory of a project's translations (`it.po`, `de.po`…, and `messages.pot`).
+pub const LOCALES_DIR: &str = "locales";
 
 impl Project {
     pub fn load(root: &Path) -> std::io::Result<Project> {
@@ -243,10 +249,21 @@ impl Project {
         if interfaces.is_dir() {
             collect_tri(&interfaces, &mut paths)?;
         }
+        let locales = root.join(LOCALES_DIR);
+        if locales.is_dir() {
+            for entry in std::fs::read_dir(&locales)? {
+                let p = entry?.path();
+                if p.extension().is_some_and(|e| e == "po") && p.is_file() {
+                    paths.push(p);
+                }
+            }
+        }
         for p in overlays.keys() {
             let code = p.extension().is_some_and(|e| e == "tr" || e == "trp");
             let interface = p.extension().is_some_and(|e| e == "tri") && p.starts_with(&interfaces);
-            if p.starts_with(root) && (code || interface) && !paths.contains(p) {
+            let locale =
+                p.extension().is_some_and(|e| e == "po") && p.parent() == Some(locales.as_path());
+            if p.starts_with(root) && (code || interface || locale) && !paths.contains(p) {
                 paths.push(p.clone());
             }
         }
@@ -308,6 +325,23 @@ impl Project {
                 });
                 continue;
             }
+            if path.extension().is_some_and(|e| e == "po")
+                && rel.parent() == Some(Path::new(LOCALES_DIR))
+            {
+                let module = format!(
+                    "locale:{}",
+                    rel.file_stem().and_then(|s| s.to_str()).unwrap_or("")
+                );
+                files.push(SourceFile {
+                    id: FileId(0),
+                    path,
+                    module,
+                    text,
+                    parse: typerule_syntax::parse(""),
+                    kind: FileKind::Locale,
+                });
+                continue;
+            }
             let module = module_name(&rel);
             let kind = match rel.components().next().and_then(|c| c.as_os_str().to_str()) {
                 Some(first) if SCRIPT_DIRS.contains(&first) && rel.components().count() > 1 => {
@@ -352,6 +386,14 @@ impl Project {
     /// The interface files (`interfaces/**/*.tri`).
     pub fn interface_files(&self) -> impl Iterator<Item = &SourceFile> {
         self.files.iter().filter(|f| f.kind == FileKind::Interface)
+    }
+
+    /// The translations (`locales/*.toml`), with their language (the file's name: `it`).
+    pub fn locale_files(&self) -> impl Iterator<Item = (&str, &SourceFile)> {
+        self.files
+            .iter()
+            .filter(|f| f.kind == FileKind::Locale)
+            .map(|f| (f.module.strip_prefix("locale:").unwrap_or(""), f))
     }
 
     /// The same project with more script files (generated code, checked with the project).

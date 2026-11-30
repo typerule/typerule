@@ -256,6 +256,24 @@ typerule apps new "Warehouse board" --entity Shipment
 | `push [path] [--url URL]` | installs the project's interface files in the database now, as `typerule serve` and `typerule dev` do when they start (refused when the project does not check) |
 | `new <"Name"> [--entity E] [--to dir] [path]` | a starting file: a title, and with `--entity` a count and a grid of the entity |
 
+## Translations: `typerule locales`
+
+The project's translations (`locales/*.po`, [Projects and modules](/reference/projects-and-modules#translations))
+in step with its code:
+
+| Command | |
+|---|---|
+| `typerule locales extract [path]` | `locales/messages.pot`: every name of the model and every text of the interface files a reader sees, each with what it is and where it is written |
+| `typerule locales update <language>… [path]`, `--all` | `locales/<language>.po` made or brought in step with the code (the template written too): translations kept, new entries empty, a changed text `fuzzy`, what is gone kept obsolete. `--all`: every language there is |
+| `typerule locales todo <language> [path] [-o file]` | only what is left to translate or to look at again, as a `.po` (to the standard output without `-o`): for a translator or a language model |
+| `typerule locales merge <language> <file> [path]` | the translations of that file taken into `locales/<language>.po`, then checked (exit 1 on a value lost or a plural without its forms) |
+
+```bash
+typerule locales update it
+typerule locales todo it -o todo.po      # translate its msgstr, keep every {…}
+typerule locales merge it todo.po
+```
+
 ## Databases: `typerule db`
 
 ### `typerule db init`

@@ -25,6 +25,7 @@ language: do not guess its syntax, look it up.
 | `*.tr` | the model: entities, fields, formulas, rules, flows, actions, roles |
 | `tests/*.test.tr` | the tests and their fixtures (demo data) |
 | `interfaces/**/*.tri` | apps and saved views, if any |
+| `locales/*.po` | the translations of the names and texts (gettext), if any; `messages.pot` is written by `typerule locales extract` |
 | `.typerule/` | the local database: never edit it |
 
 ## How to work
@@ -40,6 +41,10 @@ language: do not guess its syntax, look it up.
 5. A change that existing data may not fit (a field made required, a type changed, a field
    renamed) is previewed with `typerule db migrate --dry-run`.
 6. Indent with 4 spaces, never tabs; `typerule fmt` formats the files.
+7. To translate: `typerule locales update <language>`, then `typerule locales todo <language> -o
+   todo.po`; fill only the `msgstr` of each entry (its `#.` comment says what it is), keep every
+   `{…}` as written, give a plural every form the header asks for; then `typerule locales merge
+   <language> todo.po` and `typerule check`.
 
 ## Commands
 
@@ -49,4 +54,5 @@ typerule test             # the tests
 typerule dev              # the app on http://127.0.0.1:8080, applying every saved change
 typerule fmt              # format the files
 typerule trace Order.total
+typerule locales update it   # locales/it.po in step with the code
 ```

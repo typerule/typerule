@@ -798,6 +798,8 @@ impl<'a> Lower<'a> {
             keep: Keep::Full,
             keep_span: None,
             deletable: None,
+            mergeable: false,
+            commented: false,
             cold: None,
             span,
         }
@@ -968,6 +970,8 @@ impl<'a> Lower<'a> {
                         }
                     });
                 }
+                MERGEABLE => e.mergeable = true,
+                COMMENTED => e.commented = true,
                 DELETABLE => {
                     let trash = tokens(&m)
                         .any(|t| t.text() == "trash")

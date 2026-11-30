@@ -39,7 +39,7 @@ use typerule_types::T;
 /// The kinds of objects stored with views: saved views, and apps (engine/apps.rs) with the
 /// same sharing and the same API.
 const KINDS: &[&str] = &["view", "app", "folder"];
-const TYPES: &[&str] = &["grid", "groups", "kanban"];
+const TYPES: &[&str] = &["grid", "groups", "kanban", "calendar", "timeline", "matrix"];
 const MAX_CONFIG: usize = 64 * 1024;
 /// How deep folders nest: a folder at the top is at depth 1.
 const MAX_DEPTH: usize = 10;
@@ -324,6 +324,19 @@ fn config_paths(cfg: &J) -> Vec<(String, Vec<J>, String)> {
         vec![json!("kanban"), json!("aggregate")],
         kb["aggregate"].as_str(),
     );
+    // a calendar's, a timeline's, a matrix's fields
+    for (part, key, what) in [
+        ("calendar", "date", "calendar day"),
+        ("calendar", "end", "calendar end"),
+        ("timeline", "start", "timeline start"),
+        ("timeline", "end", "timeline end"),
+        ("timeline", "lane", "timeline lanes"),
+        ("matrix", "row", "matrix rows"),
+        ("matrix", "column", "matrix columns"),
+        ("matrix", "value", "matrix cells"),
+    ] {
+        add(what, vec![json!(part), json!(key)], cfg[part][key].as_str());
+    }
     for (k, f) in kb["cards"].as_array().into_iter().flatten().enumerate() {
         add(
             "card field",
@@ -506,7 +519,7 @@ impl Engine {
     }
 
     /// The table of `User` and its columns `login`, `name` (when it has one).
-    fn users_table(&self) -> Option<(String, bool)> {
+    pub(super) fn users_table(&self) -> Option<(String, bool)> {
         let t = self.schema.tables.iter().find(
             |t| matches!(&t.source, typerule_store::schema::Source::Entity(e) if e == "User"),
         )?;
@@ -528,7 +541,7 @@ impl Engine {
     }
 
     /// Login and name of users, by id.
-    fn user_names(&mut self, ids: &[u64]) -> HashMap<u64, (String, String)> {
+    pub(super) fn user_names(&mut self, ids: &[u64]) -> HashMap<u64, (String, String)> {
         let mut out = HashMap::new();
         let ids: Vec<u64> = ids
             .iter()
@@ -1086,6 +1099,13 @@ impl Engine {
         body: &J,
     ) -> Result<Reply, Fail> {
         let segs: Vec<&str> = path.trim_matches('/').split('/').skip(1).collect();
+        // the comments of records, the inbox of their notices, the user's settings
+        if matches!(
+            segs.as_slice(),
+            ["records", _, _, "comments"] | ["comments", ..] | ["notices", ..] | ["me", "settings"]
+        ) {
+            return self.comments_api(p, method, &segs, query, body);
+        }
         // a read sent as `POST` (formulas evaluated as the caller): read-only tokens too
         if let ("POST", ["eval"]) = (method, segs.as_slice()) {
             return self.sheet_eval(p, body);
@@ -1842,8 +1862,9 @@ impl Engine {
             let (cond, params) = if q.is_empty() {
                 (String::new(), vec![])
             } else {
+                // anywhere in the login or the name: a surname, the domain of an address
                 let like = format!(
-                    "{}%",
+                    "%{}%",
                     q.replace('\\', "\\\\")
                         .replace('%', "\\%")
                         .replace('_', "\\_")

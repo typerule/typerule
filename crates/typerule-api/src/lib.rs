@@ -190,6 +190,11 @@ pub fn model_json(
             // `deletable`: whether the caller may delete its records, and for how long they
             // stay in its trash (none: deleted for good)
             "can_delete": e.deletable.is_some() && i.can("delete", &e.name, None, None),
+            // `mergeable`, and the caller may change its records: duplicates can be merged
+            "can_merge": e.mergeable && i.can("edit", &e.name, None, None),
+            // `commented`: its records have comments (read with the record; written with `comment`)
+            "commented": e.commented,
+            "can_comment": e.commented && i.can("comment", &e.name, None, None),
             "trash": e.deletable.as_ref().and_then(|d| d.trash.as_ref()).map(|t| format!("{} {}", t.n, t.unit)),
             "history_kept": match e.keep {
                 typerule_ir::Keep::Full => match &e.history {
@@ -1371,6 +1376,28 @@ fn picked(i: &mut Interp, rec: &V, id: u64) -> J {
     row
 }
 
+/// `GET /v1/search?q=&limit=`: the search of every entity the user may read (⌘K in the web
+/// client): for each, the first `limit` records `search_rows` finds (at most 10), the entities
+/// with none left out, in the order of the model. A text of fewer than 2 characters finds
+/// nothing (every record would).
+pub fn search_all(i: &mut Interp, model: &Model, text: &str, limit: usize) -> Result<J, Fail> {
+    let limit = limit.clamp(1, 10);
+    if text.trim().chars().count() < 2 {
+        return Ok(json!({ "groups": [] }));
+    }
+    let mut groups = Vec::new();
+    for e in &model.entities {
+        if e.kind != EntityKind::Entity || e.temporary || !i.can("read", &e.name, None, None) {
+            continue;
+        }
+        let found = search_rows(i, model, &e.name, text, limit, None)?;
+        if found["rows"].as_array().is_some_and(|r| !r.is_empty()) {
+            groups.push(json!({ "entity": e.name, "rows": found["rows"], "more": !found["next"].is_null() }));
+        }
+    }
+    Ok(json!({ "groups": groups }))
+}
+
 /// `GET /v1/search/{Entity}?q=&limit=&after=&shown=`: records found by what they are shown by
 /// (`shown as`, else `number`, `code`, `name`, `login`: the text fields among them the user may
 /// see) starting with the text (ASCII case-insensitive) first, then those matching the
@@ -2007,6 +2034,27 @@ pub fn apply_ops(
                     id,
                 })?;
             }
+            // a duplicate merged into the record that stays (`id`): every reference to it moves
+            Some("merge") => {
+                let id = op["id"]
+                    .as_u64()
+                    .ok_or_else(|| fail("`id` is required: the record that stays".into()))?;
+                let from = op["from"].as_u64().ok_or_else(|| {
+                    fail("`from` is required: the duplicate merged into it".into())
+                })?;
+                for x in [id, from] {
+                    let of_it =
+                        i.store.exists(x, None) && i.store.get(x).is_some_and(|r| &*r.ent == ent);
+                    if !of_it {
+                        return Err(fail(format!("{ent}#{x} does not exist")));
+                    }
+                }
+                let r = |x| V::Ref {
+                    ent: Rc::from(ent),
+                    id: x,
+                };
+                i.merge(&r(id), &r(from))?;
+            }
             // a line taken off its document (the document can still change): an edit of it
             Some("remove") => {
                 let id = op["id"]
@@ -2024,7 +2072,8 @@ pub fn apply_ops(
             }
             _ => {
                 return Err(fail(
-                    "`op` must be create, update, action, erase, delete, remove or restore".into(),
+                    "`op` must be create, update, action, erase, delete, remove, merge or restore"
+                        .into(),
                 ))
             }
         }
