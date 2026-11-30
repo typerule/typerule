@@ -323,15 +323,20 @@ pub struct ColdMove {
     pub kept: usize,
 }
 
+/// A record as it was put in the trash: (id, entity, stored values, created at, created by).
+pub type Trashed = (Id, String, Vec<(String, V)>, NaiveDateTime, Option<Id>);
+
+/// What a record loaded from the source was when loaded: (frozen at, warnings, cause).
+pub type Origin = (Option<u64>, Vec<String>, Rc<Cause>);
+
 /// A record in the trash (`deletable, trash 30 days`): out of every table and list, kept whole
 /// to be restored until `until`, then deleted for good by the sweep.
 #[derive(Clone, Debug)]
 pub struct TrashEntry {
     pub id: Id,
     pub ent: Rc<str>,
-    /// the record and its lines as they were, the record first: (id, entity, stored values,
-    /// created at, created by)
-    pub records: Vec<(Id, String, Vec<(String, V)>, NaiveDateTime, Option<Id>)>,
+    /// the record and its lines as they were, the record first
+    pub records: Vec<Trashed>,
     /// the references to it emptied when it went: (record, field)
     pub refs: Vec<(Id, String)>,
     pub deleted_at: NaiveDateTime,
@@ -419,7 +424,7 @@ pub struct Store {
     /// What a record loaded from the source was when loaded (frozen at, warnings, cause): a
     /// commit writes the metadata and projection of a record it did not create only when one
     /// of them, or a field, changed
-    pub origin: HashMap<Id, (Option<u64>, Vec<String>, Rc<Cause>)>,
+    pub origin: HashMap<Id, Origin>,
     /// committed candidates of `find` looked up in advance (`prefetch_find`): (entity, field,
     /// referenced id) → ids
     found: HashMap<(String, String, Id), Vec<Id>>,
@@ -740,7 +745,8 @@ impl Store {
     /// A field renamed in the records of the working set: what `find` knows follows it.
     pub fn renamed_field(&mut self, ent: &str, old: &str, new: &str) {
         self.forget_indexes(ent);
-        let moved: Vec<((Rc<str>, String), BTreeSet<Id>)> = self
+        type Written = ((Rc<str>, String), BTreeSet<Id>);
+        let moved: Vec<Written> = self
             .written_by
             .iter()
             .filter(|((e, f), _)| &**e == ent && f == old)
@@ -787,7 +793,7 @@ impl Store {
                 || self
                     .records
                     .get(id)
-                    .map_or(true, |r| !r.pending_defaults.is_empty())
+                    .is_none_or(|r| !r.pending_defaults.is_empty())
             {
                 continue;
             }
@@ -1072,7 +1078,7 @@ impl Store {
         self.load(id);
         self.records
             .get(&id)
-            .map_or(false, |r| as_of.map_or(true, |t| r.created_tx <= t))
+            .is_some_and(|r| as_of.is_none_or(|t| r.created_tx <= t))
     }
 
     /// Every id of an entity (exact name): loaded from the source the first time.
@@ -1155,7 +1161,7 @@ impl Store {
                     && self
                         .records
                         .get(&id)
-                        .map_or(false, |r| same(r.fields.get(field), value))
+                        .is_some_and(|r| same(r.fields.get(field), value))
                 {
                     out.push(id);
                 }
@@ -1223,9 +1229,7 @@ impl Store {
         }
         self.rows
             .iter()
-            .filter(|r| {
-                &*r.ledger == ledger && filter.map_or(true, |(c, v)| same(r.cols.get(c), v))
-            })
+            .filter(|r| &*r.ledger == ledger && filter.is_none_or(|(c, v)| same(r.cols.get(c), v)))
             .cloned()
             .collect()
     }
@@ -1257,6 +1261,17 @@ impl Store {
     }
 
     /// Postings of a record in a ledger.
+    /// Whether a record has ever posted to a ledger: rows that name it as their source, even
+    /// reversed since (what it posts is kept per ledger once it posted, empty or not).
+    pub fn has_posted(&mut self, record: Id) -> bool {
+        let _ = self.postings_of(record, ""); // fallback: read for what it loads (the record's postings)
+        self.postings.keys().any(|(r, _)| *r == record)
+            || self
+                .rows
+                .iter()
+                .any(|r| r.source.as_ref().and_then(|s| s.as_ref_id()) == Some(record))
+    }
+
     pub fn postings_of(&mut self, record: Id, ledger_key: &str) -> Vec<HashMap<String, V>> {
         if let Some(src) = self.src.clone() {
             if self.postings_loaded.insert(record) {

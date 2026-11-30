@@ -294,7 +294,9 @@ impl Tenant {
     /// A job without an answer.
     fn send(&self, job: Job) {
         if let Some(slot) = self.route(&job) {
-            let _ = slot.jobs.lock().map(|j| j.send(job));
+            if let Ok(j) = slot.jobs.lock() {
+                let _ = j.send(job);
+            }
         }
     }
 
@@ -385,7 +387,9 @@ impl Tenant {
         };
         for old in old_readers.into_iter().chain(old_writers) {
             let (tx, _) = oneshot::channel();
-            let _ = old.jobs.lock().map(|j| j.send(Job::Stop { reply: tx }));
+            if let Ok(j) = old.jobs.lock() {
+                let _ = j.send(Job::Stop { reply: tx });
+            }
         }
     }
 
@@ -405,8 +409,7 @@ impl Tenant {
             let (tx, rx) = oneshot::channel();
             if s.jobs
                 .lock()
-                .map(|j| j.send(Job::Stop { reply: tx }))
-                .is_ok_and(|r| r.is_ok())
+                .is_ok_and(|j| j.send(Job::Stop { reply: tx }).is_ok())
             {
                 let _ = rx.await;
             }
@@ -684,7 +687,7 @@ fn take(
 /// Whether the bucket of `key` has a token left, without taking it.
 fn has_token(buckets: &Mutex<HashMap<String, (f64, Instant)>>, key: &str, rate: f64) -> bool {
     let m = buckets.lock().unwrap();
-    m.get(key).map_or(true, |(tokens, at)| {
+    m.get(key).is_none_or(|(tokens, at)| {
         tokens + Instant::now().duration_since(*at).as_secs_f64() * rate >= 1.0
     })
 }
@@ -707,6 +710,8 @@ fn fail(status: u16, msg: &str) -> Response {
 impl App {
     /// The tenant of the request's address: running, or started now (its engine compiles the
     /// project while the first requests wait in its queue).
+    // (the Err is the HTTP answer, as everywhere a handler gives up early)
+    #[allow(clippy::result_large_err)]
     fn tenant(&self, host: &str) -> Result<Arc<Tenant>, Response> {
         let host = host.split(':').next().unwrap_or("");
         let Some(spec) = self.resolver.resolve(host) else {
@@ -733,6 +738,7 @@ impl App {
     }
 
     /// The tenant of an address, without counting the request as a use (an agent's polls).
+    #[allow(clippy::result_large_err)]
     fn tenant_quietly(&self, host: &str) -> Result<Arc<Tenant>, Response> {
         let before = {
             let h = host.split(':').next().unwrap_or("");
@@ -1082,11 +1088,10 @@ async fn delete_record(
         .unwrap_or_else(|| {
             format!(
                 "delete-{entity}-{id}-{}",
-                typerule_store::auth::sha256_hex(&format!(
+                &typerule_store::auth::sha256_hex(&format!(
                     "{entity}#{id}|{}",
                     chrono::Utc::now().timestamp_millis()
                 ))[..16]
-                    .to_string()
             )
         });
     let body = serde_json::json!({ "ops": [{ "op": "delete", "entity": entity, "id": id }] });
@@ -1112,11 +1117,10 @@ async fn restore_record(
         .unwrap_or_else(|| {
             format!(
                 "restore-{entity}-{id}-{}",
-                typerule_store::auth::sha256_hex(&format!(
+                &typerule_store::auth::sha256_hex(&format!(
                     "{entity}#{id}|{}",
                     chrono::Utc::now().timestamp_millis()
                 ))[..16]
-                    .to_string()
             )
         });
     let body = serde_json::json!({ "ops": [{ "op": "restore", "entity": entity, "id": id }] });
@@ -1426,6 +1430,7 @@ async fn search(
     let text = q.get("q").cloned().unwrap_or_default();
     let limit = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(20);
     let after = q.get("after").cloned();
+    let shown = q.get("shown").cloned().filter(|s| !s.is_empty());
     match authenticate(&app, &t, &method, &headers).await {
         Ok(who) => {
             call(
@@ -1436,6 +1441,7 @@ async fn search(
                     q: text,
                     limit,
                     after,
+                    shown,
                 },
             )
             .await
@@ -2346,7 +2352,7 @@ async fn stream(
             .cloned()
             .unwrap_or_default()
             .into_iter()
-            .filter(|r| r["entity"].as_str().map_or(false, |e| readable.contains(e)))
+            .filter(|r| r["entity"].as_str().is_some_and(|e| readable.contains(e)))
             .collect();
         if recs.is_empty() {
             return None;

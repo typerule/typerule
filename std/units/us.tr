@@ -1,0 +1,18 @@
+# The units of the United States: liquid volumes, the short ton and hundredweight
+# (`[project] units = ["us"]`, with the "customary" ones).
+
+seed:
+    let weight = UomCategory.single(c => c.name == "Weight")
+    let volume = UomCategory.single(c => c.name == "Volume")
+
+    Uom(code="gal", name="US gallons", category=volume, factor=3.785411784)
+    Uom(code="qt", name="US quarts", category=volume, factor=0.946352946)
+    Uom(code="pt", name="US pints", category=volume, factor=0.473176473)
+    Uom(code="cup", name="US cups", category=volume, factor=0.2365882365)
+    Uom(code="fl_oz", name="US fluid ounces", category=volume, factor=0.0295735295625)
+    Uom(code="tbsp", name="Tablespoons", category=volume, factor=0.01478676478125)
+    Uom(code="tsp", name="Teaspoons", category=volume, factor=0.00492892159375)
+    Uom(code="bbl", name="Barrels of oil", category=volume, factor=158.987294928)
+
+    Uom(code="ton", name="Short tons", category=weight, factor=907.18474)
+    Uom(code="cwt", name="Short hundredweights", category=weight, factor=45.359237)

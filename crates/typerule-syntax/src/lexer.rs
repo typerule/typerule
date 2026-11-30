@@ -164,7 +164,7 @@ fn digits(bytes: &[u8], i: &mut usize) -> usize {
 fn exactly_digits(bytes: &[u8], at: usize, n: usize) -> bool {
     at + n <= bytes.len()
         && bytes[at..at + n].iter().all(u8::is_ascii_digit)
-        && bytes.get(at + n).map_or(true, |b| !b.is_ascii_digit())
+        && bytes.get(at + n).is_none_or(|b| !b.is_ascii_digit())
 }
 
 fn lex_number(bytes: &[u8], i: &mut usize) -> SyntaxKind {
@@ -194,7 +194,7 @@ fn lex_number(bytes: &[u8], i: &mut usize) -> SyntaxKind {
         return YEAR_MONTH;
     }
     digits(bytes, i);
-    if bytes.get(*i) == Some(&b'.') && bytes.get(*i + 1).map_or(false, u8::is_ascii_digit) {
+    if bytes.get(*i) == Some(&b'.') && bytes.get(*i + 1).is_some_and(u8::is_ascii_digit) {
         *i += 1;
         digits(bytes, i);
     }

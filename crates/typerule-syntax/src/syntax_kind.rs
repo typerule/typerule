@@ -180,6 +180,8 @@ pub enum SyntaxKind {
     WARN,
     UNIQUE,
     FROZEN,
+    /// `shown as f"…"`, `shown as short: f"…"`: how a record is shown
+    SHOWN,
     LIVE,
     FLOW,
     TRANSITION,

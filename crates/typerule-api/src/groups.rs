@@ -250,8 +250,11 @@ fn sort_of(i: &mut Interp, model: &Model, k: &KeyInfo, v: &KeyVal) -> Option<Sor
                 id,
             };
             if let Some(e) = model.entity(&ent) {
-                for f in ["number", "code", "name", "login"] {
-                    if model.find_field(e, f).is_some_and(|x| x.formula.is_none()) {
+                for f in ["_shown", "number", "code", "name", "login"] {
+                    if model
+                        .find_field(e, f)
+                        .is_some_and(|x| x.formula.is_none() || x.label.is_some())
+                    {
                         if let Ok(v) = i.get(&rec, f, None, None) {
                             if !v.is_none() {
                                 shown = Some(v.to_string().to_ascii_lowercase());
@@ -780,7 +783,7 @@ pub fn group_rows(
                         id,
                     };
                     if !i.store.exists(id, None)
-                        || i.store.get(id).map_or(true, |r| *r.ent != *entity)
+                        || i.store.get(id).is_none_or(|r| *r.ent != *entity)
                         || !i.can("read", &entity, None, Some(&rec))
                     {
                         continue;
@@ -846,7 +849,9 @@ pub fn group_rows(
                 .or_default()
                 .push(*id);
         }
-        let mut found: Vec<(Found, J, Vec<Option<V>>, Vec<Option<Sort>>)> = Vec::new();
+        // (the group, its aggregates, its keys, how they sort)
+        type Group = (Found, J, Vec<Option<V>>, Vec<Option<Sort>>);
+        let mut found: Vec<Group> = Vec::new();
         for (ks, ids) in map {
             let (aj, vals) = aggs_engine(i, model, &entity, &aggs, &ids);
             let sorts: Vec<Option<Sort>> = which

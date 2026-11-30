@@ -178,12 +178,27 @@ currency or unit of the record:
 | `Money<currency>` | the currency stored in the field `currency` of the same record |
 | `Money<order.currency>` | the currency of the record's order |
 | `Qty<product.uom>` | the unit of the record's product |
+| `Qty<uom>` with `uom: enum(g, kg, l, ml)` | the unit chosen in the record, from an enum of units |
+| `Qty<ingredient.uom>` | in a `record` type: the unit of the record's ingredient |
 | `Price<order.currency, uom>` | per unit `uom` of the same record, in the order's currency |
 | `Money<company.currency>` | in a `per company` field: the currency of the company being computed; elsewhere, the field `company` of the record |
 | `Money<owner.currency>` | in a `record` type: the currency of the entity that holds the record |
 | `Money<current.company.currency>` | the currency of the session's company |
 | `Money<amount.currency>` | in a function's return type: the currency of the parameter `amount` |
 | `Money` | any currency (in a parameter: the currency of the argument) |
+
+A unit read from an enum (`uom: enum(g, kg, l, ml)`) may be any of its values, and what a
+formula does with it must hold for each of them. With weights and volumes in one enum, the
+type checker refuses what would fail for some records: converting the quantity to `kg`,
+comparing or adding it to a quantity in `kg`, summing the quantities of several records:
+`` cannot convert Qty<i.ingredient.uom> to kg: different kinds of unit: `i.ingredient.uom` may
+be g, kg (weight) or l, ml (volume) ``. With an enum of one kind (`enum(g, kg)`), the same
+formulas are accepted and convert at run time. A unit read from a reference to a `Uom`
+record is known only from the data, so its kind is checked when the program runs.
+
+A test on the enum narrows it ([Narrowing](#narrowing)): after
+`where(i => i.ingredient.uom in [g, kg])`, the quantities of the lines that pass are weights,
+and `.sum(i => i.quantity.to(kg))` is accepted.
 
 An amount in a currency read from the data is never stored where a fixed currency is
 expected (a field, a formula, an argument, a return value), even when the data happen to
@@ -211,19 +226,61 @@ your own `seed` blocks. The type checker reads the seeds:
 
 - `Currency(code="SEK", …)` declares the currency `SEK`;
 - `Uom(code="box", category=packs, …)` declares the unit `box`, in the category created by
-  `let packs = UomCategory(name="Packs")` in the same `seed` block.
+  `let packs = UomCategory(name="Packs")` in the same `seed` block;
+- `Uom(code="box", category=UomCategory.single(c => c.name == "Weight"), factor=…)` adds a
+  unit to a category of another seed (here the standard library's), found by its name.
 
-Units of the same category can be converted into each other, through their `factor` (the
-size of the unit in the category's reference unit). Units of different categories cannot be
-mixed.
+A unit is written by its code, as a name: `2 kg`, `Qty<kg>`, `.to(l)` (never `Uom.kg`).
 
-| Category (standard library) | Units (factor) |
+#### Exact conversions
+
+Units of the same category convert into each other; units of different categories never
+mix. A unit is an exact fraction of its category's reference unit, `factor / divisor`
+(`km_h`: 1000 / 3600 m_s), and a conversion multiplies the two fractions before its one
+division: `(60 s).to(min)` is `1 min`, `(16 oz).to(lb)` is `1 lb`, `(1 gal).to(l)` is
+`3.785411784 l`. A result that has no end in decimals keeps 20 significant digits:
+`(1 s).to(min)` is `0.016666666666666666667 min`. A temperature goes through its `offset`
+(the scale's zero, `degC`: 273.15 K): `(100 degC).to(degF)` is `212 degF`, `(98.6 degF).to(degC)`
+is `37 degC`. Two temperatures on different scales are not added or subtracted until one is
+converted (`` cannot subtract Qty<degC> and Qty<K>: temperatures on different scales ``);
+compared, they are.
+
+#### Units in every project
+
+| Category | Units (reference first) |
 |---|---|
-| Units | `pcs` (1) |
-| Weight | `kg` (1), `g` (0.001), `t` (1000) |
-| Volume | `l` (1), `ml` (0.001) |
-| Length | `m` (1), `cm` (0.01) |
-| Time | `h` (1), `min` (1/60) |
+| Units | `pcs` |
+| Weight | `kg`, `g`, `mg`, `t` |
+| Volume | `l`, `ml`, `cl`, `m3` |
+| Length | `m`, `km`, `cm`, `mm` |
+| Area | `m2`, `km2`, `cm2`, `ha` |
+| Time | `s`, `ms`, `min`, `h`, `d` |
+| Temperature | `K`, `degC` |
+| Speed | `m_s`, `km_h` |
+
+#### Families of units
+
+The other units come in families a project asks for in its `typerule.toml`, so that their
+names (`A`, `T`, `pt`, `bar`, …) are units only where they are wanted:
+
+```toml
+[project]
+units = ["us", "engineering"]
+```
+
+| Family | Units |
+|---|---|
+| `customary` | the yard and the pound (international, 1959): `inch`, `ft`, `yd`, `mi`, `nmi`; `in2`, `ft2`, `yd2`, `mi2`, `acre`; `in3`, `ft3`, `yd3`; `lb`, `oz`, `gr`, `oz_t`; `degF`, `degR`; `mph`, `ft_s`, `kn` |
+| `us` | with `customary`: `gal`, `qt`, `pt`, `cup`, `fl_oz`, `tbsp`, `tsp`, `bbl`; `ton` (short), `cwt` (short) |
+| `imperial` | with `customary`: `gal_uk`, `qt_uk`, `pt_uk`, `fl_oz_uk`; `st`, `ton_uk` (long), `cwt_uk` (long) |
+| `engineering` | `ug`, `ct`, `dl`, `hl`, `cm3`, `dm`, `um`, `nm`; force `N`, `kN`, `kgf`, `lbf`; pressure `Pa`, `hPa`, `kPa`, `MPa`, `bar`, `mbar`, `atm`, `mmHg`, `inHg`, `psi`; energy `J`, `kJ`, `MJ`, `Wh`, `kWh`, `MWh`, `cal`, `kcal`, `BTU`, `eV`; power `W`, `mW`, `kW`, `MW`, `GW`, `hp`; frequency `Hz`, `kHz`, `MHz`, `GHz`; electricity `A`, `mA`, `kA`, `C`, `Ah`, `mAh`, `V`, `mV`, `kV`, `ohm`, `kohm`, `Mohm`, `F`, `mF`, `uF`, `nF`, `pF`, `H`, `mH`, `uH`, `S`; magnetism `Wb`, `T`, `mT`; `mol`, `mmol`, `kmol`; light `cd`, `lm`, `lx`; radiation `Bq`, `Ci`, `Gy`, `Sv`, `mSv`; `kat`; angles `rad`, `deg`, `sr` |
+
+The inch is `inch`: `in` is a keyword. Every factor is exact by definition but the degree's,
+π/180 written to 28 digits.
+
+At every deploy the units of the standard library are brought in step with the engine: a
+family asked for later is added, a factor the engine changed is updated, and what the data
+changed in a unit (its name, its precision) stays.
 
 `minute(s)`, `hour(s)`, `day(s)` and `week(s)` are not units: they make a `Duration`. `(90 minutes).to(h)` is `1.5 h`.
 
@@ -364,17 +421,32 @@ avg_cost: Exact<Price<company.currency, uom>> per company =
 | `duration.to(h)` | the duration as a quantity of a time unit (`2 days.to(h)` = `48 h`) |
 | `convert(x, to=EUR, on=date)` | an amount or price in another currency, at the rate of `on`; `Exact` |
 | `convert(x, to=EUR, rate=0.92)` | the same, at a given rate |
-| `convert(x, to=EUR)` | at today's rate (not allowed in a formula) |
+| `convert(x, to=EUR)` | at the latest rate recorded |
 | `Qty(3, product.uom)` | a quantity in a unit known only at run time |
 | `Price(amount, per=uom)` | a price from an amount and a unit |
 
 `convert` reads the rate with the standard library's `exchange_rate(src, dst, on)`: the
 `ExchangeRate` with the latest `date` on or before `on`, in either direction (the inverse
-rate is `1 / rate`), and 1 for the same currency. Without a rate:
-`Missing exchange rate GBP/EUR on 2026-11-25`.
+rate is `1 / rate`), and 1 for the same currency. Without `on=`, it reads
+`latest_exchange_rate(src, dst)`: the rate with the latest `date` recorded, whatever the day
+(a rate entered for a day still to come counts from when it is entered). Without a rate:
+`Missing exchange rate GBP/EUR on 2026-11-25`, `Missing exchange rate GBP/EUR`.
 
-In a formula, `convert` needs `on=` or `rate=`:
-``convert() in a formula needs `on=` or `rate=`: the exchange rate of today is not deterministic``.
+The rate comes from the data, never from the clock, so `convert` is allowed in a formula with
+or without `on=`. A formula that converts depends on the exchange rates: a rate entered later
+changes its value, as any other data it reads.
+
+```typerule
+entity Ingredient:
+    uom: enum(g, kg, l, ml)
+    # each supplier's price in its own currency, compared in euros
+    min_price = SupplierPrice.where(p => p.ingredient == self).min(p => convert(p.price, to=EUR))
+
+entity SupplierPrice:
+    ingredient: Ingredient
+    currency: Currency
+    price: Price<currency, ingredient.uom>
+```
 
 `.raw` drops the unit: `3.25 EUR.raw` is `3.25`. Use it to combine values of different
 currencies or units on purpose, for example as weights:
@@ -451,6 +523,68 @@ value: a missing value is reported as required when the transaction commits
 
 An assignment undoes what a test proved: after `if o.discount != none:`, an
 `o.discount = none` (or any other assignment to it) makes `o.discount` optional again.
+
+## Narrowing
+
+What a test proves of a value narrows its type where the test holds, as the tests on `none`
+above do. An enum loses the values a test rules out, an optional value loses `none`, and a
+value of a trait becomes the entity the test names. The narrowed type is the value's type: it
+carries what is known of the value's fields, and it travels with the value through a lambda's
+parameter, a `let`, `find`, `first`, `map` and the methods that keep the elements.
+
+```typerule
+entity Ingredient:
+    uom: enum(g, kg, l, ml)
+
+record Line:
+    ingredient: Ingredient
+    quantity: Qty<ingredient.uom>
+
+entity Recipe:
+    lines: [Line]
+    solids = lines.where(i => i.ingredient.uom in [g, kg]).sum(i => i.quantity.to(kg))
+    in_kg = lines.map(i => i.quantity.to(kg) if i.ingredient.uom in [g, kg] else 0 kg)
+    all_kg = lines.sum(i => i.quantity.to(kg)) if lines.all(i => i.ingredient.uom in [g, kg]) else 0 kg
+```
+
+| Test | Where it holds, the value is |
+|---|---|
+| `x in [g, kg]`, `x == g`, `x is Draft` | one of the values named |
+| `x not in [l, ml]`, `x != l`, `x is not Draft` | one of the other values of its enum |
+| `x != none` | not `none` |
+| `x is Kit` (`x` a value of a trait) | a `Kit` |
+| `a and b` | what `a` proves and what `b` proves |
+| `a or b` | what both prove of the same value: `x == g or x == kg` is `x in [g, kg]` |
+| `not a` | what `a` proves when it fails |
+| `xs.all(i => a)`, `xs.none(i => a)`, `not xs.any(i => a)` | for each element of `xs`, what `a` proves when it holds (when it fails, for `none` and `any`) |
+
+A test narrows:
+- the value in `a if test else b`, in each branch;
+- the rest of a condition after `test and …`, `test or …`, `test implies …`;
+- the block of `if test:` and of its `else:`, and the statements after `if test: return …`
+  (or `fail`);
+- the arms of `when:`, each of which runs only where the arms before it failed;
+- the elements that pass `where(i => test)`, `find`, `first(i => test)`, `last(i => test)` and
+  `single(i => test)`.
+
+In an arm of `match`, the value is what the arm takes. A `match` covers only the values the
+value may have there. The values of an enum of units are written as they are, in lower case
+(`g => …`): a lower-case name that is not a value of the enum takes the value instead.
+
+A test the tests around have already decided is an error, as is an arm that never runs:
+
+```text
+error: `i.ingredient.uom` cannot be l here: it is g or kg
+error: this arm never runs: `p.uom` cannot be l here (it is g or kg)
+```
+
+Where branches join (the two sides of `if … else`, the arms of `when:` and `match`, the items
+of a list), the value may be what either branch says: `a.uom if a.uom == g else b.uom`, with
+`b.uom` narrowed to `kg`, is `g` or `kg`.
+
+An assignment undoes what a test proved of the value it changes. A test narrows a value
+read again at the same path (`i.ingredient.uom`), never another expression that happens to give
+the same value. A function's parameter is of the type it declares, whatever the caller tested.
 
 ## Kinds of value
 

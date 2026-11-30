@@ -100,7 +100,7 @@ fn patched(text: &str, start: usize, end: usize) -> String {
 /// What to offer after a value of type `t`.
 pub fn items(a: &Analysis, t: &T) -> Vec<CompletionItem> {
     match t {
-        T::Opt(inner) => items(a, inner),
+        T::Opt(inner) | T::Refined { of: inner, .. } => items(a, inner),
         T::Ent(name) => record(a, name),
         T::Table(_) | T::Coll { .. } => collection(),
         T::Tuple(fields) => fields

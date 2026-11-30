@@ -1,0 +1,7 @@
+[project]
+name = "p1"
+
+[database]
+# SQLite, in .typerule/ (nothing to install). For PostgreSQL:
+# url = "postgres://localhost:5432/p1"
+url = "sqlite:.typerule/data.db"

@@ -58,7 +58,7 @@ impl<'m> Interp<'m> {
             || self
                 .m
                 .entity(ent)
-                .map_or(false, |e| self.m.implements(e, target))
+                .is_some_and(|e| self.m.implements(e, target))
     }
 
     /// Concrete entities behind a name (a trait's implementors, or itself).
@@ -238,7 +238,7 @@ impl<'m> Interp<'m> {
                                     if self
                                         .store
                                         .read(id, field, None)
-                                        .map_or(false, |v| ref_ids(&v).contains(&b))
+                                        .is_some_and(|v| ref_ids(&v).contains(&b))
                                     {
                                         out.insert(id);
                                     }

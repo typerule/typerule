@@ -186,7 +186,7 @@ pub fn snake(name: &str) -> String {
     for (i, c) in chars.iter().enumerate() {
         if c.is_uppercase() {
             let prev_lower = i > 0 && chars[i - 1].is_lowercase();
-            let next_lower = chars.get(i + 1).map_or(false, |n| n.is_lowercase());
+            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
             if i > 0 && (prev_lower || (next_lower && chars[i - 1].is_uppercase())) {
                 out.push('_');
             }
@@ -235,7 +235,7 @@ pub fn is_inverse(model: &Model, owner: &typerule_ir::Entity, f: &Field) -> bool
             },
             _ => None,
         };
-        n.map_or(false, |n| n == owner.name || owner.traits.contains(&n))
+        n.is_some_and(|n| n == owner.name || owner.traits.contains(&n))
     })
 }
 
@@ -625,7 +625,6 @@ pub fn build(model: &Model, report: &Report) -> Schema {
                 .map(|t| t.name.clone())
         })
         .collect();
-    let mut tables = tables;
     if !cold_tables.is_empty() {
         for t in tables.iter_mut() {
             let owner_cold = matches!(&t.source, Source::Join(e, _) | Source::PerCompany(e, _) if coldable.contains(e));
@@ -815,7 +814,7 @@ impl Index {
 }
 
 /// The fields a record is shown by, in order (`Interp::display`), and searched by.
-pub const DISPLAY_FIELDS: &[&str] = &["number", "code", "name", "login"];
+pub const DISPLAY_FIELDS: &[&str] = &["_shown", "number", "code", "name", "login"];
 
 /// The stable name of an index: `qx_<table>_<columns>`, at most 63 characters (PostgreSQL).
 pub fn index_name(table: &str, cols: &[String]) -> String {
@@ -855,6 +854,7 @@ impl Schema {
     ///   `Tag.customers via tags`, `region.team.contains(me)`;
     /// - the columns of `unique` declarations that are not a constraint (`unique … when`);
     /// - the single-column fields compared with `==` in row-permission rules.
+    ///
     /// A column already first in a `UNIQUE` constraint or the primary key is not indexed again.
     fn indexes(&self, model: &Model) -> Vec<Index> {
         let mut out: Vec<Index> = Vec::new();
@@ -971,11 +971,12 @@ impl Schema {
             let Source::Entity(e) = &t.source else {
                 continue;
             };
-            for fm in t
-                .fields
-                .iter()
-                .filter(|f| !f.formula && f.columns.len() == 1 && f.columns[0].part == Part::Scalar)
-            {
+            for fm in t.fields.iter().filter(|f| {
+                // (how a record is shown: a formula searched like a stored field)
+                (!f.formula || typerule_ir::is_shown_field(&f.field))
+                    && f.columns.len() == 1
+                    && f.columns[0].part == Part::Scalar
+            }) {
                 let c = &fm.columns[0];
                 // dates: documents are listed by date (an index orders a page without sorting)
                 if matches!(c.ty, ColType::Date | ColType::Timestamp) {
@@ -1007,11 +1008,11 @@ impl Schema {
             }
             // the full-text search: the stored text fields (`query::searchable`)
             for f in typerule_runtime::query::searchable(model, e) {
-                let Some(fm) = t
-                    .fields
-                    .iter()
-                    .find(|m| m.field == f && !m.formula && m.columns.len() == 1)
-                else {
+                let Some(fm) = t.fields.iter().find(|m| {
+                    m.field == f
+                        && (!m.formula || typerule_ir::is_shown_field(&m.field))
+                        && m.columns.len() == 1
+                }) else {
                     continue;
                 };
                 let c = &fm.columns[0];

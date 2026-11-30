@@ -19,6 +19,7 @@ pub fn print(file: &File) -> String {
         match item {
             Item::App(a) => w.app(a),
             Item::View(v) => w.saved_view(v),
+            Item::Record(r) => crate::record::print(r, &mut w.out),
         }
     }
     w.out

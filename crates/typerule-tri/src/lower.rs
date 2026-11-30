@@ -19,6 +19,7 @@ pub fn lower(file: &File) -> Result<Vec<J>, Vec<Diag>> {
     let mut out = Vec::new();
     let mut apps = 0;
     let mut view_names: HashSet<String> = HashSet::new();
+    let mut record_names: HashSet<String> = HashSet::new();
     for item in &file.items {
         match item {
             Item::App(a) => {
@@ -39,6 +40,23 @@ pub fn lower(file: &File) -> Result<Vec<J>, Vec<Diag>> {
                     ));
                 }
                 out.push(lower_saved_view(v, &mut diags));
+            }
+            Item::Record(r) => {
+                let key = format!(
+                    "{}\u{1}{}",
+                    r.entity.text,
+                    r.name.clone().unwrap_or_default() // fallback: "": the default view
+                );
+                if !record_names.insert(key) {
+                    diags.push(Diag::new(
+                        match &r.name {
+                            Some(n) => format!("two record views of {} named \"{n}\" in the file", r.entity.text),
+                            None => format!("two default record views of {} in the file (name the other one: `record \"Name\" of {}`)", r.entity.text, r.entity.text),
+                        },
+                        r.span,
+                    ));
+                }
+                out.push(crate::record::lower(r));
             }
         }
     }

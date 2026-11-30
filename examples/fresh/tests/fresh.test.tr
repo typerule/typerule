@@ -1,0 +1,158 @@
+# The demo world (tests/fixtures.tr) on 30 November 2026: salmon lots expiring on 2 December
+# (32 kg left after the restaurant's order), 5 December (10 kg free: the supermarket's order holds
+# 20) and 6 December (30 kg), strawberries expiring on 1 December, a warm crate rejected.
+
+from tests.fixtures import demo
+
+
+test "goods in: a lot that arrives too warm never enters the stock":
+    use demo
+    expect berries_warm.state is Rejected
+    expect berries_warm.on_hand == 0 kg
+    expect berries.on_hand == 25 kg
+    expect r4.rejected == 1
+    expect r4.value == 97.50 EUR + 90.00 EUR + 200.00 EUR       # the warm crate is not paid for
+    expect salmon.on_hand == 92 kg                              # 100 received, 8 shipped
+    expect salmon.stock_value == 384.00 EUR + 372.00 EUR + 378.00 EUR
+
+    expect_error "Lot.room":
+        Lot(receipt=Receipt(number="R-2000", supplier=adria), product=salmon, code="ADR-9",
+            expiry=2026-12-08, qty=5 kg, cost=12.00 EUR/kg, arrival_temp=2 degC, room=dry)
+    expect_error "The lot is already expired when it arrives":
+        Lot(receipt=Receipt(number="R-2001", supplier=adria), product=salmon, code="ADR-10",
+            expiry=2026-11-30, qty=5 kg, cost=12.00 EUR/kg, arrival_temp=2 degC, room=cold)
+
+
+test "first expired, first out, among the lots fresh enough for the customer":
+    use demo
+    # the restaurant (one day of shelf life) got the oldest salmon
+    expect (o1.lines.find(l => l.product == salmon) ?? fail "no line").picks.single().lot == salmon_a
+    # the supermarket wants four days left on 1 December: the lot of the 2nd is too old for it
+    expect o2.accepts_from == 2026-12-05
+    let line = o2.lines.find(l => l.product == salmon) ?? fail "no salmon line"
+    expect line.picks.single().lot == salmon_b
+    expect line.amount == 370.00 EUR
+    expect line.cost == 248.00 EUR
+    expect salmon_b.reserved == 20 kg
+    expect salmon_b.available == 10 kg
+
+    # 40 kg more: the 10 kg left of the 5th, then 30 of the 6th
+    let o = Order(number="O-600", customer=rossi, delivery=2026-12-01, lines=[OrderLine(product=salmon, qty=40 kg)])
+    o.confirm()
+    let picks = o.lines.single().picks.sort_by(p => p.lot.expiry)
+    expect picks.map(p => (p.lot.code, p.qty)) == [("ADR-4502", 10 kg), ("ADR-4530", 30 kg)]
+
+    # the outlet takes what expires first
+    o3.confirm()
+    expect (o3.lines.find(l => l.product == salmon) ?? fail "no line").picks.single().lot == salmon_a
+    expect (o3.lines.find(l => l.product == berries) ?? fail "no line").picks.single().lot == berries_a
+
+
+test "not enough fresh stock: nothing is picked":
+    use demo
+    let o = Order(number="O-601", customer=rossi, delivery=2026-12-01, lines=[OrderLine(product=salmon, qty=45 kg)])
+    expect_error "Not enough Fresh salmon expiring on 2026-12-05 or later: 5 kg missing":
+        o.confirm()
+    expect o.state is Draft
+    expect o.lines.single().allocated == 0 kg
+    # 32 kg of the 2nd are there, but too old for the supermarket: fine for the restaurant
+    let g = Order(number="O-602", customer=gino, delivery=2026-12-01, lines=[OrderLine(product=salmon, qty=45 kg)])
+    g.confirm()
+    expect g.lines.single().picks.count() == 3
+
+
+test "a confirmed order keeps the customer's shelf life":
+    use demo
+    expect_error "The lot expires too soon for this customer":
+        o2.delivery = 2026-12-03                    # the salmon of the 5th would arrive with two days left
+
+
+test "shipping takes the picks out of the stock":
+    use demo
+    expect salmon_b.on_hand == 30 kg
+    o2.ship()
+    expect salmon_b.on_hand == 10 kg
+    expect mozza_a.on_hand == 140 pcs                # 300 − 40 − 120
+    expect o2.margin == o2.total - o2.cost
+    expect rossi.revenue == o2.total
+    expect_error "Order.ship is not allowed in state Draft":
+        o3.ship()
+
+
+test "a lot expires by itself: it leaves the open orders and is written off":
+    use demo
+    o3.confirm()
+    clock 2026-12-01 23:00
+    expect berries_a.state is Available             # it expires on the 1st: sold until the end of the day
+    clock 2026-12-02 06:00
+    expect berries_a.state is Expired
+    expect berries_a.on_hand == 0 kg
+    expect berries_a.wasted == 25 kg
+    expect berries.wasted_value == 97.50 EUR
+    let wo = WriteOff.single(w => w.lot == berries_a)
+    expect wo.reason is Expired
+    # the outlet's strawberries are gone and no other lot is left: the order cannot ship
+    let l = o3.lines.find(x => x.product == berries) ?? fail "no strawberries"
+    expect l.picks.single().withdrawn
+    expect l.short == 10 kg
+    expect_error "Some lines are not fully picked":
+        o3.ship()
+
+    # the salmon of the 2nd expires the day after: the outlet's 5 kg are picked again from the 5th
+    clock 2026-12-03 06:00
+    expect salmon_a.state is Expired
+    expect salmon_a.wasted == 32 kg
+    let s = o3.lines.find(x => x.product == salmon) ?? fail "no salmon"
+    expect s.allocated == 5 kg
+    expect s.live_picks.single().lot == salmon_b
+    expect salmon_b.available == 5 kg
+
+
+test "a recall: the supplier one step back, every customer one step forward":
+    use demo
+    o3.confirm()                                    # the outlet holds 5 kg of the recalled lot
+    let r = as elena: Recall(lot=salmon_a, reason="Listeria found by the supplier's laboratory")
+    expect salmon_a.state is Recalled
+    expect r.supplier == adria
+    # forward: the restaurant got 8 kg yesterday
+    expect r.customer_count == 1
+    let n = r.notices.single()
+    expect n.customer == gino
+    expect n.qty == 8 kg
+    expect n.orders == "O-501"
+    expect sent RecallNotified(customer=gino, lot=salmon_a)
+    # the outlet's order is picked again from a safe lot, and what was in the cold room is destroyed
+    let s = o3.lines.find(x => x.product == salmon) ?? fail "no salmon"
+    expect s.live_picks.single().lot == salmon_b
+    expect WriteOff.single(w => w.lot == salmon_a).qty == 32 kg
+    expect salmon_a.on_hand == 0 kg
+
+    # closed only when every customer has confirmed, and not by who opened it
+    expect_error "Recall.close is not allowed":
+        as paolo: r.close()
+    as elena: n.acknowledged = true
+    expect_error "permission denied":
+        as elena: r.close()
+    as paolo: r.close()
+    expect r.state is Closed
+
+
+test "the stock never goes negative":
+    use demo
+    WriteOff(lot=salmon_c, qty=2 kg, reason=Damaged, note="A box fell off the pallet")
+    expect salmon_c.on_hand == 28 kg
+    expect_error "Negative stock":
+        WriteOff(lot=salmon_c, qty=29 kg, reason=Damaged)
+
+
+test "who does what":
+    use demo
+    expect_error "permission denied":
+        as giulia: o2.ship()                        # the sales desk does not ship
+    as luca: o2.ship()
+    expect_error "permission denied":
+        as giulia: Recall(lot=salmon_c, reason="a rumour")
+    expect_error "permission denied":
+        as marco: o3.delivery = 2026-12-02          # buyers read orders, they do not change them
+    as giulia: o3.confirm()
+    as luca: salmon_c.room = cold

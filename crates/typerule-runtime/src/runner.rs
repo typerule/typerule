@@ -92,7 +92,7 @@ fn run_tests_here(
     let report = checked.report;
     let mut results = Vec::new();
     for (index, test) in model.tests.iter().enumerate() {
-        if filter.map_or(false, |f| !test.name.contains(f)) {
+        if filter.is_some_and(|f| !test.name.contains(f)) {
             continue;
         }
         let mut runner = Runner {
@@ -643,7 +643,7 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
             self.interp
                 .store
                 .read(*id, "login", None)
-                .map_or(false, |v| v.to_string() == login)
+                .is_some_and(|v| v.to_string() == login)
         })
     }
 
@@ -766,7 +766,9 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
         }
         chain.reverse();
         self.refresh()?;
-        // a fixture is one transaction: its records may refer to each other
+        // a fixture is one transaction: its records may refer to each other; after each of
+        // its statements the automations run (automatic transitions, `becomes` reactions), as
+        // after each statement of a test, so the next one sees what they did
         let mut fctx = ctx.clone();
         let interp = &mut self.interp;
         interp.system += 1;
@@ -781,6 +783,7 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
                         }
                         _ => i.stmt(st, &mut fctx)?,
                     }
+                    i.settle()?;
                 }
             }
             Ok(())
@@ -873,6 +876,7 @@ fn describe(f: &Flow) -> String {
     match f {
         Flow::Fail(m) | Flow::Denied(m) => m.clone(),
         Flow::Return(_) => "unexpected return".into(),
+        Flow::Break | Flow::Continue => "`break` or `continue` outside a loop".into(),
         Flow::Conflict(c) => format!(
             "conflict: {}",
             c.iter()

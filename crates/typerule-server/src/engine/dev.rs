@@ -46,7 +46,7 @@ fn safe_path(root: &Path, rel: &str, kinds: &[&str]) -> Result<PathBuf, (u16, St
         || !p
             .extension()
             .and_then(|e| e.to_str())
-            .map_or(false, |e| kinds.contains(&e));
+            .is_some_and(|e| kinds.contains(&e));
     if bad {
         return Err((
             400,
@@ -141,7 +141,7 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) {
         } else if path
             .extension()
             .and_then(|x| x.to_str())
-            .map_or(false, |x| READABLE.contains(&x))
+            .is_some_and(|x| READABLE.contains(&x))
         {
             if let Ok(rel) = path.strip_prefix(root) {
                 out.push(rel.to_string_lossy().replace('\\', "/"));
@@ -169,8 +169,7 @@ impl Engine {
     }
 
     fn is_repo(&self) -> bool {
-        git(&self.root, &["rev-parse", "--is-inside-work-tree"])
-            .map_or(false, |o| o.trim() == "true")
+        git(&self.root, &["rev-parse", "--is-inside-work-tree"]).is_ok_and(|o| o.trim() == "true")
     }
 
     /// `path → status` of changed files (git porcelain codes: M, A, D, ??).
@@ -208,7 +207,7 @@ impl Engine {
                 let editable = Path::new(f)
                     .extension()
                     .and_then(|e| e.to_str())
-                    .map_or(false, |e| EDITABLE.contains(&e));
+                    .is_some_and(|e| EDITABLE.contains(&e));
                 json!({ "path": f, "status": changes.get(f), "editable": editable })
             })
             .collect();
@@ -233,7 +232,7 @@ impl Engine {
         let editable = Path::new(path)
             .extension()
             .and_then(|e| e.to_str())
-            .map_or(false, |e| EDITABLE.contains(&e));
+            .is_some_and(|e| EDITABLE.contains(&e));
         Ok(reply(
             200,
             json!({ "path": path, "text": text, "editable": editable }),
@@ -307,7 +306,7 @@ impl Engine {
     pub(super) fn dev_rmdir(&mut self, who: &Principal, path: &str) -> Result<Reply, Fail> {
         self.editor_login(who)?;
         let p = safe_dir(&self.root, path)?;
-        if !std::fs::symlink_metadata(&p).map_or(false, |m| m.is_dir()) {
+        if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
             return Err((404, format!("`{path}`: no such folder")));
         }
         // everything inside, hidden files included: only what could be deleted one by one
@@ -328,7 +327,7 @@ impl Engine {
                 let editable = Path::new(&name)
                     .extension()
                     .and_then(|x| x.to_str())
-                    .map_or(false, |x| EDITABLE.contains(&x));
+                    .is_some_and(|x| EDITABLE.contains(&x));
                 if kind.is_dir() && !name.starts_with('.') {
                     todo.push(e.path());
                 } else if kind.is_file()
@@ -726,6 +725,7 @@ impl Engine {
             .user_files()
             .map(|f| (f.path.clone(), f.text.clone()))
             .collect();
+        self.records = super::record_views(&project);
         self.modules = project
             .files()
             .map(|f| {

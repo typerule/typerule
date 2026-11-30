@@ -330,7 +330,7 @@ struct Resolver<'p> {
 }
 
 fn is_capitalized(name: &str) -> bool {
-    name.chars().next().map_or(false, char::is_uppercase)
+    name.chars().next().is_some_and(char::is_uppercase)
 }
 
 fn ident(node: &SyntaxNode) -> Option<SyntaxToken> {
@@ -406,7 +406,23 @@ impl<'p> Resolver<'p> {
                     CONST => DeclKind::Const,
                     ROLE => DeclKind::Role,
                     FIXTURE => DeclKind::Fixture,
-                    VIEW => DeclKind::View,
+                    VIEW => {
+                        // how a record is shown is the interface files' (`record of X:`), not
+                        // the code's: the code keeps the data and the rules
+                        let name_node = ast::child(&item, NAME);
+                        let range = name_node.as_ref().map_or(item.text_range(), |n| {
+                            TextRange::new(item.text_range().start(), n.text_range().end())
+                        });
+                        let name = name_node
+                            .map(|n| n.text().to_string().trim().to_string())
+                            .unwrap_or_default(); // fallback: a `view` without a name: the message without it
+                        self.error(
+                            f.id,
+                            range,
+                            format!("`view {name}`: how a record is shown is written in an interface file now, as a record view (`record of <Entity>:` in interfaces/…/*.tri): https://typerule.com/reference/interfaces"),
+                        );
+                        continue;
+                    }
                     REPORT => DeclKind::Report,
                     METRIC => DeclKind::Metric,
                     CONTROL => DeclKind::Control,
@@ -882,7 +898,7 @@ impl<'p> Resolver<'p> {
                 .a
                 .members
                 .get(&owner)
-                .map_or(false, |ms| ms.iter().any(|m| m.name == name));
+                .is_some_and(|ms| ms.iter().any(|m| m.name == name));
             if let Some((d, i)) = self.a.lookup_member(owner, &name).filter(|_| in_own) {
                 let prev = self.a.member(d, i).clone();
                 let at = self.location(prev.file, prev.name_range);
@@ -1353,7 +1369,7 @@ impl<'p> Resolver<'p> {
                 .map(|p| ast::path_text(&p));
             if generic
                 .as_deref()
-                .map_or(false, |g| UNIT_GENERICS.contains(&g))
+                .is_some_and(|g| UNIT_GENERICS.contains(&g))
             {
                 return; // unit or currency: checked by the type checker (phase 3)
             }
@@ -1433,7 +1449,7 @@ fn type_child(node: &SyntaxNode) -> Option<SyntaxNode> {
 /// A field with `= expr` (on its line or in its modifier block) is a formula.
 fn is_formula(field: &SyntaxNode) -> bool {
     ast::child(field, VALUE).is_some()
-        || ast::child(field, MODIFIER_BLOCK).map_or(false, |b| ast::child(&b, VALUE).is_some())
+        || ast::child(field, MODIFIER_BLOCK).is_some_and(|b| ast::child(&b, VALUE).is_some())
 }
 
 fn action_after_by(transition: &SyntaxNode) -> Option<SyntaxToken> {
@@ -1462,7 +1478,7 @@ fn is_member_name(node: &SyntaxNode) -> bool {
 }
 
 fn is_emit_callee(call: &SyntaxNode) -> bool {
-    call.parent().map_or(false, |p| {
+    call.parent().is_some_and(|p| {
         p.kind() == KEYWORD_STMT && ast::ctx_keyword(&p).as_deref() == Some("emit")
     })
 }

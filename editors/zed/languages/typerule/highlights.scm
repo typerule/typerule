@@ -213,13 +213,21 @@
     "check" "warn" "frozen" "live" "flow" "post" "load" "key" "measure" "attr" "ns"
     ; statements
     "require" "fail" "emit" "use" "clock" "expect" "expect_error" "expect_compile_error"
-    "receive" "deliver" "rename" "convert" "backfill" "verify"
+    "receive" "deliver" "rename" "convert" "backfill" "verify" "break" "continue"
     ; outbound, inbound, publish
     "reply" "retry" "backoff" "expires" "delay" "window" "ordered" "latest" "debounce" "pull"
     "every" "items" "cursor"
     ; interfaces
     "app" "page" "row" "column" "form" "field" "submit" "section" "tab" "filter" "sheet"
     "markdown" "chart" "kpi" "filters" "button" "component"))
+
+; `shown as f"…"`, `shown as short: …`: how the records of an entity are shown
+(statement
+  .
+  (identifier) @keyword
+  .
+  "as"
+  (#eq? @keyword "shown"))
 
 ; `seed:`
 (statement

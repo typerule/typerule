@@ -128,7 +128,7 @@ impl<'m> Interp<'m> {
         let mut latest: Option<(NaiveDateTime, String)> = None;
         let now = self.clock;
         let mut keep = |at: NaiveDateTime, why: String| {
-            if at > now && latest.as_ref().map_or(true, |(l, _)| at > *l) {
+            if at > now && latest.as_ref().is_none_or(|(l, _)| at > *l) {
                 latest = Some((at, why));
             }
         };
@@ -306,7 +306,7 @@ impl<'m> Interp<'m> {
             let armed = |key: String| {
                 self.retention_armed
                     .as_ref()
-                    .map_or(true, |a| a.contains(&key))
+                    .is_none_or(|a| a.contains(&key))
             };
             let whole = e
                 .retention
@@ -726,6 +726,162 @@ impl<'m> Interp<'m> {
     /// `restore rec`: a record in the trash back with its lines, its values and its id, and
     /// the references emptied when it went given back (where they are still empty). Refused
     /// when a value of it that is unique was taken meanwhile (by the check of the commit).
+    /// A line taken off its document while the document can still change: an edit of the
+    /// document (the `remove` operation of the API, the record panel's draft), not a deletion,
+    /// so it needs `edit`, not `deletable`. It goes with its own lines, its history kept as the
+    /// entity keeps it. Refused when the document is frozen, when the line or one of its lines
+    /// has posted to a ledger (the rows are history and name it as their source), and when
+    /// `delete` would be: a retention keeps it, or a required reference holds it.
+    pub fn remove_line(&mut self, rec: &V) -> R<()> {
+        if let Some(why) = self.read_only {
+            return fail(format!("removing a line cannot run here ({why})"));
+        }
+        let V::Ref { id, .. } = rec else {
+            return fail(format!("a line to remove is a record, not {rec}"));
+        };
+        let id = *id;
+        if !self.store.exists(id, None) {
+            return fail(format!("{rec} does not exist"));
+        }
+        let ent = self.ent_of(id).to_string();
+        let e = self.entity(&ent)?;
+        let Some(pf) = e.fields.iter().find(|f| f.parent) else {
+            return fail(format!(
+                "{ent}#{id} is not a line of a document (it has no `parent` field): records \
+                 of {ent} are not removed, add `deletable` to delete them"
+            ));
+        };
+        let Some(doc) = self
+            .store
+            .read(id, &pf.name, None)
+            .and_then(|v| v.as_ref_id())
+        else {
+            return fail(format!("{ent}#{id} belongs to no document"));
+        };
+        if let Some((owner, _)) = self.frozen_owner(id) {
+            let oe = self.ent_of(owner).to_string();
+            let when = self
+                .m
+                .entity(&oe)
+                .and_then(|x| x.frozen.as_ref())
+                .map(|fr| typerule_ir::print::expr(&fr.when))
+                .unwrap_or_default(); // fallback: the message without the condition
+            return fail(format!(
+                "{oe} is frozen ({when}): its {ent} lines cannot change"
+            ));
+        }
+        self.check_permission("edit", &ent, None, Some(rec))?;
+        if let Some((at, why)) = self.kept_until(&ent, id)? {
+            return fail(format!(
+                "{ent}#{id} cannot be removed before {}: {why}",
+                at.format("%Y-%m-%d")
+            ));
+        }
+        let gone: Vec<(String, Id)> = std::iter::once((ent.clone(), id))
+            .chain(self.lines_of(&ent, id))
+            .collect();
+        // what it posted stays in the ledger, naming it: it cannot go
+        for (ge, gid) in &gone {
+            let ge_e = self.entity(ge)?;
+            if !ge_e.posts.is_empty() && self.store.has_posted(*gid) {
+                let ledgers: Vec<&str> = ge_e.posts.iter().map(|p| p.ledger.as_str()).collect();
+                return fail(format!(
+                    "{ge}#{gid} has posted to {}: its rows are history, so it cannot be removed \
+                     (reverse it with an action of the document)",
+                    ledgers.join(", ")
+                ));
+            }
+        }
+        // what refers to it: a required reference holds it, an optional one is emptied
+        let mut emptied: Vec<(Id, String)> = Vec::new();
+        for (of, field) in self.references_to(&ent) {
+            if field.parent {
+                continue;
+            }
+            let required = !matches!(
+                field.ty,
+                Some(Ty::Optional(_)) | Some(Ty::List(_)) | Some(Ty::Set(_))
+            );
+            for r in self.referrers(of, field, id, &ent) {
+                if gone.iter().any(|(_, g)| *g == r) {
+                    continue;
+                }
+                if required {
+                    return fail(format!(
+                        "{ent}#{id} cannot be removed: {}#{r} refers to it (`{}.{}` is \
+                         required)",
+                        of.name, of.name, field.name
+                    ));
+                }
+                emptied.push((r, field.name.clone()));
+            }
+        }
+        for (r, f) in &emptied {
+            let oe = self.ent_of(*r).to_string();
+            let of = self.entity(&oe)?;
+            let Some(field) = of.fields.iter().find(|x| &x.name == f) else {
+                continue;
+            };
+            let v = self.store.read(*r, f, None).unwrap_or(V::None); // fallback: an empty reference is emptied again
+            let left = match &v {
+                V::List(l) => V::List(Rc::new(
+                    l.iter()
+                        .filter(|x| x.as_ref_id() != Some(id))
+                        .cloned()
+                        .collect(),
+                )),
+                V::Set(l) => V::Set(Rc::new(
+                    l.iter()
+                        .filter(|x| x.as_ref_id() != Some(id))
+                        .cloned()
+                        .collect(),
+                )),
+                _ => V::None, // fallback: a single reference to the line becomes none
+            };
+            self.write_field(&oe, *r, field, left, None)?;
+        }
+        let doc_ent = self.ent_of(doc).to_string();
+        let reason = format!("remove: {ent}#{id}, a line of {doc_ent}#{doc}");
+        for (ge, gid) in gone.into_iter().rev() {
+            let ge_e = self.entity(&ge)?;
+            let stored: Vec<String> = ge_e
+                .fields
+                .iter()
+                .filter(|f| f.formula.is_none())
+                .map(|f| f.name.clone())
+                .collect();
+            let keep_values = ge_e.keep == Keep::Full;
+            let traceless = ge_e.keep == Keep::None;
+            let before = self.store.get(gid).cloned();
+            for f in &stored {
+                if self.store.read(gid, f, None).is_some_and(|v| !v.is_none()) {
+                    self.store.write(gid, f, V::None);
+                }
+            }
+            self.store.remove_record(gid);
+            if let Some(r) = before {
+                self.store.removed.insert(gid, r);
+            }
+            self.store.erasures.push(Erasure {
+                id: gid,
+                ent: Rc::from(ge.as_str()),
+                fields: if traceless { Vec::new() } else { stored },
+                whole: true,
+                reason: if traceless {
+                    String::new()
+                } else {
+                    reason.clone()
+                },
+                by: self.user,
+                before: None,
+                last: None,
+                keep_values,
+                traceless,
+            });
+        }
+        Ok(())
+    }
+
     pub fn restore(&mut self, rec: &V) -> R<()> {
         if let Some(why) = self.read_only {
             return fail(format!("`restore` cannot run here ({why})"));
@@ -905,11 +1061,7 @@ impl<'m> Interp<'m> {
                 V::None => continue,
                 other => other.to_string(),
             };
-            for t in f
-                .transitions
-                .iter()
-                .filter(|t| t.from.iter().any(|s| *s == state))
-            {
+            for t in f.transitions.iter().filter(|t| t.from.contains(&state)) {
                 let mut ctx = super::Ctx::for_record(&rec, ent);
                 if let Some(w) = &t.when {
                     if !self.eval(w, &mut ctx)?.truthy() {

@@ -750,7 +750,7 @@ impl<'m> Interp<'m> {
                 .find(|x| {
                     let n = ty_names(x.ty.as_ref());
                     n.as_deref() == Some(owner.name.as_str())
-                        || n.map_or(false, |n| owner.traits.contains(&n))
+                        || n.is_some_and(|n| owner.traits.contains(&n))
                 })
                 .map(|x| x.name.clone())
         })?;

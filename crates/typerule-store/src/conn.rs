@@ -66,6 +66,9 @@ pub enum Dialect {
     Postgres,
 }
 
+/// A statement and its parameters.
+pub type Statement = (String, Vec<Sql>);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sql {
     Null,

@@ -39,6 +39,10 @@ pub enum Flow {
     Denied(String),
     /// `return` from a function or action
     Return(V),
+    /// `break` and `continue`: caught by the innermost `for` loop (the checker allows them only
+    /// inside one, in the same function, action or reaction)
+    Break,
+    Continue,
     /// The commit was refused: others committed changes to what this transaction read.
     Conflict(Vec<Conflict>),
 }
@@ -385,7 +389,7 @@ pub struct Interp<'m> {
     /// `post_written` is running / the store's write count when it last ran
     posting_early: bool,
     posted_at_writes: u64,
-    units: HashMap<String, (Decimal, String, Decimal)>,
+    units: HashMap<String, UnitDef>,
     currencies: HashMap<String, u32>,
     /// the record of each currency, by code (its `rounding` is read when rounding)
     currency_ids: HashMap<String, Id>,
@@ -404,6 +408,14 @@ pub struct Interp<'m> {
     /// Code that only reads (a `GET` endpoint, the block of an `outbound`): what it would
     /// write fails with this reason instead of being lost when nothing is committed.
     pub read_only: Option<&'static str>,
+    /// seeds run again: records found by a unique field are updated, not created again
+    pub seed_upsert: bool,
+    /// the records being shown by their `shown as`: one that shows itself, or two that show
+    /// each other, fall back to their number, code or name
+    showing: Vec<Id>,
+    /// the way records are shown where a view chose one (`shown as short:`): the records it
+    /// names are shown the default way
+    pub shown_variant: Option<String>,
     /// in a test: every event emitted by a committed transaction, in order (`expect sent`,
     /// `deliver`), with whether it is still to be delivered
     pub sent: Option<Vec<(V, bool)>>,
@@ -435,19 +447,19 @@ pub struct Interp<'m> {
     /// adds up; the same value read by another formula computed in full is a read.
     pub(crate) materializing: Option<(Id, String)>,
     /// > 0 while a rollup's change is being computed: the children's values it reads only
-    /// measure that change (the change is the same whatever others added meanwhile).
+    /// > measure that change (the change is the same whatever others added meanwhile).
     pub(crate) in_delta: usize,
     /// Expressions written by a user (cells of an app) evaluated as that user: queries keep
     /// the rows they may read, hidden fields and records they may not read fail, the
     /// interpreter reads at most `viewer::ENGINE_ROWS` rows of an entity (viewer.rs).
     pub viewer: bool,
     /// > 0 while the model's own code runs for the viewer (a formula of a record, a permission
-    /// rule): it reads what the code reads
+    /// > rule): it reads what the code reads
     viewer_pause: usize,
     viewer_seen: HashMap<Id, bool>,
     /// > 0 inside a lambda (`o => o.customer.name`): what rows reach through references is read
-    /// as the database's queries read it (the API's filters), with or without SQL alike; only
-    /// hidden fields are refused there
+    /// > as the database's queries read it (the API's filters), with or without SQL alike; only
+    /// > hidden fields are refused there
     viewer_in_query: usize,
     /// evaluation stops with an error after this instant: the job's deadline (limits.rs), or
     /// a shorter one (the formulas of a workbook)
@@ -464,9 +476,20 @@ pub const MAX_DEPTH: usize = 200;
 
 /// The units of measure and currencies of a database, as `load_units` reads them: an engine
 /// keeps them between requests while no `Uom` or `Currency` record changes.
+/// A unit of measure as the program converts it: 1 unit = factor / divisor reference units of
+/// its category; a scale that does not start at zero adds `offset` first (`degC`: 273.15).
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnitDef {
+    pub factor: Decimal,
+    pub divisor: Decimal,
+    pub offset: Decimal,
+    pub category: String,
+    pub precision: Decimal,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Units {
-    units: HashMap<String, (Decimal, String, Decimal)>,
+    units: HashMap<String, UnitDef>,
     currencies: HashMap<String, u32>,
     currency_ids: HashMap<String, Id>,
 }
@@ -508,6 +531,12 @@ impl RuleSel {
     }
 }
 
+/// A record that breaks a rule: (id, its display text, the fields the rule reads with their values).
+pub type Breaking = (Id, String, Vec<(String, String)>);
+
+/// The values of a call's arguments: positional, then named.
+type Args = (Vec<V>, Vec<(String, V)>);
+
 /// A rule the existing data breaks, found while checking every record against a new model.
 #[derive(Clone, Debug)]
 pub struct Violation {
@@ -515,7 +544,7 @@ pub struct Violation {
     pub span: typerule_ir::Span,
     pub message: String,
     /// the first records that break it: the record, and the fields the rule reads with their values
-    pub records: Vec<(Id, String, Vec<(String, String)>)>,
+    pub records: Vec<Breaking>,
     pub count: usize,
 }
 
@@ -570,6 +599,9 @@ impl<'m> Interp<'m> {
             retention_armed: None,
             building_request: false,
             read_only: None,
+            seed_upsert: false,
+            showing: Vec::new(),
+            shown_variant: None,
             sent: None,
             last_sweep: None,
             source_sweep: None,
@@ -717,8 +749,27 @@ impl<'m> Interp<'m> {
                 .read(id, "category", None)
                 .and_then(|v| v.as_ref_id())
                 .unwrap_or(0);
-            self.units
-                .insert(code, (factor, cat.to_string(), precision));
+            let divisor = self
+                .store
+                .read(id, "divisor", None)
+                .and_then(|v| v.num())
+                .filter(|d| !d.is_zero())
+                .unwrap_or(Decimal::ONE);
+            let offset = self
+                .store
+                .read(id, "offset", None)
+                .and_then(|v| v.num())
+                .unwrap_or(Decimal::ZERO);
+            self.units.insert(
+                code,
+                UnitDef {
+                    factor,
+                    divisor,
+                    offset,
+                    category: cat.to_string(),
+                    precision,
+                },
+            );
         }
         for id in self.ids("Currency", None) {
             let code = self
@@ -735,6 +786,31 @@ impl<'m> Interp<'m> {
             self.currencies.insert(code.clone(), dec);
             self.currency_ids.insert(code, id);
         }
+    }
+
+    /// The units of the standard library as this version writes them, in a database made by
+    /// an older one or before a family was asked for (`[project] units = ["us"]`): the missing
+    /// ones created, the changed ones updated, in one commit (none when all are in step).
+    pub fn sync_std_units(&mut self) -> R<()> {
+        let seeds: Vec<Block> = self
+            .m
+            .seeds
+            .iter()
+            .filter(|b| b.name == "std.uom" || b.name.starts_with("std.units."))
+            .cloned()
+            .collect();
+        self.seed_upsert = true;
+        self.system += 1;
+        let r = self.transaction(|i| {
+            for s in &seeds {
+                i.stmts(&s.body, &mut Ctx::default())?;
+            }
+            Ok(())
+        });
+        self.seed_upsert = false;
+        self.system -= 1;
+        self.load_units();
+        r
     }
 
     /// The units and currencies loaded (`load_units`).
@@ -757,22 +833,49 @@ impl<'m> Interp<'m> {
         self.currencies.get(cur).copied().unwrap_or(2)
     }
 
+    /// A quantity in another unit of its category, exactly: the fractions of the two units
+    /// multiplied first, one division last (60 s are 1 min, 16 oz are 1 lb); a temperature
+    /// through its offset (100 degC are 212 degF).
     fn convert_qty(&self, v: Decimal, from: &str, to: &str) -> R<Decimal> {
         if from == to {
             return Ok(v);
         }
-        match (self.units.get(from), self.units.get(to)) {
-            (Some((f1, c1, _)), Some((f2, c2, _))) if c1 == c2 => Ok(tidy(v * f1 / f2)),
-            _ => fail(format!("cannot convert {from} to {to}")),
+        let (a, b) = self.same_category(from, to)?;
+        let num = (v + a.offset)
+            .checked_mul(a.factor)
+            .and_then(|x| x.checked_mul(b.divisor));
+        let den = a.divisor.checked_mul(b.factor);
+        match (num, den) {
+            (Some(n), Some(d)) => Ok(exact(checked(n.checked_div(d))? - b.offset)),
+            _ => fail(format!("{v} {from} is too large to convert to {to}")),
         }
     }
 
+    /// How many `to` one `from` is, without offsets (a price per unit, a difference of
+    /// temperatures): as a fraction, numerator and denominator, for one division at the end.
     fn factors(&self, from: &str, to: &str) -> R<(Decimal, Decimal)> {
         if from == to {
             return Ok((Decimal::ONE, Decimal::ONE));
         }
+        let (a, b) = self.same_category(from, to)?;
+        match (
+            a.factor.checked_mul(b.divisor),
+            a.divisor.checked_mul(b.factor),
+        ) {
+            (Some(n), Some(d)) => Ok((n, d)),
+            _ => fail(format!("cannot convert {from} to {to}")),
+        }
+    }
+
+    /// `factors` as one number.
+    fn ratio(&self, from: &str, to: &str) -> R<Decimal> {
+        let (n, d) = self.factors(from, to)?;
+        Ok(exact(checked(n.checked_div(d))?))
+    }
+
+    fn same_category(&self, from: &str, to: &str) -> R<(&UnitDef, &UnitDef)> {
         match (self.units.get(from), self.units.get(to)) {
-            (Some((f1, c1, _)), Some((f2, c2, _))) if c1 == c2 => Ok((*f1, *f2)),
+            (Some(a), Some(b)) if a.category == b.category => Ok((a, b)),
             _ => fail(format!("cannot convert {from} to {to}")),
         }
     }
@@ -807,6 +910,8 @@ impl<'m> Interp<'m> {
                 .map(|c| c.to_string())
                 .unwrap_or_default()),
             V::Text(t) => Ok(t.to_string()),
+            // a unit named by an enum of units (`uom: enum(g, kg)` makes `kg` a variant)
+            V::Variant { name, fields } if fields.is_empty() => Ok(name.to_string()),
             other => fail(format!("expected a unit or currency, found {other}")),
         }
     }
@@ -844,7 +949,8 @@ impl<'m> Interp<'m> {
                         cur = self.get(&cur, seg, None, None).ok()?;
                     }
                     match cur {
-                        V::Ref { .. } | V::Text(_) => {
+                        // a unit of an enum of units (`uom: enum(g, kg)`) too
+                        V::Ref { .. } | V::Text(_) | V::Variant { .. } => {
                             self.code_of(&cur).ok().filter(|c| !c.is_empty())?
                         }
                         _ => return None,
@@ -887,7 +993,7 @@ impl<'m> Interp<'m> {
             .find(|id| {
                 self.store
                     .read(*id, "code", None)
-                    .map_or(false, |c| c.to_string() == code)
+                    .is_some_and(|c| c.to_string() == code)
             })
             .map(|id| V::Ref {
                 ent: Rc::from(ent),
@@ -1099,7 +1205,7 @@ impl<'m> Interp<'m> {
             let live = e
                 .frozen
                 .as_ref()
-                .map_or(false, |fr| fr.live.iter().any(|l| l == name))
+                .is_some_and(|fr| fr.live.iter().any(|l| l == name))
                 || e.live_decls.iter().any(|(l, _)| l == name);
             let frozen = if live {
                 None
@@ -1205,7 +1311,7 @@ impl<'m> Interp<'m> {
             .store
             .records
             .get(&id)
-            .map_or(false, |r| r.pending_defaults.iter().any(|p| p == name))
+            .is_some_and(|r| r.pending_defaults.iter().any(|p| p == name))
         {
             return self.compute_default(&actual, id, name);
         }
@@ -1231,7 +1337,7 @@ impl<'m> Interp<'m> {
             .and_then(|f| f.default.as_ref())
             .or_else(|| self.m.find_field(e, name).and_then(|f| f.default.as_ref()));
         let Some(expr) = expr else { return Ok(V::None) };
-        let per_company = self.m.find_field(e, name).map_or(false, |f| f.per_company);
+        let per_company = self.m.find_field(e, name).is_some_and(|f| f.per_company);
         let this = V::Ref {
             ent: Rc::from(ent),
             id,
@@ -1415,7 +1521,7 @@ impl<'m> Interp<'m> {
                 .find(|x| {
                     let n = ty_names(x.ty.as_ref());
                     n.as_deref() == Some(owner.name.as_str())
-                        || n.map_or(false, |n| owner.traits.contains(&n))
+                        || n.is_some_and(|n| owner.traits.contains(&n))
                 })
                 .map(|x| x.name.clone())
         });
@@ -1424,18 +1530,15 @@ impl<'m> Interp<'m> {
         let back_is_set = self
             .field(child, &back)
             .and_then(|bf| bf.ty.as_ref())
-            .map_or(false, |t| matches!(t, Ty::Set(_)));
-        let back_is_parent = self.field(child, &back).map_or(false, |bf| bf.parent);
+            .is_some_and(|t| matches!(t, Ty::Set(_)));
+        let back_is_parent = self.field(child, &back).is_some_and(|bf| bf.parent);
         // the records pointing to this one now are those that pointed to it then, when nothing
         // could move since: the lines of a document frozen at or before `as_of` (a frozen
         // document's lines change only with it); otherwise every record is a candidate
         let now_is_then = match as_of {
             None => true,
             Some(t) => {
-                back_is_parent
-                    && self
-                        .frozen_owner(id)
-                        .map_or(false, |(_, frozen)| frozen <= t)
+                back_is_parent && self.frozen_owner(id).is_some_and(|(_, frozen)| frozen <= t)
             }
         };
         let mut out = Vec::new();
@@ -1527,7 +1630,7 @@ impl<'m> Interp<'m> {
                 .store
                 .records
                 .get(id)
-                .map_or(false, |r| r.frozen_at.is_some())
+                .is_some_and(|r| r.frozen_at.is_some())
             && !self.frozen_holds(*id, None)?
         {
             self.thaw(*id);
@@ -1704,9 +1807,10 @@ impl<'m> Interp<'m> {
         } else {
             f.name.clone()
         };
-        let creating = self.store.records.get(&id).map_or(false, |r| {
-            r.created_tx == self.store.tx && Rc::ptr_eq(&r.cause, &self.cause)
-        });
+        let creating =
+            self.store.records.get(&id).is_some_and(|r| {
+                r.created_tx == self.store.tx && Rc::ptr_eq(&r.cause, &self.cause)
+            });
         if let Some(r) = self.store.records.get_mut(&id) {
             r.pending_defaults.retain(|p| p != &f.name);
         }
@@ -1733,7 +1837,7 @@ impl<'m> Interp<'m> {
                             .find(|x| {
                                 let n = ty_names(x.ty.as_ref());
                                 n.as_deref() == Some(owner.name.as_str())
-                                    || n.map_or(false, |n| owner.traits.contains(&n))
+                                    || n.is_some_and(|n| owner.traits.contains(&n))
                             })
                             .map(|x| x.name.clone())
                     });
@@ -1741,7 +1845,7 @@ impl<'m> Interp<'m> {
                         .as_ref()
                         .and_then(|b| self.field(&child, b))
                         .and_then(|bf| bf.ty.as_ref())
-                        .map_or(false, |t| matches!(t, Ty::Set(_)));
+                        .is_some_and(|t| matches!(t, Ty::Set(_)));
                     if let (Some(back), false) = (back, back_is_set) {
                         for item in v.items().unwrap_or(&[]).to_vec() {
                             if let V::Ref { id: cid, .. } = item {
@@ -1778,7 +1882,7 @@ impl<'m> Interp<'m> {
         if self
             .store
             .read(id, &marker, None)
-            .map_or(false, |m| !m.is_none())
+            .is_some_and(|m| !m.is_none())
         {
             self.store.write(id, &marker, V::None);
         }
@@ -1841,6 +1945,45 @@ impl<'m> Interp<'m> {
             return fail(format!(
                 "`{ent}` is a trait: create one of its entities instead"
             ));
+        }
+        // the standard library's units kept in step (`sync_std_units`): a record that is there
+        // already, by a field of its own that is unique, takes the values it lacks and those
+        // that define a conversion; its name, category and precision stay as the data has them
+        if self.seed_upsert && forced.is_none() {
+            let key = self
+                .m
+                .all_fields(e)
+                .into_iter()
+                .filter(|f| f.unique)
+                .find_map(|f| args.iter().find(|(n, _)| *n == f.name).cloned());
+            if let Some((field, want)) = key {
+                let found = self
+                    .ids(ent, None)
+                    .into_iter()
+                    .find(|id| self.store.read(*id, &field, None).as_ref() == Some(&want));
+                if let Some(id) = found {
+                    let rec = V::Ref {
+                        ent: Rc::from(ent),
+                        id,
+                    };
+                    for (n, v) in &args {
+                        let have = self.store.read(id, n, None);
+                        let defines = matches!(n.as_str(), "factor" | "divisor" | "offset");
+                        if !defines && have.as_ref().is_some_and(|h| *h != V::None) {
+                            continue;
+                        }
+                        let same = match (&have, v) {
+                            (Some(a), b) if a == b => true,
+                            (Some(a), b) => a.num().is_some() && a.num() == b.num(),
+                            _ => false,
+                        };
+                        if !same {
+                            self.set(&rec, n, v.clone(), None)?;
+                        }
+                    }
+                    return Ok(rec);
+                }
+            }
         }
         let id = match forced {
             Some(id) => id,
@@ -1920,7 +2063,7 @@ impl<'m> Interp<'m> {
                     .store
                     .records
                     .get(&id)
-                    .map_or(false, |r| r.pending_defaults.contains(&name))
+                    .is_some_and(|r| r.pending_defaults.contains(&name))
                 {
                     self.compute_default(&ent, id, &name)?;
                 }
@@ -1990,7 +2133,9 @@ impl<'m> Interp<'m> {
     /// Permission check for user-initiated operations (not inside actions or reactions).
     /// Check a stored amount against its declared currency or unit (values coming from outside
     /// the language: the API). Quantities in another unit of the same kind are converted;
-    /// a different currency or kind of unit is refused.
+    /// a different currency or kind of unit is refused. The value records inside the field
+    /// (an address, the ingredients of a recipe) are checked the same way, each against its
+    /// own fields (`Qty<ingredient.uom>`).
     pub fn coerce_field(&mut self, rec: &V, field: &str) -> R<()> {
         let V::Ref { id, .. } = rec else {
             return Ok(());
@@ -1999,34 +2144,106 @@ impl<'m> Interp<'m> {
         let Some(f) = self.field(&ent, field) else {
             return Ok(());
         };
-        let ty = match &f.ty {
-            Some(Ty::Optional(t)) => t.as_ref(),
-            Some(t) => t,
-            None => return Ok(()),
-        };
-        let Ty::Path { segments, args, .. } = ty else {
+        let Some(ty) = f.ty.clone() else {
             return Ok(());
         };
-        let kind = segments.last().map(String::as_str).unwrap_or("");
-        if !matches!(kind, "Money" | "Qty" | "Price") {
-            return Ok(());
-        }
         let v = self.get(rec, field, None, None)?;
         if v.is_none() {
             return Ok(());
         }
-        let expected = self.expected_units(rec, args);
+        let label = format!("{ent}.{field}");
+        if let Some(nv) = self.fit_units(rec, rec, &label, &ty, &v)? {
+            let company = self.company;
+            self.set(rec, field, nv, company)?;
+        }
+        Ok(())
+    }
+
+    /// `v`, of the type `ty`, in the currency and units the type asks for, read from `ctx` (the
+    /// record holding the field, or the value record) and `owner` (the entity holding it all):
+    /// None when it already is. A bare number takes them; an amount in a price field is a
+    /// price per the field's unit; a quantity in another unit of the same kind is converted;
+    /// another currency or kind of unit is refused. Value records are fitted field by field.
+    fn fit_units(&mut self, ctx: &V, owner: &V, label: &str, ty: &Ty, v: &V) -> R<Option<V>> {
+        let ty = match ty {
+            Ty::Optional(t) => t.as_ref(),
+            t => t,
+        };
+        if v.is_none() {
+            return Ok(None);
+        }
+        // a list of value records: each one
+        if let (Ty::List(inner) | Ty::Set(inner), V::List(items) | V::Set(items)) = (ty, v) {
+            let mut changed = false;
+            let mut out = Vec::with_capacity(items.len());
+            for (k, x) in items.iter().enumerate() {
+                match self.fit_units(ctx, owner, &format!("{label}[{}]", k + 1), inner, x)? {
+                    Some(nx) => {
+                        changed = true;
+                        out.push(nx);
+                    }
+                    None => out.push(x.clone()),
+                }
+            }
+            return Ok(changed.then(|| {
+                if matches!(v, V::Set(_)) {
+                    V::Set(Rc::new(out))
+                } else {
+                    V::List(Rc::new(out))
+                }
+            }));
+        }
+        let Ty::Path { segments, args, .. } = ty else {
+            return Ok(None);
+        };
+        let kind = segments.last().map(String::as_str).unwrap_or("");
+        // a value record: its fields, read from it (`ingredient.uom`) and from its owner
+        if let V::Rec { ent, fields } = v {
+            let Some(def) = self.m.entity(ent) else {
+                return Ok(None);
+            };
+            let types: Vec<(String, Ty)> = self
+                .m
+                .all_fields(def)
+                .iter()
+                .filter(|f| f.formula.is_none())
+                .filter_map(|f| f.ty.clone().map(|t| (f.name.clone(), t)))
+                .collect();
+            let mut changed = false;
+            let mut out = Vec::with_capacity(fields.len());
+            for (n, x) in fields.iter() {
+                let fitted = match types.iter().find(|(tn, _)| tn == n) {
+                    Some((_, t)) => self.fit_units(v, owner, &format!("{label}.{n}"), t, x)?,
+                    None => None,
+                };
+                changed |= fitted.is_some();
+                out.push((n.clone(), fitted.unwrap_or_else(|| x.clone())));
+            }
+            return Ok(changed.then(|| V::Rec {
+                ent: ent.clone(),
+                fields: Rc::new(out),
+            }));
+        }
+        if !matches!(kind, "Money" | "Qty" | "Price") {
+            return Ok(None);
+        }
+        let expected = self.expected_units_in(ctx, owner, args);
         let first = expected.first().cloned().flatten();
+        let per_unit = expected.get(1).cloned().flatten();
         // a bare number takes the record's currency or unit
-        if let (Some(n), Some(e)) = (
-            match &v {
-                V::Dec(d) => Some(*d),
-                V::Int(i) => Some(Decimal::from(*i)),
-                _ => None,
-            },
-            first.clone(),
-        ) {
-            let nv = match kind {
+        if let Some(n) = match v {
+            V::Dec(d) => Some(*d),
+            V::Int(i) => Some(Decimal::from(*i)),
+            _ => None,
+        } {
+            let Some(e) = first else {
+                return fail(match kind {
+                    "Qty" => format!("{label}: write the quantity with its unit, e.g. {n} kg"),
+                    "Price" => format!("{label}: write the price with its unit, e.g. {n} EUR/kg"),
+                    _ => format!("{label}: write the amount with its currency, e.g. {n} EUR"),
+                });
+            };
+            return Ok(Some(match kind {
                 "Money" => V::Money {
                     amt: n,
                     cur: Rc::from(e.as_str()),
@@ -2035,7 +2252,7 @@ impl<'m> Interp<'m> {
                     v: n,
                     unit: Rc::from(e.as_str()),
                 },
-                _ => match expected.get(1).cloned().flatten() {
+                _ => match per_unit {
                     Some(per) => V::Price {
                         amt: n,
                         cur: Rc::from(e.as_str()),
@@ -2043,60 +2260,81 @@ impl<'m> Interp<'m> {
                     },
                     None => {
                         return fail(format!(
-                            "{ent}.{field}: write the price with its unit, e.g. 10 {e}/pcs"
+                            "{label}: write the price with its unit, e.g. 10 {e}/pcs"
                         ))
                     }
                 },
-            };
-            let company = self.company;
-            return self.set(rec, field, nv, company);
+            }));
         }
-        let fixed = match (&v, first) {
-            (V::Money { cur, .. }, Some(e)) if **cur != *e => {
-                return fail(format!(
-                    "{ent}.{field}: expected an amount in {e}, not {cur}"
+        match (kind, v) {
+            ("Money" | "Price", V::Money { cur, .. } | V::Price { cur, .. })
+                if first.as_ref().is_some_and(|e| **cur != **e) =>
+            {
+                let e = first.unwrap();
+                let what = if kind == "Money" {
+                    "an amount"
+                } else {
+                    "a price"
+                };
+                fail(format!("{label}: expected {what} in {e}, not {cur}"))
+            }
+            ("Money", V::Price { .. }) => fail(format!(
+                "{label}: expected an amount, not a price: {}",
+                self.display(v)
+            )),
+            // an amount where a price is expected: the price per the unit of the record
+            // (`2 EUR` for an ingredient sold by the kg is `2 EUR/kg`)
+            ("Price", V::Money { amt, cur }) => match per_unit {
+                Some(per) => Ok(Some(V::Price {
+                    amt: *amt,
+                    cur: cur.clone(),
+                    per: Rc::from(per.as_str()),
+                })),
+                None => fail(format!(
+                    "{label}: write the price per its unit, e.g. {} {cur}/kg",
+                    amt.normalize()
+                )),
+            },
+            ("Price", V::Price { per, .. }) if per_unit.as_ref().is_some_and(|u| **per != **u) => {
+                fail(format!(
+                    "{label}: expected a price per {}, not per {per}",
+                    per_unit.unwrap()
                 ))
             }
-            (V::Price { cur, .. }, Some(e)) if **cur != *e => {
-                return fail(format!("{ent}.{field}: expected a price in {e}, not {cur}"))
-            }
-            (V::Price { per, .. }, _)
-                if expected
-                    .get(1)
-                    .cloned()
-                    .flatten()
-                    .map_or(false, |u| *u != **per) =>
-            {
-                return fail(format!(
-                    "{ent}.{field}: expected a price per {}, not per {per}",
-                    expected[1].clone().unwrap()
-                ));
-            }
-            (V::Qty { v: q, unit }, Some(e)) if **unit != *e => {
+            ("Qty", V::Qty { v: q, unit }) if first.as_ref().is_some_and(|e| **unit != **e) => {
+                let e = first.unwrap();
                 match self.convert_qty(*q, unit, &e) {
-                    Ok(c) => Some(V::Qty {
+                    Ok(c) => Ok(Some(V::Qty {
                         v: c,
                         unit: Rc::from(e.as_str()),
-                    }),
-                    Err(_) => {
-                        return fail(format!(
-                            "{ent}.{field}: expected a quantity in {e}, not {unit}"
-                        ))
-                    }
+                    })),
+                    Err(_) => fail(format!("{label}: expected a quantity in {e}, not {unit}")),
                 }
             }
-            _ => None,
-        };
-        if let Some(nv) = fixed {
-            let company = self.company;
-            self.set(rec, field, nv, company)?;
+            ("Qty", V::Money { .. } | V::Price { .. }) | ("Money" | "Price", V::Qty { .. }) => {
+                fail(format!(
+                    "{label}: expected {}, not {}",
+                    match kind {
+                        "Qty" => "a quantity",
+                        "Money" => "an amount",
+                        _ => "a price",
+                    },
+                    self.display(v)
+                ))
+            }
+            _ => Ok(None),
         }
-        Ok(())
     }
 
     /// The currency / units a `Money<…>`, `Qty<…>` or `Price<…>` field of `rec` expects: a
     /// code, or a path from the record (`uom`, `order.currency`); None when not known.
     fn expected_units(&mut self, rec: &V, args: &[Ty]) -> Vec<Option<String>> {
+        self.expected_units_in(rec, rec, args)
+    }
+
+    /// The same, with the path read from `ctx` (a record, or a value record inside one:
+    /// `ingredient.uom`), and `owner` naming the record that holds it all.
+    fn expected_units_in(&mut self, ctx: &V, owner: &V, args: &[Ty]) -> Vec<Option<String>> {
         let mut expected = Vec::new();
         for a in args {
             let Ty::Path { segments: p, .. } = a else {
@@ -2109,22 +2347,30 @@ impl<'m> Interp<'m> {
                 expected.push(Some(p[0].clone()));
                 continue;
             }
-            let mut cur = if p.first().map(String::as_str) == Some("current") {
-                None
-            } else {
-                Some(rec.clone())
+            let mut cur = match p.first().map(String::as_str) {
+                Some("current") => None,
+                Some("owner") => Some(owner.clone()),
+                _ => Some(ctx.clone()),
             };
-            for seg in p.iter().filter(|s| *s != "self") {
+            let skip = usize::from(p.first().map(String::as_str) == Some("owner"));
+            for seg in p.iter().skip(skip).filter(|s| *s != "self") {
                 cur = match cur {
                     Some(c @ V::Ref { .. }) => {
                         self.get(&c, seg, None, None).ok().filter(|v| !v.is_none())
                     }
+                    Some(V::Rec { fields, .. }) => fields
+                        .iter()
+                        .find(|(n, _)| n == seg)
+                        .map(|(_, x)| x.clone())
+                        .filter(|x| !x.is_none()),
                     _ => None,
                 };
             }
             expected.push(match cur {
                 Some(c @ V::Ref { .. }) => self.code_of(&c).ok(),
                 Some(V::Text(t)) => Some(t.to_string()),
+                // a unit chosen from an enum of units (`uom: enum(g, kg, l)`)
+                Some(V::Variant { name, .. }) => Some(name.to_string()),
                 _ => None,
             });
         }
@@ -2149,6 +2395,31 @@ impl<'m> Interp<'m> {
                     Some(t) => t,
                     None => continue,
                 };
+                // value records (the ingredients of a recipe): each field in its units
+                let holds_records = match self.store.read(id, &f.name, None) {
+                    Some(v @ V::Rec { .. }) => Some(v),
+                    Some(v @ (V::List(_) | V::Set(_))) => match &v {
+                        V::List(items) | V::Set(items)
+                            if items.iter().any(|x| matches!(x, V::Rec { .. })) =>
+                        {
+                            Some(v)
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(v) = holds_records {
+                    let rec = V::Ref {
+                        ent: ent.clone(),
+                        id,
+                    };
+                    let label = format!("{ent}.{}", f.name);
+                    let ty = ty.clone();
+                    if let Some(nv) = self.fit_units(&rec, &rec, &label, &ty, &v)? {
+                        self.store.write(id, &f.name, nv);
+                    }
+                    continue;
+                }
                 let Ty::Path { segments, args, .. } = ty else {
                     continue;
                 };
@@ -2170,7 +2441,7 @@ impl<'m> Interp<'m> {
                     // same kind
                     if let (Some(per), Some(Some(want))) = (&per, units.get(1)) {
                         if **per != **want {
-                            let Ok(per_want) = self.convert_qty(Decimal::ONE, want, per) else {
+                            let Ok(per_want) = self.ratio(want, per) else {
                                 let shown = self.display(&V::Price {
                                     amt,
                                     cur: cur.clone(),
@@ -2407,13 +2678,14 @@ impl<'m> Interp<'m> {
                 "edit" | "create" => "edit",
                 _ => "",
             };
-            if !pverb.is_empty() && !parent_ent.is_empty() && (parent.is_some() || rec.is_none()) {
-                if self
+            if !pverb.is_empty()
+                && !parent_ent.is_empty()
+                && (parent.is_some() || rec.is_none())
+                && self
                     .check_permission(pverb, &parent_ent, None, parent.as_ref())
                     .is_ok()
-                {
-                    return Ok(());
-                }
+            {
+                return Ok(());
             }
         }
         let target = member
@@ -2434,7 +2706,7 @@ impl<'m> Interp<'m> {
         crate::limits::count_step();
         if let Some(d) = self.deadline {
             self.ticks = self.ticks.wrapping_add(1);
-            if self.ticks % 1024 == 0 && std::time::Instant::now() > d {
+            if self.ticks.is_multiple_of(1024) && std::time::Instant::now() > d {
                 // past the job's own deadline (not only a shorter one): the job answers with an error
                 if crate::limits::expired() {
                     crate::limits::hit(crate::limits::TIMEOUT);
@@ -2469,6 +2741,11 @@ impl<'m> Interp<'m> {
             ExprKind::Lit(l) => Ok(match lit(l) {
                 // a date-time written in the code is a wall-clock time of the project's zone
                 V::DateTime(d) => V::DateTime(time::instant(d, self.tz)),
+                // a `0` that stands for an amount, a quantity or a price (`x ?? 0`): its zero
+                v if is_bare_zero(&v) => {
+                    let this = ctx.this.clone();
+                    self.zero_for(e.span, v, this.as_ref(), Some(ctx))
+                }
                 v => v,
             }),
             ExprKind::FString(parts) => {
@@ -2543,7 +2820,7 @@ impl<'m> Interp<'m> {
                             let m = self
                                 .store
                                 .read(id, &format!("{field}#provisional"), ctx.as_of);
-                            return Ok(V::Bool(m.map_or(false, |m| !m.is_none())));
+                            return Ok(V::Bool(m.is_some_and(|m| !m.is_none())));
                         }
                     }
                 }
@@ -2578,7 +2855,7 @@ impl<'m> Interp<'m> {
                 {
                     let r = self.eval(recv, ctx)?;
                     if let V::Ref { ent, .. } = &r {
-                        if self.field(ent, name).map_or(false, |f| f.per_company) {
+                        if self.field(ent, name).is_some_and(|f| f.per_company) {
                             let c = self.eval(index, ctx)?.as_ref_id();
                             return self.get(&r, name, c, ctx.as_of);
                         }
@@ -2741,6 +3018,28 @@ impl<'m> Interp<'m> {
         )
     }
 
+    /// A record as its `shown as` (`variant` empty) or `shown as <variant>:` says; `None`
+    /// without one, or when it is already being shown (a cycle).
+    pub fn shown(&mut self, ent: &str, id: Id, variant: &str) -> Option<String> {
+        let field = typerule_ir::shown_field(variant);
+        let e = self.m.entity(ent)?;
+        self.m.find_field(e, &field)?;
+        if self.showing.contains(&id) {
+            return None;
+        }
+        self.showing.push(id);
+        let rec = V::Ref {
+            ent: Rc::from(ent),
+            id,
+        };
+        let v = self.get(&rec, &field, None, None);
+        self.showing.pop();
+        match v {
+            Ok(V::Text(t)) if !t.is_empty() => Some(t.to_string()),
+            _ => None,
+        }
+    }
+
     pub fn display(&mut self, v: &V) -> String {
         match v {
             // an instant, as the clock of the project's zone shows it
@@ -2748,6 +3047,20 @@ impl<'m> Interp<'m> {
                 .format("%Y-%m-%d %H:%M")
                 .to_string(),
             V::Ref { ent, id } => {
+                // the way a view chose, when the entity has it; then the default
+                if let Some(v) = self.shown_variant.take() {
+                    let s = self.shown(ent, *id, &v);
+                    self.shown_variant = Some(v);
+                    if let Some(s) = s {
+                        return s;
+                    }
+                }
+                let variant = self.shown_variant.take();
+                let s = self.shown(ent, *id, "");
+                self.shown_variant = variant;
+                if let Some(s) = s {
+                    return s;
+                }
                 for key in ["number", "code", "name", "login"] {
                     if let Some(x) = self.store.read(*id, key, None) {
                         if !x.is_none() {
@@ -2817,7 +3130,7 @@ impl<'m> Interp<'m> {
         self.ids("User", None).into_iter().find(|id| {
             self.store
                 .read(*id, "login", None)
-                .map_or(false, |v| v.to_string() == login)
+                .is_some_and(|v| v.to_string() == login)
         })
     }
 
@@ -2827,15 +3140,15 @@ impl<'m> Interp<'m> {
             Pattern::Lit(Lit::None) => v.is_none(),
             Pattern::Lit(l) => lit(l) == *v,
             Pattern::Name(n) => {
-                if n.chars().next().map_or(false, char::is_uppercase) {
+                // a value of an enum, lower case too (`g`, `kg`): otherwise a name for the value
+                let value = n.chars().next().is_some_and(char::is_uppercase)
+                    || matches!(v, V::Variant { .. }) && self.m.variant(n).is_some();
+                if value {
                     match v {
                         V::Variant { name, .. } => **name == **n,
                         V::Ref { ent, .. } => {
                             **ent == **n
-                                || self
-                                    .m
-                                    .entity(ent)
-                                    .map_or(false, |e| self.m.implements(e, n))
+                                || self.m.entity(ent).is_some_and(|e| self.m.implements(e, n))
                         }
                         _ => false,
                     }
@@ -2849,7 +3162,7 @@ impl<'m> Interp<'m> {
                     if v.is_none() {
                         return false;
                     }
-                    return args.first().map_or(true, |a| self.pattern(a, v, binds));
+                    return args.first().is_none_or(|a| self.pattern(a, v, binds));
                 }
                 match v {
                     V::Variant { name: vn, fields } if **vn == **name => args
@@ -2861,9 +3174,9 @@ impl<'m> Interp<'m> {
                             || self
                                 .m
                                 .entity(ent)
-                                .map_or(false, |e| self.m.implements(e, name)) =>
+                                .is_some_and(|e| self.m.implements(e, name)) =>
                     {
-                        args.first().map_or(true, |a| self.pattern(a, v, binds))
+                        args.first().is_none_or(|a| self.pattern(a, v, binds))
                     }
                     _ => false,
                 }
@@ -2977,7 +3290,7 @@ impl<'m> Interp<'m> {
     fn zone_of(&self, v: &V) -> R<chrono_tz::Tz> {
         match v {
             V::Text(t) if t.is_empty() => Ok(self.tz),
-            V::Text(t) => time::zone(t).or_else(|e| fail(e)),
+            V::Text(t) => time::zone(t).or_else(fail),
             V::None => Ok(self.tz),
             other => fail(format!(
                 "a time zone is the text of its name (`Europe/Rome`), not {other}"
@@ -3038,11 +3351,7 @@ impl<'m> Interp<'m> {
                 let hit = match (&l, &r) {
                     (V::Variant { name: a, .. }, V::Variant { name: b, .. }) => a == b,
                     (V::Ref { ent, .. }, V::Table(t)) => {
-                        **ent == **t
-                            || self
-                                .m
-                                .entity(ent)
-                                .map_or(false, |e| self.m.implements(e, t))
+                        **ent == **t || self.m.entity(ent).is_some_and(|e| self.m.implements(e, t))
                     }
                     (V::None, V::None) => true,
                     (V::None, _) | (_, V::None) => false,
@@ -3184,7 +3493,7 @@ impl<'m> Interp<'m> {
                 let b = if p == q {
                     *b
                 } else {
-                    checked(b.checked_mul(self.convert_qty(Decimal::ONE, p, q)?))?
+                    checked(b.checked_mul(self.ratio(p, q)?))?
                 };
                 ord(*a, b)
             }
@@ -3293,7 +3602,7 @@ impl<'m> Interp<'m> {
                 let b = if per == p2 {
                     *b
                 } else {
-                    checked(b.checked_mul(self.convert_qty(Decimal::ONE, per, p2)?))?
+                    checked(b.checked_mul(self.ratio(per, p2)?))?
                 };
                 V::Price {
                     amt: s(*a, b)?,
@@ -3479,7 +3788,7 @@ impl<'m> Interp<'m> {
                 let b = if p == w {
                     *b
                 } else {
-                    checked(b.checked_mul(self.convert_qty(Decimal::ONE, p, w)?))?
+                    checked(b.checked_mul(self.ratio(p, w)?))?
                 };
                 V::Dec(q(*a, b)?)
             }
@@ -3521,7 +3830,7 @@ impl<'m> Interp<'m> {
 
     // ---- calls ------------------------------------------------------------------------
 
-    fn eval_args(&mut self, args: &[Arg], ctx: &mut Ctx) -> R<(Vec<V>, Vec<(String, V)>)> {
+    fn eval_args(&mut self, args: &[Arg], ctx: &mut Ctx) -> R<Args> {
         let mut pos = Vec::new();
         let mut named = Vec::new();
         for a in args {
@@ -3742,7 +4051,7 @@ impl<'m> Interp<'m> {
                 let seq = self.ids("Sequence", None).into_iter().find(|id| {
                     self.store
                         .read(*id, "code", None)
-                        .map_or(false, |v| v.to_string() == code)
+                        .is_some_and(|v| v.to_string() == code)
                         && self
                             .store
                             .read(*id, "company", None)
@@ -3863,6 +4172,20 @@ impl<'m> Interp<'m> {
             return self.invoke_fn(&f, pos, named, ctx.this.clone(), ctx.entity.clone());
         }
         match n {
+            "min" | "max" if !self.m.fns.iter().any(|f| f.name == n) => {
+                let (pos, _) = self.eval_args(args, ctx)?;
+                let mut it = pos.into_iter();
+                let Some(mut best) = it.next() else {
+                    return fail(format!("`{n}` takes two values or more"));
+                };
+                for v in it {
+                    let c = self.compare(&v, &best)?;
+                    if (n == "min" && c < 0) || (n == "max" && c > 0) {
+                        best = v;
+                    }
+                }
+                return Ok(best);
+            }
             "today" => {
                 let tz = match args.first() {
                     Some(a) => {
@@ -3936,7 +4259,7 @@ impl<'m> Interp<'m> {
                 };
                 let fields: Vec<String> = pos[1..].iter().map(|v| v.to_string()).collect();
                 let tx = self.store.tx;
-                let changed = self.store.records.get(&id).map_or(false, |r| {
+                let changed = self.store.records.get(&id).is_some_and(|r| {
                     r.created_tx == tx
                         || r.history
                             .iter()
@@ -3956,10 +4279,8 @@ impl<'m> Interp<'m> {
                 };
                 let rate = match get("rate").filter(|v| !v.is_none()) {
                     Some(r) => r.num().unwrap_or(Decimal::ONE),
-                    None => {
-                        let on = get("on").unwrap_or(V::Date(self.clock.date()));
-                        self.exchange_rate(&from, &to, on)?
-                    }
+                    // at the rate of `on`, or the latest recorded
+                    None => self.exchange_rate(&from, &to, get("on"))?,
                 };
                 return Ok(match x {
                     V::Money { amt, .. } => V::Money {
@@ -4137,11 +4458,17 @@ impl<'m> Interp<'m> {
         fail(format!("unknown function `{n}`"))
     }
 
-    pub fn exchange_rate(&mut self, from: &str, to: &str, on: V) -> R<Decimal> {
+    /// The rate from one currency to another on a date, or the latest recorded (`on` none).
+    pub fn exchange_rate(&mut self, from: &str, to: &str, on: Option<V>) -> R<Decimal> {
         if from == to {
             return Ok(Decimal::ONE);
         }
-        let f = self.m.function("exchange_rate").cloned();
+        let name = if on.is_some() {
+            "exchange_rate"
+        } else {
+            "latest_exchange_rate"
+        };
+        let f = self.m.function(name).cloned();
         let (Some(f), Some(src), Some(dst)) = (
             f,
             self.by_code("Currency", from),
@@ -4151,7 +4478,9 @@ impl<'m> Interp<'m> {
         };
         let saved = self.system;
         self.system += 1;
-        let r = self.invoke_fn(&f, vec![src, dst, on], Vec::new(), None, None);
+        let mut args = vec![src, dst];
+        args.extend(on);
+        let r = self.invoke_fn(&f, args, Vec::new(), None, None);
         self.system = saved;
         Ok(r?.num().unwrap_or(Decimal::ONE))
     }
@@ -4188,14 +4517,14 @@ impl<'m> Interp<'m> {
             V::Set(v) => Some((v.to_vec(), true)),
             V::Table(t) => {
                 let filter = self.pushdown(args, ctx);
-                if self.m.entity(t).map_or(false, |e| e.is_ledger) {
+                if self.m.entity(t).is_some_and(|e| e.is_ledger) {
                     self.post_written();
                     let rows = self
                         .store
                         .ledger_rows(t, filter.as_ref().map(|(c, v)| (c.as_str(), v)));
                     let rows: Vec<V> = rows
                         .iter()
-                        .filter(|r| ctx.as_of.map_or(true, |a| r.tx <= a))
+                        .filter(|r| ctx.as_of.is_none_or(|a| r.tx <= a))
                         .map(|r| V::Ref {
                             ent: r.ledger.clone(),
                             id: r.id,
@@ -4355,7 +4684,7 @@ impl<'m> Interp<'m> {
             (V::Price { amt, cur, per }, "to") => {
                 let to = self.code_of(&arg(0))?;
                 // price per `per` → price per `to`: multiply by the size of `to` in `per`
-                let factor = self.convert_qty(Decimal::ONE, &to, per)?;
+                let factor = self.ratio(&to, per)?;
                 V::Price {
                     amt: amt * factor,
                     cur: cur.clone(),
@@ -4378,7 +4707,7 @@ impl<'m> Interp<'m> {
                 let precision = self
                     .units
                     .get(&**unit)
-                    .map(|u| u.2)
+                    .map(|u| u.precision)
                     .unwrap_or(parse_dec("0.001"));
                 let steps = v / precision;
                 let steps = if name == "round_up" {
@@ -4650,6 +4979,21 @@ impl<'m> Interp<'m> {
                 }
                 Ok(list(out))
             }
+            "join" => {
+                let sep = match self.eval(&args[0].value, ctx)? {
+                    V::Text(s) => s,
+                    v => return fail(format!("join: the separator is {v}, not text")),
+                };
+                let mut parts: Vec<Rc<str>> = Vec::new();
+                for x in items {
+                    match x {
+                        V::Text(s) => parts.push(s),
+                        V::None => return fail("join: an element is none"),
+                        v => return fail(format!("join: {v} is not text")),
+                    }
+                }
+                Ok(V::Text(Rc::from(parts.join(&*sep).as_str())))
+            }
             "is_contiguous" => {
                 let mut nums: Vec<i64> = items
                     .iter()
@@ -4858,7 +5202,7 @@ impl<'m> Interp<'m> {
                 // composition children (whose back-reference is `parent`) are copied too;
                 // other inverse relations (journal entries, payments…) are not
                 let child = ty_names(Some(inner)).unwrap_or_default();
-                let composition = self.m.entity(&child).map_or(false, |ce| {
+                let composition = self.m.entity(&child).is_some_and(|ce| {
                     ce.fields.iter().any(|cf| {
                         cf.parent
                             && (ty_names(cf.ty.as_ref()).as_deref() == Some(ent)
@@ -4879,12 +5223,12 @@ impl<'m> Interp<'m> {
                 if self
                     .m
                     .entity(&child)
-                    .map_or(false, |ce| ce.kind != EntityKind::Record)
+                    .is_some_and(|ce| ce.kind != EntityKind::Record)
                 {
                     continue;
                 }
             }
-            if self.field(ent, &f.name).map_or(false, |x| x.parent) {
+            if self.field(ent, &f.name).is_some_and(|x| x.parent) {
                 continue;
             }
             let v = self.get(&this, &f.name, None, None)?;
@@ -4955,7 +5299,7 @@ impl<'m> Interp<'m> {
                         print::expr(iter)
                     ));
                 };
-                for x in items.to_vec() {
+                for x in items.iter().cloned() {
                     ctx.scopes.push(Default::default());
                     if names.len() == 1 {
                         ctx.bind(&names[0], x);
@@ -4966,9 +5310,15 @@ impl<'m> Interp<'m> {
                     }
                     let r = self.stmts(body, ctx);
                     ctx.scopes.pop();
-                    r?;
+                    match r {
+                        Err(Flow::Break) => break,
+                        Err(Flow::Continue) => {}
+                        r => r?,
+                    }
                 }
             }
+            StmtKind::Break => return Err(Flow::Break),
+            StmtKind::Continue => return Err(Flow::Continue),
             StmtKind::Return(e) => {
                 let v = match e {
                     Some(e) => self.eval(e, ctx)?,
@@ -5162,7 +5512,7 @@ impl<'m> Interp<'m> {
             // a transition that takes the record out of its frozen states: unfrozen now, so
             // the action's body may write what the transition needs
             if let (Some((field, to)), V::Ref { id, .. }) = (&target, rec) {
-                if s.store.records.get(id).map_or(false, |r| r.frozen_at.is_some()) {
+                if s.store.records.get(id).is_some_and(|r| r.frozen_at.is_some()) {
                     let state = V::Variant { name: Rc::from(to.as_str()), fields: Rc::new(Vec::new()) };
                     if !s.frozen_holds(*id, Some((field, state)))? {
                         s.thaw(*id);
@@ -5220,7 +5570,7 @@ impl<'m> Interp<'m> {
             .store
             .records
             .get(id)
-            .map_or(false, |r| r.frozen_at.is_some())
+            .is_some_and(|r| r.frozen_at.is_some())
             && !self.frozen_holds(*id, None)?
         {
             self.thaw(*id);
@@ -5535,7 +5885,7 @@ impl<'m> Interp<'m> {
                                 .store
                                 .records
                                 .get(&id)
-                                .map_or(false, |r| r.created_tx < self.store.tx) =>
+                                .is_some_and(|r| r.created_tx < self.store.tx) =>
                         {
                             let mut c2 = Ctx::for_record(&rec, &r.entity);
                             c2.as_of = Some(self.store.tx - 1);
@@ -5638,7 +5988,7 @@ impl<'m> Interp<'m> {
                     && !self
                         .m
                         .entity(&ent)
-                        .map_or(false, |e| self.m.implements(e, &r.entity))
+                        .is_some_and(|e| self.m.implements(e, &r.entity))
                 {
                     continue;
                 }
@@ -5906,8 +6256,8 @@ impl<'m> Interp<'m> {
         sel: Option<&RuleSel>,
         missing: &mut Vec<(Id, String)>,
     ) -> R<()> {
-        let all = sel.map_or(true, |s| s.all);
-        let warnings = all || sel.map_or(false, |s| s.warnings);
+        let all = sel.is_none_or(|s| s.all);
+        let warnings = all || sel.is_some_and(|s| s.warnings);
         let rec = V::Ref {
             ent: Rc::from(e.name.as_str()),
             id,
@@ -5927,9 +6277,9 @@ impl<'m> Interp<'m> {
             if f.formula.is_some() {
                 continue;
             }
-            let want_req = all || sel.map_or(false, |s| s.required.contains(&f.name));
+            let want_req = all || sel.is_some_and(|s| s.required.contains(&f.name));
             let want_where =
-                (all || sel.map_or(false, |s| s.wheres.contains(&f.name))) && f.where_.is_some();
+                (all || sel.is_some_and(|s| s.wheres.contains(&f.name))) && f.where_.is_some();
             if !want_req && !want_where {
                 continue;
             }
@@ -5956,9 +6306,10 @@ impl<'m> Interp<'m> {
                 continue;
             }
             let written_now = || {
-                self.store.records.get(&id).map_or(false, |r| {
-                    r.history.iter().any(|(t, n, _)| *t == tx && n == &f.name)
-                })
+                self.store
+                    .records
+                    .get(&id)
+                    .is_some_and(|r| r.history.iter().any(|(t, n, _)| *t == tx && n == &f.name))
             };
             let recheck = want_where
                 && (written_now()
@@ -5986,14 +6337,14 @@ impl<'m> Interp<'m> {
         // the rules of the `record` values it holds
         if missing.len() == missing_before {
             for f in self.m.all_fields(e) {
-                if !(warnings || sel.map_or(false, |s| s.records.contains(&f.name))) {
+                if !(warnings || sel.is_some_and(|s| s.records.contains(&f.name))) {
                     continue;
                 }
                 if f.formula.is_none()
                     && self
                         .m
                         .entity(&ty_names_inner(f.ty.as_ref()).unwrap_or_default())
-                        .map_or(false, |x| x.kind == EntityKind::Record)
+                        .is_some_and(|x| x.kind == EntityKind::Record)
                 {
                     let v = self.get(&rec, &f.name, None, None)?;
                     self.check_record_values(id, &v)?;
@@ -6005,7 +6356,7 @@ impl<'m> Interp<'m> {
             return Ok(());
         }
         for (i, c) in self.m.all_checks(e).into_iter().enumerate() {
-            if !(all || (c.warn && warnings) || sel.map_or(false, |s| s.checks.contains(&i))) {
+            if !(all || (c.warn && warnings) || sel.is_some_and(|s| s.checks.contains(&i))) {
                 continue;
             }
             let mut ctx = Ctx::for_record(&rec, &e.name);
@@ -6222,7 +6573,7 @@ impl<'m> Interp<'m> {
             cond.match_indices(name).any(|(i, _)| {
                 let before = cond[..i].chars().last();
                 let after = cond[i + name.len()..].chars().next();
-                let part = |c: Option<char>| c.map_or(false, |c| c.is_alphanumeric() || c == '_');
+                let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
                 !part(before) && !part(after) && before != Some('.')
             })
         };
@@ -6312,7 +6663,7 @@ impl<'m> Interp<'m> {
             return Ok(());
         };
         let tx = self.store.tx;
-        let written = self.store.records.get(id).map_or(false, |r| {
+        let written = self.store.records.get(id).is_some_and(|r| {
             r.history
                 .iter()
                 .any(|(t, name, _)| *t == tx && name == &f.name)
@@ -6329,7 +6680,7 @@ impl<'m> Interp<'m> {
         // units of different kinds: both known, different categories
         let other_kind = |s: &Self, a: &str, b: &str| {
             a != b
-                && matches!((s.units.get(a), s.units.get(b)), (Some((_, c1, _)), Some((_, c2, _))) if c1 != c2)
+                && matches!((s.units.get(a), s.units.get(b)), (Some(x), Some(y)) if x.category != y.category)
         };
         let shown = self.display(v);
         match (v, &expected) {
@@ -6463,7 +6814,7 @@ impl<'m> Interp<'m> {
             .iter()
             .copied()
             .filter(|id| {
-                self.store.records.get(id).map_or(false, |r| {
+                self.store.records.get(id).is_some_and(|r| {
                     *r.ent == *e.name && r.history.iter().any(|(t, _, _)| *t == tx)
                 })
             })
@@ -6485,7 +6836,7 @@ impl<'m> Interp<'m> {
             for &id in &written {
                 // a key without `when` that this transaction did not write cannot have become
                 // a duplicate: a record that now collides with it was written, and is checked
-                let touched = self.store.records.get(&id).map_or(true, |r| {
+                let touched = self.store.records.get(&id).is_none_or(|r| {
                     r.created_tx == tx
                         || r.history.iter().any(|(t, f, _)| {
                             *t == tx
@@ -6622,14 +6973,8 @@ impl<'m> Interp<'m> {
                 }
             }
             for (key, items) in groups {
-                let key_tuple = V::Tuple(Rc::new(
-                    c.per
-                        .iter()
-                        .cloned()
-                        .map(Some)
-                        .zip(key.into_iter())
-                        .collect(),
-                ));
+                let key_tuple =
+                    V::Tuple(Rc::new(c.per.iter().cloned().map(Some).zip(key).collect()));
                 let ExprKind::Lambda { params, body } = &c.cond.kind else {
                     continue;
                 };
@@ -6670,7 +7015,7 @@ impl<'m> Interp<'m> {
                         .store
                         .records
                         .get(&id)
-                        .map_or(true, |r| r.frozen_at.is_none())
+                        .is_none_or(|r| r.frozen_at.is_none())
                 {
                     continue;
                 }
@@ -6693,7 +7038,7 @@ impl<'m> Interp<'m> {
                         .store
                         .records
                         .get(&id)
-                        .map_or(true, |r| r.frozen_at.is_some())
+                        .is_none_or(|r| r.frozen_at.is_some())
                 {
                     continue;
                 }
@@ -6748,8 +7093,9 @@ impl<'m> Interp<'m> {
             if let Some(e) = self.store.source_error() {
                 return fail(format!("database: {e}"));
             }
-            // a periodic sweep that found nothing to do writes no (empty) commit
-            if self.sweep
+            // a periodic sweep that found nothing to do writes no (empty) commit, nor do units
+            // already in step (`sync_std_units`)
+            if (self.sweep || self.seed_upsert)
                 && self.store.dirty.is_empty()
                 && self.store.rows.len() == snapshot.rows.len()
                 && self.store.outbox.is_empty()
@@ -6955,6 +7301,12 @@ fn round_decimals(pos: &[V], default: u32) -> R<u32> {
 /// (about 7.9 × 10^28) it is an error, never a crash or a wrong value.
 fn checked(x: Option<Decimal>) -> R<Decimal> {
     x.map_or_else(|| fail("a number too large: the result does not fit"), Ok)
+}
+
+/// A converted quantity: exact when the result has an end, else to 20 significant digits
+/// (1 s is 0.016666666666666666667 min), never rounded away when small (1 eV in J).
+fn exact(x: Decimal) -> Decimal {
+    x.round_sf(20).unwrap_or(x).normalize()
 }
 
 fn tidy(x: Decimal) -> Decimal {

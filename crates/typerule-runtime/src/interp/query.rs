@@ -74,6 +74,9 @@ pub struct Page {
 /// Rows read from SQL per round trip when the interpreter filters them further.
 const BATCH: usize = 500;
 
+/// A record's id and the text of its columns.
+type IdRow = (Id, Vec<Option<String>>);
+
 impl<'m> Interp<'m> {
     /// `e` evaluated on a record as the expressions of a query see it: `self` and the record's
     /// members by name, current values (`where` of the API, ordering cells).
@@ -291,10 +294,18 @@ impl<'m> Interp<'m> {
         let Some(id) = rec.as_ref_id() else {
             return false;
         };
-        let texts: Vec<String> = s
-            .fields
-            .iter()
-            .filter_map(|f| self.store.read(id, f, None))
+        let mut values = Vec::new();
+        for f in &s.fields {
+            // how the record is shown: computed when the store has no column for it
+            let v = if typerule_ir::is_shown_field(f) {
+                self.get(rec, f, None, None).ok() // fallback: a text that fails is not found by it
+            } else {
+                self.store.read(id, f, None)
+            };
+            values.extend(v);
+        }
+        let texts: Vec<String> = values
+            .into_iter()
             .filter_map(|v| match v {
                 V::Text(t) => Some(t.to_string()),
                 _ => None,
@@ -407,9 +418,10 @@ impl<'m> Interp<'m> {
     fn sql_possible(&self, spec: &Spec, ctx: &Ctx) -> bool {
         self.store.lazy()
             && ctx.as_of.is_none()
-            && self.m.entity(spec.entity).map_or(false, |e| {
-                e.kind == EntityKind::Entity && !e.is_ledger && !e.temporary
-            })
+            && self
+                .m
+                .entity(spec.entity)
+                .is_some_and(|e| e.kind == EntityKind::Entity && !e.is_ledger && !e.temporary)
     }
 
     /// Ask the source; None when the interpreter must answer (no SQL, or what SQL read changed
@@ -441,7 +453,7 @@ impl<'m> Interp<'m> {
         ctx: &mut Ctx,
         exclude: &[Id],
         limit: usize,
-    ) -> R<Option<Vec<(Id, Vec<Option<String>>)>>> {
+    ) -> R<Option<Vec<IdRow>>> {
         if !self.sql_possible(spec, ctx) {
             return Ok(None);
         }
@@ -554,7 +566,7 @@ impl<'m> Interp<'m> {
                 .saturating_sub(page.ids.len())
                 .max(1);
             let batch = if permission {
-                want.max(50).min(BATCH)
+                want.clamp(50, BATCH)
             } else {
                 want.min(5000)
             };
@@ -1426,7 +1438,7 @@ impl<'m> Interp<'m> {
             let last = ids.last().copied();
             // the working set's records that come before the end of this page
             while let Some(&m) = mine.peek() {
-                if n == 1000 && last.map_or(false, |l| m > l) {
+                if n == 1000 && last.is_some_and(|l| m > l) {
                     break;
                 }
                 ids.push(m);
@@ -1451,7 +1463,14 @@ impl<'m> Interp<'m> {
                 );
                 let r = self.stmts(body, ctx);
                 ctx.scopes.pop();
-                r?;
+                match r {
+                    Err(Flow::Break) => {
+                        self.store.release(&loaded_here);
+                        return Ok(Some(()));
+                    }
+                    Err(Flow::Continue) => {}
+                    r => r?,
+                }
             }
             // memory bounded: the page's records nobody wrote are read again when needed
             self.store.release(&loaded_here);

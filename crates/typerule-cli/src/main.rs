@@ -1412,7 +1412,7 @@ fn token(args: &[String]) -> ExitCode {
                         interp
                             .store
                             .read(*id, "login", None)
-                            .map_or(false, |v| v.to_string() == arg)
+                            .is_some_and(|v| v.to_string() == arg)
                     })
                     .ok_or_else(|| format!("no user `{arg}`"))?;
                 let name = flag(rest, "--name")

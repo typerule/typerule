@@ -408,7 +408,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let steps: Vec<&(&str, &str)> = STEPS
         .iter()
         .filter(|(n, _)| {
-            only.as_ref().map_or(true, |o| o.iter().any(|x| x == n)) && !skip.iter().any(|x| x == n)
+            only.as_ref().is_none_or(|o| o.iter().any(|x| x == n)) && !skip.iter().any(|x| x == n)
         })
         .collect();
     if steps.iter().any(|(n, _)| *n == "load") {
@@ -476,7 +476,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 v["seconds"] = json!((o.secs * 100.0).round() / 100.0);
                 v["target"] = json!(target_text(target(&o.name)));
                 v["verdict"] = json!(verdict(o));
-                v["gated"] = json!(gate.iter().any(|g| *g == o.name));
+                v["gated"] = json!(gate.contains(&o.name));
                 v
             }).collect::<Vec<_>>(),
         });
@@ -486,7 +486,7 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     let failed: Vec<&str> = outcomes
         .iter()
-        .filter(|o| gate.iter().any(|g| *g == o.name) && verdict(o) == "fail")
+        .filter(|o| gate.contains(&o.name) && verdict(o) == "fail")
         .map(|o| o.name.as_str())
         .collect();
     // a gated scenario that did not run (the load failed) fails too
@@ -1131,13 +1131,20 @@ fn app_step(
     }
 }
 
+/// Runs a query of the API (a grid) as a user.
+type QueryFn<'a> =
+    dyn Fn(&mut typerule_server::Local, &mut Meter, bool, u64, &J) -> Result<(), String> + 'a;
+/// Reads a record through the API as a user.
+type RecordFn<'a> =
+    dyn Fn(&mut typerule_server::Local, &mut Meter, bool, &str, u64) -> Result<(), String> + 'a;
+
 #[allow(clippy::too_many_arguments)]
 fn api_step(
     name: &str,
     reps: usize,
     m: &mut Meter,
-    mut conn: &mut Conn,
-    mut local: &mut typerule_server::Local,
+    conn: &mut Conn,
+    local: &mut typerule_server::Local,
     admin: u64,
     sales: u64,
     logistics: u64,
@@ -1145,27 +1152,27 @@ fn api_step(
     controller: u64,
     r01: &str,
     grid: &dyn Fn(Option<&str>, Option<J>) -> J,
-    query: &dyn Fn(&mut typerule_server::Local, &mut Meter, bool, u64, &J) -> Result<(), String>,
-    record: &dyn Fn(&mut typerule_server::Local, &mut Meter, bool, &str, u64) -> Result<(), String>,
+    query: &QueryFn<'_>,
+    record: &RecordFn<'_>,
     id: &dyn Fn(&mut Conn, &str) -> Result<u64, String>,
 ) -> Result<(), String> {
     match name {
-        "grid" => m.time(reps, |m, cold| query(&mut local, m, cold, admin, &grid(None, None))),
-        "grid_where1" => m.time(reps, |m, cold| query(&mut local, m, cold, admin, &grid(Some("line.qty >= 15 pcs"), None))),
+        "grid" => m.time(reps, |m, cold| query(local, m, cold, admin, &grid(None, None))),
+        "grid_where1" => m.time(reps, |m, cold| query(local, m, cold, admin, &grid(Some("line.qty >= 15 pcs"), None))),
         "grid_where3" => {
-            let code = one(&mut conn, &format!("SELECT \"code\" FROM \"customer\" WHERE \"region_id\" = {r01} ORDER BY \"id\" LIMIT 1 OFFSET 5"), &[])?;
+            let code = one(conn, &format!("SELECT \"code\" FROM \"customer\" WHERE \"region_id\" = {r01} ORDER BY \"id\" LIMIT 1 OFFSET 5"), &[])?;
             let w = format!("line.order.customer.code == \"{code}\"");
-            m.time(reps, |m, cold| query(&mut local, m, cold, admin, &grid(Some(&w), None)))
+            m.time(reps, |m, cold| query(local, m, cold, admin, &grid(Some(&w), None)))
         }
-        "grid_sorted" => m.time(reps, |m, cold| query(&mut local, m, cold, admin, &grid(None, Some(json!([{ "field": "date", "desc": true }]))))),
-        "grid_sales" => m.time(reps, |m, cold| query(&mut local, m, cold, sales, &grid(None, None))),
-        "grid_logistics" => m.time(reps, |m, cold| query(&mut local, m, cold, logistics, &grid(None, None))),
-        "grid_manager" => m.time(reps, |m, cold| query(&mut local, m, cold, manager, &json!({ "entity": "Order", "limit": 500 }))),
-        "grid_deny" => m.time(reps, |m, cold| query(&mut local, m, cold, controller, &json!({ "entity": "Order", "limit": 500 }))),
+        "grid_sorted" => m.time(reps, |m, cold| query(local, m, cold, admin, &grid(None, Some(json!([{ "field": "date", "desc": true }]))))),
+        "grid_sales" => m.time(reps, |m, cold| query(local, m, cold, sales, &grid(None, None))),
+        "grid_logistics" => m.time(reps, |m, cold| query(local, m, cold, logistics, &grid(None, None))),
+        "grid_manager" => m.time(reps, |m, cold| query(local, m, cold, manager, &json!({ "entity": "Order", "limit": 500 }))),
+        "grid_deny" => m.time(reps, |m, cold| query(local, m, cold, controller, &json!({ "entity": "Order", "limit": 500 }))),
         "agg_sales" => {
             let q = json!({ "entity": "Shipment", "limit": 50, "aggregates": { "qty": "sum", "date": "max", "tracking": "count" } });
             m.time(reps, |m, cold| {
-                query(&mut local, m, cold, sales, &q)?;
+                query(local, m, cold, sales, &q)?;
                 if cold {
                     let (_, body) = local.query(sales, &q);
                     m.set("aggregates", body["aggregates"].clone());
@@ -1173,7 +1180,7 @@ fn api_step(
                 Ok(())
             })
         }
-        "ref_picker_sales" => m.time(reps, |m, cold| query(&mut local, m, cold, sales, &json!({ "entity": "Customer", "fields": [], "limit": 1000 }))),
+        "ref_picker_sales" => m.time(reps, |m, cold| query(local, m, cold, sales, &json!({ "entity": "Customer", "fields": [], "limit": 1000 }))),
         "search_sales" => m.time(reps, |m, cold| {
             let (status, body) = local.search(sales, "Customer", "rossi", 50);
             if status != 200 {
@@ -1187,7 +1194,7 @@ fn api_step(
             }
             Ok(())
         }),
-        "grid_lines" => m.time(reps, |m, cold| query(&mut local, m, cold, admin, &json!({ "entity": "OrderLine", "limit": 500 }))),
+        "grid_lines" => m.time(reps, |m, cold| query(local, m, cold, admin, &json!({ "entity": "OrderLine", "limit": 500 }))),
         "group_region_month" | "group_sales" | "pivot_category" | "pivot_lines" => {
             let (user, q) = match name {
                 "pivot_lines" => (admin, json!({ "entity": "OrderLine", "group_by": ["product.category", "order.state"], "pivot": true, "aggregates": { "amount": "sum", "qty": "sum" }, "limit": 100 })),
@@ -1217,7 +1224,7 @@ fn api_step(
         "fts_customer" | "fts_sales" => {
             let (user, text) = if name == "fts_customer" { (admin, "rossi logis") } else { (sales, "tyrell figli") };
             let q = json!({ "entity": "Customer", "fields": ["code", "name", "region"], "search": text, "limit": 50 });
-            m.time(reps, |m, cold| query(&mut local, m, cold, user, &q))
+            m.time(reps, |m, cold| query(local, m, cold, user, &q))
         }
         "sheet_eval" | "sheet_recalc" => {
             // a sheet of figures per region: the codes in column A, ten formulas reading the
@@ -1350,7 +1357,7 @@ fn api_step(
                 return Err("not enough draft orders to move".into());
             }
             let mut n = 0usize;
-            let mut base = head(&mut conn)?;
+            let mut base = head(conn)?;
             m.time(reps, |m, cold| {
                 let o = drafts[n];
                 n += 1;
@@ -1368,16 +1375,16 @@ fn api_step(
                 Ok(())
             })
         }
-        "agg_region" => m.time(reps, |m, cold| query(&mut local, m, cold, admin, &json!({ "entity": "Region", "fields": ["code", "revenue", "open_total", "customer_count"], "limit": 1000 }))),
+        "agg_region" => m.time(reps, |m, cold| query(local, m, cold, admin, &json!({ "entity": "Region", "fields": ["code", "revenue", "open_total", "customer_count"], "limit": 1000 }))),
         "agg_top_customers" => {
             let q = json!({ "entity": "Customer", "fields": ["code", "name", "revenue"], "order_by": [{ "field": "revenue", "desc": true }], "limit": 10 });
-            m.time(reps, |m, cold| query(&mut local, m, cold, admin, &q))
+            m.time(reps, |m, cold| query(local, m, cold, admin, &q))
         }
         "search_prefix" => {
             let q = json!({ "entity": "Customer", "fields": ["code", "name"], "where": "name.starts_with(\"Rossi\")", "limit": 50 });
-            m.time(reps, |m, cold| query(&mut local, m, cold, admin, &q))
+            m.time(reps, |m, cold| query(local, m, cold, admin, &q))
         }
-        "ref_picker" => m.time(reps, |m, cold| query(&mut local, m, cold, admin, &json!({ "entity": "Customer", "fields": [], "limit": 1000 }))),
+        "ref_picker" => m.time(reps, |m, cold| query(local, m, cold, admin, &json!({ "entity": "Customer", "fields": [], "limit": 1000 }))),
         "scroll" => {
             // pages 1 to 49 as the client scrolls (not timed), then page 50
             let mut q = json!({ "entity": "Shipment", "where": "carrier is Air", "order_by": [{ "field": "date", "desc": true }], "limit": 100 });
@@ -1394,12 +1401,12 @@ fn api_step(
                 page += 1;
             }
             m.set("page", json!(page));
-            m.time(reps, |m, cold| query(&mut local, m, cold, admin, &q))
+            m.time(reps, |m, cold| query(local, m, cold, admin, &q))
         }
         "query_action" => {
             let r: u64 = r01.parse().map_err(|_| "bad id")?;
             let mut n = 0u64;
-            let mut base = head(&mut conn)?;
+            let mut base = head(conn)?;
             m.time(reps, |m, cold| {
                 n += 1;
                 let body = json!({ "base": base, "ops": [{ "op": "action", "entity": "Region", "id": r, "action": "review", "args": { "since": "2026-01-01" } }] });
@@ -1435,21 +1442,21 @@ fn api_step(
         }
         "query_formula" => {
             let q = json!({ "entity": "Region", "fields": ["code"], "columns": { "orders_2026": "Order.count(o => o.customer.region == self and o.date >= 2026-01-01)" }, "limit": 100 });
-            m.time(reps, |m, cold| query(&mut local, m, cold, admin, &q))
+            m.time(reps, |m, cold| query(local, m, cold, admin, &q))
         }
         "record_order" => {
-            let o = id(&mut conn, "SELECT CAST(\"id\" AS TEXT) FROM \"order\" WHERE \"state\" = 'Confirmed' ORDER BY \"id\" LIMIT 1 OFFSET 10")?;
-            m.time(reps, |m, cold| record(&mut local, m, cold, "Order", o))
+            let o = id(conn, "SELECT CAST(\"id\" AS TEXT) FROM \"order\" WHERE \"state\" = 'Confirmed' ORDER BY \"id\" LIMIT 1 OFFSET 10")?;
+            m.time(reps, |m, cold| record(local, m, cold, "Order", o))
         }
         "record_customer" => {
-            let c = id(&mut conn, &format!("SELECT CAST(\"id\" AS TEXT) FROM \"customer\" WHERE \"region_id\" = {r01} ORDER BY \"id\" LIMIT 1 OFFSET 5"))?;
-            m.time(reps, |m, cold| record(&mut local, m, cold, "Customer", c))
+            let c = id(conn, &format!("SELECT CAST(\"id\" AS TEXT) FROM \"customer\" WHERE \"region_id\" = {r01} ORDER BY \"id\" LIMIT 1 OFFSET 5"))?;
+            m.time(reps, |m, cold| record(local, m, cold, "Customer", c))
         }
         "record_region" => {
             let r: u64 = r01.parse().map_err(|_| "bad id")?;
-            m.time(reps, |m, cold| record(&mut local, m, cold, "Region", r))?;
+            m.time(reps, |m, cold| record(local, m, cold, "Region", r))?;
             // its customers come bounded: a page and their count, not every one of them
-            let customers: u64 = one(&mut conn, &format!("SELECT CAST(COUNT(*) AS TEXT) FROM \"customer\" WHERE \"region_id\" = {r}"), &[])?.parse().unwrap_or(0);
+            let customers: u64 = one(conn, &format!("SELECT CAST(COUNT(*) AS TEXT) FROM \"customer\" WHERE \"region_id\" = {r}"), &[])?.parse().unwrap_or(0);
             let (_, body) = local.record(admin, "Region", r);
             let c = &body["cells"]["customers"];
             let shown = c["v"]["list"].as_array().map_or(0, |l| l.len()) as u64;
@@ -1475,18 +1482,18 @@ fn api_step(
             };
             let q = json!({ "entity": "Customer", "fields": [], "refs": { "region": r }, "limit": typerule_api::LINES_PAGE, "after": next, "count": false });
             local.clear_cache();
-            m.time(reps, |m, cold| query(&mut local, m, cold, admin, &q))
+            m.time(reps, |m, cold| query(local, m, cold, admin, &q))
         }
         "record_frozen" => {
-            let o = id(&mut conn, "SELECT CAST(\"id\" AS TEXT) FROM \"order\" WHERE \"state\" = 'Cancelled' AND \"_frozen_tx\" IS NOT NULL ORDER BY \"id\" LIMIT 1")?;
-            m.time(reps, |m, cold| record(&mut local, m, cold, "Order", o))
+            let o = id(conn, "SELECT CAST(\"id\" AS TEXT) FROM \"order\" WHERE \"state\" = 'Cancelled' AND \"_frozen_tx\" IS NOT NULL ORDER BY \"id\" LIMIT 1")?;
+            m.time(reps, |m, cold| record(local, m, cold, "Order", o))
         }
         "commit_qty" => {
-            let line = id(&mut conn, &format!("SELECT CAST(l.\"id\" AS TEXT) FROM \"order_line\" l JOIN \"order\" o ON o.\"id\" = l.\"order_id\" JOIN \"customer\" c ON c.\"id\" = o.\"customer_id\" WHERE o.\"state\" = 'Confirmed' AND c.\"region_id\" = {r01} ORDER BY l.\"id\" LIMIT 1 OFFSET 3"))?;
-            let qty = one(&mut conn, "SELECT CAST(\"qty\" AS TEXT) FROM \"order_line\" WHERE \"id\" = ?bigint", &[Sql::Int(line as i64)])?;
+            let line = id(conn, &format!("SELECT CAST(l.\"id\" AS TEXT) FROM \"order_line\" l JOIN \"order\" o ON o.\"id\" = l.\"order_id\" JOIN \"customer\" c ON c.\"id\" = o.\"customer_id\" WHERE o.\"state\" = 'Confirmed' AND c.\"region_id\" = {r01} ORDER BY l.\"id\" LIMIT 1 OFFSET 3"))?;
+            let qty = one(conn, "SELECT CAST(\"qty\" AS TEXT) FROM \"order_line\" WHERE \"id\" = ?bigint", &[Sql::Int(line as i64)])?;
             let qty: f64 = qty.parse().map_err(|_| "bad qty")?;
             let mut n = 0u64;
-            let mut base = head(&mut conn)?;
+            let mut base = head(conn)?;
             m.time(reps.max(10), |m, cold| {
                 n += 1;
                 let q = if n % 2 == 1 { qty + 1.0 } else { qty };
@@ -1521,7 +1528,7 @@ fn api_step(
                 return Err("no line left to ship".into());
             }
             let mut n = 0usize;
-            let mut base = head(&mut conn)?;
+            let mut base = head(conn)?;
             m.time(reps.max(10), |m, cold| {
                 let line = free[n % free.len()];
                 n += 1;
@@ -1541,11 +1548,11 @@ fn api_step(
         }
         "commit_category" => {
             // a product sold in confirmed orders moves between two categories, and back
-            let p = id(&mut conn, "SELECT CAST(p.\"id\" AS TEXT) FROM \"product\" p WHERE p.\"active\" AND EXISTS (SELECT 1 FROM \"order_line\" l JOIN \"order\" o ON o.\"id\" = l.\"order_id\" WHERE l.\"product_id\" = p.\"id\" AND o.\"state\" = 'Confirmed') ORDER BY p.\"id\" LIMIT 1 OFFSET 7")?;
-            let from = id(&mut conn, &format!("SELECT CAST(\"category_id\" AS TEXT) FROM \"product\" WHERE \"id\" = {p}"))?;
-            let to = id(&mut conn, &format!("SELECT CAST(\"id\" AS TEXT) FROM \"category\" WHERE \"active\" AND \"id\" <> {from} ORDER BY \"id\" LIMIT 1 OFFSET 3"))?;
+            let p = id(conn, "SELECT CAST(p.\"id\" AS TEXT) FROM \"product\" p WHERE p.\"active\" AND EXISTS (SELECT 1 FROM \"order_line\" l JOIN \"order\" o ON o.\"id\" = l.\"order_id\" WHERE l.\"product_id\" = p.\"id\" AND o.\"state\" = 'Confirmed') ORDER BY p.\"id\" LIMIT 1 OFFSET 7")?;
+            let from = id(conn, &format!("SELECT CAST(\"category_id\" AS TEXT) FROM \"product\" WHERE \"id\" = {p}"))?;
+            let to = id(conn, &format!("SELECT CAST(\"id\" AS TEXT) FROM \"category\" WHERE \"active\" AND \"id\" <> {from} ORDER BY \"id\" LIMIT 1 OFFSET 3"))?;
             let mut n = 0u64;
-            let mut base = head(&mut conn)?;
+            let mut base = head(conn)?;
             m.time(reps.max(10), |m, cold| {
                 n += 1;
                 let c = if n % 2 == 1 { to } else { from };
@@ -1565,11 +1572,11 @@ fn api_step(
         }
         "commit_tree" => {
             // a category with a small subtree moves under another root, and back
-            let c = id(&mut conn, "SELECT CAST(c.\"id\" AS TEXT) FROM \"category\" c WHERE c.\"parent_id\" IS NOT NULL AND EXISTS (SELECT 1 FROM \"category\" k WHERE k.\"parent_id\" = c.\"id\") ORDER BY c.\"id\" DESC LIMIT 1")?;
-            let from = id(&mut conn, &format!("SELECT CAST(\"parent_id\" AS TEXT) FROM \"category\" WHERE \"id\" = {c}"))?;
-            let to = id(&mut conn, &format!("SELECT CAST(\"id\" AS TEXT) FROM \"category\" WHERE \"parent_id\" IS NULL AND \"id\" <> {from} ORDER BY \"id\" LIMIT 1"))?;
+            let c = id(conn, "SELECT CAST(c.\"id\" AS TEXT) FROM \"category\" c WHERE c.\"parent_id\" IS NOT NULL AND EXISTS (SELECT 1 FROM \"category\" k WHERE k.\"parent_id\" = c.\"id\") ORDER BY c.\"id\" DESC LIMIT 1")?;
+            let from = id(conn, &format!("SELECT CAST(\"parent_id\" AS TEXT) FROM \"category\" WHERE \"id\" = {c}"))?;
+            let to = id(conn, &format!("SELECT CAST(\"id\" AS TEXT) FROM \"category\" WHERE \"parent_id\" IS NULL AND \"id\" <> {from} ORDER BY \"id\" LIMIT 1"))?;
             let mut n = 0u64;
-            let mut base = head(&mut conn)?;
+            let mut base = head(conn)?;
             m.time(reps.max(10), |m, cold| {
                 n += 1;
                 let p = if n % 2 == 1 { to } else { from };
@@ -1590,15 +1597,15 @@ fn api_step(
         "commit_move" | "move_read" => {
             // a customer of R01 (or R02, where a previous run left it) moves to the other region:
             // the region of its orders, lines and shipments changes, and with it who may read them
-            let r02 = one(&mut conn, "SELECT CAST(\"id\" AS TEXT) FROM \"region\" WHERE \"code\" = 'R02'", &[])?;
+            let r02 = one(conn, "SELECT CAST(\"id\" AS TEXT) FROM \"region\" WHERE \"code\" = 'R02'", &[])?;
             let (r1, r2): (u64, u64) = (r01.parse().map_err(|_| "bad id")?, r02.parse().map_err(|_| "bad id")?);
             let offset = if name == "commit_move" { 7 } else { 9 };
-            let c = id(&mut conn, &format!("SELECT CAST(\"id\" AS TEXT) FROM \"customer\" WHERE \"region_id\" IN ({r1}, {r2}) AND \"active\" ORDER BY \"id\" LIMIT 1 OFFSET {offset}"))?;
-            let managers = (user(&mut conn, "manager01")?, user(&mut conn, "manager02")?);
+            let c = id(conn, &format!("SELECT CAST(\"id\" AS TEXT) FROM \"customer\" WHERE \"region_id\" IN ({r1}, {r2}) AND \"active\" ORDER BY \"id\" LIMIT 1 OFFSET {offset}"))?;
+            let managers = (user(conn, "manager01")?, user(conn, "manager02")?);
             let orders_in = |conn: &mut Conn, r: u64| -> Result<u64, String> {
                 one(conn, &format!("SELECT CAST(COUNT(*) AS TEXT) FROM \"order\" o JOIN \"customer\" c ON c.\"id\" = o.\"customer_id\" WHERE c.\"region_id\" = {r}"), &[])?.parse().map_err(|_| "bad count".to_string())
             };
-            let mut base = head(&mut conn)?;
+            let mut base = head(conn)?;
             let mut n = 0u64;
             let mut move_once = |local: &mut typerule_server::Local, conn: &mut Conn| -> Result<(u64, u64), String> {
                 n += 1;
@@ -1615,7 +1622,7 @@ fn api_step(
             if name == "commit_move" {
                 // a few: each recomputes the rollups of two regions (phase 3)
                 m.time(reps.min(2), |m, cold| {
-                    move_once(&mut local, &mut conn)?;
+                    move_once(local, conn)?;
                     if cold {
                         let (_, misses, _, _) = local.cache();
                         m.set("loaded_records", json!(misses));
@@ -1626,8 +1633,8 @@ fn api_step(
             } else {
                 // the commit is not timed (commit_move measures it): the read after it is
                 for k in 0..=reps {
-                    let moved = move_once(&mut local, &mut conn)?;
-                    let want = orders_in(&mut conn, moved.0)?;
+                    let moved = move_once(local, conn)?;
+                    let want = orders_in(conn, moved.0)?;
                     let q = json!({ "entity": "Order", "limit": 500 });
                     let (s0, r0) = counters();
                     let d0 = typerule_store::conn::db_micros();
@@ -1837,14 +1844,12 @@ fn deploy(path: &Path, url: &str, name: &str, m: &mut Meter) -> Result<(), Strin
         )?;
         m.cold = Some(ms(t));
         let how = if r.incremental {
-            format!(
-                "{}",
-                if r.steps.is_empty() {
-                    "no table change".to_string()
-                } else {
-                    r.steps.join("; ")
-                }
-            )
+            (if r.steps.is_empty() {
+                "no table change".to_string()
+            } else {
+                r.steps.join("; ")
+            })
+            .to_string()
         } else {
             format!(
                 "tables rebuilt ({})",

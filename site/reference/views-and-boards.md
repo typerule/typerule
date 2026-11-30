@@ -9,8 +9,8 @@ or share them, and change them every day, without a deploy.
 
 Every sheet of the web client can be saved as a view: its columns (and their widths and
 order), the filter (`where`, a TypeRule expression), the full-text search, the sort, personal
-columns (`★`, TypeRule expressions), color rules, groups or a pivot, and a board. A view is of
-one of three types:
+columns (`★`, TypeRule expressions), how each column of references shows its records, color
+rules, groups or a pivot, and a board. A view is of one of three types:
 
 | Type | Shows |
 |---|---|
@@ -39,6 +39,20 @@ Unsaved changes to a saved view are kept in your browser (the view shows `●`);
 drops them. Expressions are checked when a view is saved, with the messages of the editor: a
 filter that does not type check, a path to a field that does not exist, or a filter that is not
 yes or no is refused.
+
+A view's expressions are computed when its rows are asked for, as a KPI or a cell is: unlike
+the formulas of the code they may read the clock. `state is Available and expiry <= today() +
+3 days` shows, each day, the lots that expire in the next three days.
+
+### How a column shows its records
+
+A column of references shows each record by its name ([`shown as`](/reference/entities#how-records-are-shown)).
+When the entity declares other ways (`shown as short: f"{code} ({currency})"`), the column's
+menu offers them under **Shown as**: **Default**, **Short**… The choice is saved with the view.
+It applies to the cells, to the order of the column, and to the picker that edits it. The
+picker still searches every way the record is shown, and under each record it offers it
+shows the default name in grey, so a view that shows only the code still finds a price list
+by its supplier.
 
 ### Sharing never gives data
 
@@ -76,6 +90,42 @@ views they own or that are shared with them, like anybody else's.
 Admins create teams; a team's owners (whoever created it, unless other owners are named) add
 and remove members. Removing someone from a team removes the views shared with that team from
 their list at once; deleting a team stops all its shares.
+
+## The record pane
+
+Clicking a row's number (or **Open**, or ⌘-clicking a cell: the record it points to) shows the
+record in the pane beside the grid. While the pane is open, selecting another row opens that
+record: ↑ and ↓ go through the records as through a mailbox. The pane is one pane and a stack
+of records: a line of the order, a line of that line, the customer it points to are levels
+above it, with breadcrumbs to go back (Esc: one level; `›` steps into a document, `↗` jumps to
+a record it refers to; ✕ on a level closes it and the levels above, their changes kept in the
+draft). The address follows the stack: `#/Order/502/lines/17/picks/3`. Its left edge is
+dragged to make it wider (double-click: back to its first width); wide enough, the last levels
+stand side by side as columns (up to three), one breadcrumb over them; one level alone grows
+to a readable width and stays centred. The line or reference a level was opened from stays
+marked while the level is open, in the colour of a draft when something under it is drafted.
+
+Each level is a form: its fields are edited in place (a reference is a choice that searches as
+you type, opens the record it points to with ↗, and creates one that does not exist yet:
+**Create “Rossi”** opens the new record as a level to fill in); its lines are tables whose
+cells are edited, rows added with **+ Row** and taken off with ✕, with the totals of their
+amounts and quantities (unit by unit when the lines are in several), numbers on the right and
+their units in a column of their own. A table of more than five rows has a search: the server
+searches every row, not the page read (each word begins a word of the rows' text: their
+fields of text and how they are shown, `shown as`); clicking a header sorts by it (again: the
+other way; a third time: the usual order, the record view's `sort` or else the lines as
+entered and the records pointing to this one the newest first). Every change, at any
+level, goes into one draft kept in the browser: **Save** sends it as one transaction, the new
+records first, with conflicts by field ([HTTP API](/reference/http-api#concurrency-base-and-409)):
+what others changed in other fields is kept; when they changed a field you changed too,
+nothing is written and the pane asks whether to keep yours or take theirs. Until it is saved,
+⌘Z (Ctrl+Z) undoes the draft change by change (a field, a line added or taken off, a
+**Discard**) and ⇧⌘Z (Ctrl+Y) does it again; typing in a box, ⌘Z undoes the typing first. An action run with
+changes drafted (**Save and confirm**) saves them and runs in the same transaction; an action
+with parameters asks for them in a form beside its button.
+
+How a record is laid out (sections, alerts, the tables and their columns, where the actions
+go) is a [record view](/reference/interfaces#record-views) of an interface file.
 
 ## Boards
 

@@ -10,6 +10,9 @@ pub enum Unit {
     /// A path from a root (`self`, a parameter, a lambda parameter, `current`):
     /// `self.order.currency`, `l.product.uom`.
     Path(Vec<String>),
+    /// One of these units, read from the data where the tests narrowed it: the quantity of a
+    /// line that passed `where(l => l.uom in [g, kg])`, once out of the lambda.
+    OneOf(Vec<String>),
     /// Not known statically: compatible with everything.
     Unknown,
 }
@@ -36,6 +39,7 @@ impl Unit {
                     p.join(".")
                 }
             }
+            Unit::OneOf(us) => us.join(" | "),
             Unit::Unknown => "?".into(),
         }
     }
@@ -100,6 +104,13 @@ pub enum T {
         set: bool,
         facts: Vec<Fact>,
     },
+    /// A record some of whose fields are narrower than declared, from the tests it passed:
+    /// the elements of `lines.where(l => l.product.uom in [g, kg])` have `product.uom` in
+    /// `g, kg`. `of` is an entity; `at` the path of each field below it and what is known.
+    Refined {
+        of: Box<T>,
+        at: Vec<(Vec<String>, Refine)>,
+    },
     Tuple(Vec<(Option<String>, T)>),
     Fn {
         params: usize,
@@ -116,6 +127,73 @@ pub enum T {
 pub struct Fact {
     pub rel: Vec<String>,
     pub target: Vec<String>,
+}
+
+/// What a test proved about a value, and the value keeps: `x != none`, `x in [g, kg]`,
+/// `x != Draft`, `x is Kit`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Refine {
+    /// It is not none.
+    Some,
+    /// It is one of these values of its enum (and so not none).
+    In(Vec<String>),
+    /// It is none of these values of its enum.
+    NotIn(Vec<String>),
+    /// It is a record of this entity, one of those of its trait (and so not none).
+    Is(String),
+    /// It is a collection each of whose elements is known this of: after
+    /// `lines.all(l => l.uom in [g, kg])`, the `uom` of each line.
+    Each(Vec<(Vec<String>, Refine)>),
+}
+
+impl Refine {
+    /// What holds when one of two tests passed, each proving one of these: `x == g or x == kg`
+    /// is `x in [g, kg]`; `None` when nothing is known of both.
+    pub fn either(a: &Refine, b: &Refine) -> Option<Refine> {
+        use Refine::{In, Is, NotIn};
+        Option::Some(match (a, b) {
+            (In(x), In(y)) => {
+                let mut v = x.clone();
+                v.extend(y.iter().filter(|n| !x.contains(n)).cloned());
+                In(v)
+            }
+            (NotIn(x), NotIn(y)) => {
+                let v: Vec<String> = x.iter().filter(|n| y.contains(n)).cloned().collect();
+                if v.is_empty() {
+                    return None;
+                }
+                NotIn(v)
+            }
+            (Is(x), Is(y)) if x == y => Is(x.clone()),
+            (Refine::Each(x), Refine::Each(y)) => {
+                let v = either(x, y);
+                if v.is_empty() {
+                    return None;
+                }
+                Refine::Each(v)
+            }
+            (Refine::Some | In(_) | Is(_), Refine::Some | In(_) | Is(_)) => Refine::Some,
+            _ => return None,
+        })
+    }
+}
+
+/// What holds when one of two sets of tests passed: what both prove of the same path.
+pub fn either(
+    a: &[(Vec<String>, Refine)],
+    b: &[(Vec<String>, Refine)],
+) -> Vec<(Vec<String>, Refine)> {
+    let mut out = Vec::new();
+    for (p, ra) in a {
+        for (q, rb) in b {
+            if p == q {
+                if let Some(r) = Refine::either(ra, rb) {
+                    out.push((p.clone(), r));
+                }
+            }
+        }
+    }
+    out
 }
 
 impl T {
@@ -138,10 +216,117 @@ impl T {
         }
     }
 
+    /// The value without `none` and without what is known of its fields.
     pub fn unopt(&self) -> &T {
         match self {
-            T::Opt(i) => i,
+            T::Opt(i) => i.bare(),
+            other => other.bare(),
+        }
+    }
+
+    /// The type without what is known of its fields (`Refined`).
+    pub fn bare(&self) -> &T {
+        match self {
+            T::Refined { of, .. } => of,
             other => other,
+        }
+    }
+
+    /// The value after a test proved `r` of it: `x != none` takes the `none` away,
+    /// `x in [g, kg]` the other values of the enum, `x is Kit` the other entities of the trait.
+    pub fn refine(self, r: &Refine) -> T {
+        let strip = |t: T| match t {
+            T::Opt(i) => *i,
+            t => t,
+        };
+        match r {
+            Refine::Some => strip(self),
+            Refine::In(vs) => match strip(self) {
+                T::Enum { name, variants } => T::Enum {
+                    name,
+                    variants: variants.into_iter().filter(|v| vs.contains(v)).collect(),
+                },
+                t => t,
+            },
+            Refine::NotIn(vs) => match self {
+                T::Opt(i) => T::opt(i.refine(r)),
+                T::Enum { name, variants } => T::Enum {
+                    name,
+                    variants: variants.into_iter().filter(|v| !vs.contains(v)).collect(),
+                },
+                t => t,
+            },
+            Refine::Is(e) => match strip(self) {
+                T::Ent(_) | T::Refined { .. } => T::Ent(e.clone()),
+                t => t,
+            },
+            Refine::Each(known) => match self {
+                T::Opt(i) => T::opt(i.refine(r)),
+                T::Coll { elem, set, facts } => T::Coll {
+                    elem: Box::new(known.iter().fold(*elem, |t, (rel, r)| t.refine_at(rel, r))),
+                    set,
+                    facts,
+                },
+                t => t,
+            },
+        }
+    }
+
+    /// The value after a test proved `r` of the field at `rel` below it (`rel` empty: of the
+    /// value itself).
+    pub fn refine_at(self, rel: &[String], r: &Refine) -> T {
+        if rel.is_empty() {
+            return self.refine(r);
+        }
+        match self {
+            T::Opt(i) => T::Opt(Box::new(i.refine_at(rel, r))),
+            T::Refined { of, mut at } => {
+                at.push((rel.to_vec(), r.clone()));
+                T::Refined { of, at }
+            }
+            t @ T::Ent(_) => T::Refined {
+                of: Box::new(t),
+                at: vec![(rel.to_vec(), r.clone())],
+            },
+            t => t,
+        }
+    }
+
+    /// The field `name` of this value, of type `t`, with what is known of it.
+    pub fn field_known(&self, name: &str, mut t: T) -> T {
+        if let T::Refined { at, .. } = match self {
+            T::Opt(i) => i.as_ref(),
+            t => t,
+        } {
+            for (rel, r) in at {
+                if rel.first().map(String::as_str) == Some(name) {
+                    t = t.refine_at(&rel[1..], r);
+                }
+            }
+        }
+        t
+    }
+
+    /// The values an enum may have.
+    pub fn enum_variants(&self) -> Option<Vec<String>> {
+        match self.unopt() {
+            T::Enum { variants, .. } => Some(variants.clone()),
+            _ => None,
+        }
+    }
+
+    /// What is known of the fields below this value.
+    pub fn known(&self) -> &[(Vec<String>, Refine)] {
+        match self.unopt_shallow() {
+            T::Refined { at, .. } => at,
+            _ => &[],
+        }
+    }
+
+    fn unopt_shallow(&self) -> &T {
+        match self {
+            T::Opt(i) => i,
+            t => t,
         }
     }
 
@@ -201,7 +386,12 @@ impl fmt::Display for T {
             }
             T::Ent(n) | T::Event(n) => write!(f, "{n}"),
             T::Table(n) => write!(f, "{n} (all records)"),
+            // an inline enum says the values it may have here
+            T::Enum { name, variants } if name.starts_with("enum(") => {
+                write!(f, "enum({})", variants.join(", "))
+            }
             T::Enum { name, .. } => write!(f, "{name}"),
+            T::Refined { of, .. } => write!(f, "{of}"),
             T::Variant(v) => write!(f, "{v}"),
             T::Role => write!(f, "Role"),
             T::Opt(i) => write!(f, "{i}?"),

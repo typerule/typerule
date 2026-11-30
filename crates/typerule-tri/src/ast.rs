@@ -64,6 +64,86 @@ pub struct File {
 pub enum Item {
     App(App),
     View(SavedView),
+    Record(RecordView),
+}
+
+/// `record of Order:` (the default) or `record "Warehouse" of Order:`: how a record of an entity
+/// is shown in the record pane. Its parts come in the order written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordView {
+    pub comment: Option<String>,
+    /// none: the default view of the entity's records
+    pub name: Option<String>,
+    pub entity: Name,
+    pub description: Option<String>,
+    /// `for: Warehouse`: the roles whose users open the entity's records in it
+    pub roles: Vec<Name>,
+    /// `top: ship, allocate` / `bottom: cancel`: the actions above and below the record
+    pub top: Vec<Name>,
+    pub bottom: Vec<Name>,
+    /// `hide: cost, margin`: fields left out
+    pub hide: Vec<Name>,
+    /// `lists: lines`: the tables of lines shown, in this order (all of them when not said)
+    pub lists: Vec<Name>,
+    pub parts: Vec<RecordPart>,
+    pub list_opts: Vec<ListOpts>,
+    pub actions: Vec<ActionOpts>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RecordPart {
+    /// `section "Delivery" when state is Confirmed: delivery, accepts_from`
+    Section {
+        title: Option<String>,
+        when: Option<Expr>,
+        fields: Vec<Name>,
+        span: Span,
+    },
+    /// `alert warning when short_lines > 0: "{short_lines} lines to complete"`
+    Alert {
+        level: Name,
+        when: Expr,
+        text: String,
+        span: Span,
+    },
+    /// `compute margin_pct: margin / total`: a value shown, computed when the record is read
+    Compute { name: Name, expr: Expr, span: Span },
+    /// `summary "By product": lines.group_by(…).map(g => (…))`: a small table of rows
+    Summary {
+        title: String,
+        expr: Expr,
+        span: Span,
+    },
+}
+
+/// `list lines:` and its options: the table of a field of lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListOpts {
+    pub field: Name,
+    /// `fields: product, qty`: its columns
+    pub fields: Vec<Name>,
+    /// `sum: qty, amount`: the columns with a total
+    pub sums: Vec<Name>,
+    /// `open: "Picking"`: the record view its rows open in
+    pub open: Option<String>,
+    /// `row: reallocate`: actions on each row
+    pub row: Vec<Name>,
+    /// `selection: withdraw`: actions on the rows selected
+    pub selection: Vec<Name>,
+    /// `sort: delivery desc, number`: the order of its rows until a header is clicked (none:
+    /// the lines as entered, the records pointing to it the newest first)
+    pub sort: Vec<(Name, bool)>,
+    pub span: Span,
+}
+
+/// `action ship:` and its options: how a button of the record says what it does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActionOpts {
+    pub name: Name,
+    pub label: Option<String>,
+    pub confirm: Option<String>,
+    pub span: Span,
 }
 
 /// `role Admin change`, `everyone use`

@@ -9,6 +9,7 @@ pub fn lower(project: &Project, analysis: &Analysis) -> Model {
         analysis,
         model: Model::default(),
         file: typerule_sema::FileId(0),
+        std: None,
         pending: Vec::new(),
         patches: Vec::new(),
     };
@@ -28,6 +29,7 @@ pub fn lower(project: &Project, analysis: &Analysis) -> Model {
         // tests and migrations are scripts; their declarations are lowered like the others
         let _ = f.kind == FileKind::Script;
         l.file = f.id;
+        l.std = (f.kind == FileKind::Std).then(|| f.module.clone());
         // a `.trp` file holds documents and labels, and they are written nowhere else
         let print = f.path.extension().is_some_and(|e| e == "trp");
         for item in f.parse.syntax().children() {
@@ -80,7 +82,7 @@ pub fn lower(project: &Project, analysis: &Analysis) -> Model {
                         n: *n as i64,
                         unit: unit.clone(),
                         after: String::new(),
-                        span: e.span.clone(),
+                        span: e.span,
                     })
                 }
             }
@@ -239,6 +241,8 @@ struct Lower<'a> {
     analysis: &'a Analysis,
     model: Model,
     file: typerule_sema::FileId,
+    /// the module of the standard library being lowered (`std.uom`), if it is one
+    std: Option<String>,
     pending: Vec<Extension>,
     patches: Vec<(String, Vec<Field>)>,
 }
@@ -677,7 +681,9 @@ impl<'a> Lower<'a> {
             SEED => {
                 let body = self.block_of(item);
                 self.model.seeds.push(Block {
-                    name: String::new(),
+                    // a seed of the standard library is named by its module (`std.uom`): its
+                    // units are kept in step at every deploy
+                    name: self.std.clone().unwrap_or_default(), // fallback: a project's seed has no name
                     extends: None,
                     body,
                     span,
@@ -971,6 +977,44 @@ impl<'a> Lower<'a> {
                         span: self.span(&m),
                     });
                 }
+                SHOWN => {
+                    // a formula of text, in a field of its own
+                    let variant = tokens(&m).find(|t| t.kind() == IDENT);
+                    let variant = variant.map_or(String::new(), |t| t.text().to_string()); // fallback: no name is the default way
+                    let formula = exprs(&m)
+                        .first()
+                        .map(|x| self.expr(x))
+                        .unwrap_or(self.error_expr(&m));
+                    let span = self.span(&m);
+                    e.fields.push(Field {
+                        name: shown_field(&variant),
+                        ty: Some(Ty::Path {
+                            segments: vec!["Text".into()],
+                            args: Vec::new(),
+                            span,
+                        }),
+                        kind: FieldKind::Formula,
+                        default: None,
+                        formula: Some(formula),
+                        where_: None,
+                        required_when: None,
+                        unique: false,
+                        parent: false,
+                        via: None,
+                        through: None,
+                        per_company: false,
+                        at: None,
+                        pattern: None,
+                        decimals: None,
+                        file: None,
+                        extension,
+                        default_override: false,
+                        retention: Retention::default(),
+                        personal: false,
+                        label: Some(variant),
+                        span,
+                    });
+                }
                 FROZEN => {
                     let when = exprs(&m)
                         .first()
@@ -1095,6 +1139,7 @@ impl<'a> Lower<'a> {
             file,
             extension,
             default_override: false,
+            label: None,
             retention: Retention::default(),
             personal: false,
             span: self.span(m),
@@ -1885,6 +1930,8 @@ impl<'a> Lower<'a> {
                             target: first(self),
                             reason: es.get(1).map(|e| self.expr(e)),
                         },
+                        "break" => StmtKind::Break,
+                        "continue" => StmtKind::Continue,
                         "fail" => StmtKind::Fail(first(self)),
                         "delete" => StmtKind::Delete(first(self)),
                         "restore" => StmtKind::Restore(first(self)),

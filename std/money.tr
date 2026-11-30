@@ -32,6 +32,17 @@ fn exchange_rate(src: Currency, dst: Currency, on: Date) -> Decimal:
     fail f"Missing exchange rate {src.code}/{dst.code} on {on}"
 
 
+# The latest rate recorded, whatever its date: `convert(x, to=EUR)` without `on=`.
+fn latest_exchange_rate(src: Currency, dst: Currency) -> Decimal:
+    if src == dst:
+        return 1
+    if let d = ExchangeRate.where(r => r.base == src and r.quote == dst).last_by(r => r.date):
+        return d.rate
+    if let i = ExchangeRate.where(r => r.base == dst and r.quote == src).last_by(r => r.date):
+        return 1 / i.rate
+    fail f"Missing exchange rate {src.code}/{dst.code}"
+
+
 seed:
     Currency(code="EUR", name="Euro", symbol="€")
     Currency(code="USD", name="US Dollar", symbol="$")

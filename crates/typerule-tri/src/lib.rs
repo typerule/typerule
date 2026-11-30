@@ -28,6 +28,7 @@ pub mod lower;
 pub mod options;
 pub mod parse;
 pub mod print;
+pub mod record;
 pub mod text;
 
 pub use ast::{File, Span};

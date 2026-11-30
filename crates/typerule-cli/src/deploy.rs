@@ -367,7 +367,7 @@ pub fn rollback(args: &[String]) -> Result<()> {
         Some(&body),
     )?
     .map_err(refusal)?;
-    eprintln!("Deploy #{} of {} ({}):", d["number"], name, "rollback");
+    eprintln!("Deploy #{} of {} (rollback):", d["number"], name);
     follow(
         &t,
         d["id"].as_str().unwrap_or(""),

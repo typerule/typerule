@@ -14,6 +14,7 @@ fn flow(prefix: &str, e: Flow) -> String {
         Flow::Fail(m) | Flow::Denied(m) if prefix.is_empty() => m,
         Flow::Fail(m) | Flow::Denied(m) => format!("{prefix}: {m}"),
         Flow::Return(_) => format!("{prefix}: unexpected return"),
+        Flow::Break | Flow::Continue => format!("{prefix}: `break` or `continue` outside a loop"),
         Flow::Conflict(c) => format!(
             "{prefix}: changed by others in the meantime: {}",
             c.iter()
@@ -436,17 +437,42 @@ fn migrate_with(
         // the cold records of what changes, back in use first (crate::cold)
         crate::cold::thaw_for_deploy(url, model, report, false)?;
     }
-    match crate::deploy::deploy(url, model, report, root, time, dry, always, label)? {
-        Ok(crate::deploy::Done::Nothing) => Ok(None),
-        Ok(crate::deploy::Done::Report(r)) => Ok(Some(r)),
+    let r = match crate::deploy::deploy(url, model, report, root, time, dry, always, label)? {
+        Ok(crate::deploy::Done::Nothing) => None,
+        Ok(crate::deploy::Done::Report(r)) => Some(*r),
         Err(crate::deploy::Fallback(why)) => {
             let r = migrate_full(url, model, report, root, time, dry, always, label)?;
-            Ok(r.map(|mut r| {
+            r.map(|mut r| {
                 r.rebuilt_because = Some(why);
                 r
-            }))
+            })
         }
+    };
+    if !dry {
+        sync_std_units(url, model, report, time)?;
     }
+    Ok(r)
+}
+
+/// The units of the standard library brought in step with this version of the engine (new
+/// ones, a family asked for in typerule.toml, exact factors): one commit, none when nothing
+/// changes.
+pub fn sync_std_units(
+    url: &str,
+    model: &Model,
+    report: &Report,
+    time: NaiveDateTime,
+) -> Result<(), String> {
+    with_engine(url, model, report, time, None, |i| {
+        i.cause = std::rc::Rc::new(typerule_runtime::Cause {
+            desc: "units of the standard library".into(),
+            user: "system".into(),
+            time,
+            parent: None,
+        });
+        i.sync_std_units()
+            .map_err(|e| flow("units of the standard library", e))
+    })
 }
 
 /// `migrate`/`deploy` by rebuilding every table: the reference behaviour, used when the
@@ -651,7 +677,7 @@ fn user_by_login(interp: &mut Interp, login: &str) -> Option<u64> {
         interp
             .store
             .read(*id, "login", None)
-            .map_or(false, |v| v.to_string() == login)
+            .is_some_and(|v| v.to_string() == login)
     })
 }
 
@@ -666,7 +692,7 @@ fn article(word: &str) -> String {
     let an = word
         .chars()
         .next()
-        .map_or(false, |c| "AEIOUaeiou".contains(c));
+        .is_some_and(|c| "AEIOUaeiou".contains(c));
     format!("{} {word}", if an { "an" } else { "a" })
 }
 
@@ -849,13 +875,16 @@ pub fn revert_change(
     Ok(n)
 }
 
-/// Provisional values: (entity, id, field, reason, until).
+/// A provisional value: (entity, id, field, reason, until).
+pub type Provisional = (String, u64, String, String, Option<chrono::NaiveDate>);
+
+/// Provisional values.
 pub fn provisional(
     url: &str,
     model: &Model,
     report: &Report,
     time: NaiveDateTime,
-) -> Result<Vec<(String, u64, String, String, Option<chrono::NaiveDate>)>, String> {
+) -> Result<Vec<Provisional>, String> {
     let mut db = Database::open(url, model, report)?;
     let interp = loaded(&mut db, model, time)?;
     Ok(interp.provisional_values())
@@ -956,7 +985,7 @@ pub fn cold_run(
     report: &Report,
     time: NaiveDateTime,
     sequencer: Option<&crate::Sequencer>,
-    put: &mut dyn FnMut(&str, &[u8]) -> Result<(), String>,
+    put: &mut crate::archive::Put<'_>,
     remove: &mut dyn FnMut(&str) -> Result<(), String>,
 ) -> Result<Option<(String, usize)>, String> {
     use sha2::Digest;
@@ -1235,7 +1264,7 @@ pub fn cold_report(
         }
         line.closed = closed.len();
         let mut w: Vec<(String, usize)> = why.into_iter().collect();
-        w.sort_by(|a, b| b.1.cmp(&a.1));
+        w.sort_by_key(|x| std::cmp::Reverse(x.1));
         line.not_closed = w;
         ids_closed.push((out.len(), closed));
         out.push(line);
@@ -1399,7 +1428,7 @@ pub fn sweep_with(
         .entities
         .iter()
         .any(|e| e.history.is_some() || e.keep != typerule_ir::Keep::Full)
-        && compacted.map_or(true, |t| time - t >= chrono::Duration::days(1))
+        && compacted.is_none_or(|t| time - t >= chrono::Duration::days(1))
     {
         if interp.compact_history().map_err(|e| flow("history", e))? > 0 {
             written = Some(interp.store.tx);
@@ -2092,11 +2121,16 @@ pub fn fixture(
     interp
         .with_cause(format!("fixture {name}"), |i| {
             i.transaction(|i| {
+                // the automations after each statement, as the test runner runs them
+                // (`clock` is the tests': a database's commits keep the real time)
                 for f in &chain {
                     for st in &f.body {
                         match &st.kind {
                             typerule_ir::StmtKind::Clock(_) => {}
-                            _ => i.stmt(st, &mut ctx)?,
+                            _ => {
+                                i.stmt(st, &mut ctx)?;
+                                i.settle()?;
+                            }
                         }
                     }
                 }
@@ -2164,6 +2198,9 @@ pub struct Attached {
     pub bytes: Vec<u8>,
 }
 
+/// A record whose document could not be rendered: (entity, id, why).
+pub type NotAttached = (String, u64, String);
+
 /// The documents of the `attach`es due: each record whose condition holds and whose field is
 /// still empty, rendered from the data as it is (at most `limit`), with the records whose
 /// document could not be rendered and why. Nothing is written: `attach_write` names them.
@@ -2174,7 +2211,7 @@ pub fn attach_render(
     time: NaiveDateTime,
     limit: usize,
     skip: &HashSet<(String, u64)>,
-) -> Result<(Vec<Attached>, Vec<(String, u64, String)>), String> {
+) -> Result<(Vec<Attached>, Vec<NotAttached>), String> {
     let mut done = Vec::new();
     let mut failed = Vec::new();
     if model.attaches.is_empty() {

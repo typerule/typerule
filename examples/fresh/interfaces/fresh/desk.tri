@@ -1,0 +1,128 @@
+app "Fresh desk":
+    description: "The day of a fresh-food wholesaler: stock by lot, what expires next, the orders to pick and ship, recalls."
+    share: everyone use
+
+    filter product "Product": multi Lot.product
+
+    page today "Today":
+        row height 2:
+            markdown intro width 24:
+                """
+                ## Fresh desk
+                Stock is counted by lot. Orders take the lots that expire first, among those with the shelf life the customer wants left at delivery. A lot expires by itself the day after its date: it leaves the open orders, which are picked again, and what is left is written off.
+                """
+
+        row height 3:
+            kpi k_stock "Stock value" width 6:
+                source: Lot.where(l => l.state is Available).sum(l => l.on_hand * l.cost).round()
+                label: "Stock value (available lots)"
+                format: money
+                decimals: 0
+            kpi k_lots "Lots on sale" width 6:
+                source: Lot.count(l => l.state is Available)
+                label: "Lots on sale"
+                format: number
+                decimals: 0
+            kpi k_waste "Written off" width 6:
+                source: WriteOff.all().sum(w => w.value)
+                label: "Written off (expired, recalled, damaged)"
+                format: money
+                decimals: 0
+                higher_is_better: false
+            kpi k_short "Short orders" width 6:
+                source: Order.count(o => o.state is Confirmed and o.short_lines > 0)
+                label: "Confirmed orders with missing quantities"
+                format: number
+                decimals: 0
+                higher_is_better: false
+
+        row height 2:
+            filters filters width 24:
+                show: product
+                layout: row
+
+        row height 9:
+            view v_lots "Lots by state (click one to select it)" width 16:
+                of: Lot
+                type: kanban
+                select: lot
+                page_size: 30
+                fields: code, product, expiry, on_hand, available, room
+                board: true
+                by: state
+                cards: product, expiry, available
+            column width 8:
+                markdown picked height 2:
+                    "Selected lot: {= @lot?.code ?? \"none\" }, expires {= @lot?.expiry }"
+                form f_recall "Recall a lot" height 6:
+                    field lot: Lot
+                    field reason "Reason": Text
+                    submit "Recall it":
+                        Recall(lot=lot, reason=reason)
+                    confirm: "The lot is blocked at once, taken off the open orders and written off. Its customers are told."
+                    message: f"Lot {lot.code} recalled"
+
+        row height 8:
+            chart c_expiry "Available stock by expiry date" width 12:
+                kind: bar
+                source: Lot.where(l => l.state is Available)
+                    .group_by(l => l.expiry)
+                    .map(g => (expiry: g.key, value: g.items.sum(l => l.on_hand * l.cost).round()))
+                y_title: "EUR"
+                format: "currency"
+            chart c_waste "Written off by product" width 12:
+                kind: bar
+                source: WriteOff.all()
+                    .group_by(w => w.lot.product)
+                    .map(g => (product: g.key, value: g.items.sum(w => w.value)))
+                horizontal: true
+                legend: false
+                format: "currency"
+
+    page orders "Orders":
+        row height 10:
+            view v_orders "Orders by state (click one to select it)" width 16:
+                of: Order
+                type: kanban
+                select: order
+                page_size: 20
+                fields: number, customer, delivery, total, short_lines
+                board: true
+                by: state
+                cards: customer, delivery, total
+                sum: total
+            column width 8:
+                button b_confirm height 2:
+                    label: "Confirm: pick the lots"
+                    run: @order.confirm()
+                button b_allocate height 2:
+                    label: "Pick the missing quantities again"
+                    run: @order.allocate()
+                button b_ship height 2:
+                    label: "Ship the selected order"
+                    run: @order.ship()
+                    confirm: "Ship this order? Its lots leave the stock."
+                button b_cancel height 2:
+                    label: "Cancel the selected order"
+                    run: @order.cancel()
+                    confirm: "Cancel this order? Its picks free the stock."
+                    style: danger
+
+        row height 8:
+            form f_order "New order" width 10:
+                field number "Number": Code
+                field customer: Customer
+                field delivery "Delivery": Date default today() + 1 day
+                field product: Product
+                field qty "Quantity": Decimal where > 0 default 1
+                submit "Write the order":
+                    let o = Order(number=number, customer=customer, delivery=delivery)
+                    OrderLine(order=o, product=product, qty=Qty(qty, product.uom))
+                    o
+                after: select Order as order
+                message: f"Order {number} written: confirm it to pick its lots"
+            view v_picks "Picks of the selected order" width 14:
+                of: Pick
+                type: grid
+                fields: line, lot, qty, withdrawn
+                apply Pick: order -> line.order

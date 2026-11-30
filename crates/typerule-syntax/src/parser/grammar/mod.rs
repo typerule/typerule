@@ -1250,6 +1250,7 @@ fn member(p: &mut Parser, ctx: MemberCtx) {
             "check" | "warn" => return check(p),
             "unique" if p.nth(1) == L_PAREN => return unique(p),
             "frozen" if p.nth(1) == WHEN_KW => return frozen(p),
+            "shown" if p.nth(1) == AS_KW => return shown(p),
             "live" if p.nth(1) == IDENT => return live(p),
             "flow" => return flow(p),
             "action" => return action(p),
@@ -1547,6 +1548,21 @@ fn unique(p: &mut Parser) {
     }
     end_line(p);
     m.complete(p, UNIQUE);
+}
+
+/// `shown as f"{code} - {supplier.name}"`: how a record is shown and searched;
+/// `shown as short: f"{code}"`: another way, by its name, for the views that choose it.
+fn shown(p: &mut Parser) {
+    let m = p.start();
+    p.bump_ctx();
+    p.bump(); // as
+    if p.at(IDENT) && p.nth(1) == COLON {
+        p.bump();
+        p.bump();
+    }
+    expr(p);
+    end_line(p);
+    m.complete(p, SHOWN);
 }
 
 fn frozen(p: &mut Parser) {

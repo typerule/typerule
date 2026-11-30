@@ -37,8 +37,8 @@ metric dso(company: Company, on: Date) -> Decimal:
 | `key: expression` | metadata: `label`, `owner`, `definition`, or any other key; type-checked, not part of the value |
 | `value = expression` | the value; it may span several lines with `let` (see [Syntax](/reference/syntax#values-on-several-lines)) |
 
-The value is a formula: `today()` and `now()` are not allowed, and `convert` needs `on=` or
-`rate=`. It is checked against the return type: `cannot store … in a metric of type …`.
+The value is a formula: `today()` and `now()` are not allowed (`convert` without `on=` takes
+the latest exchange rate recorded). It is checked against the return type: `cannot store … in a metric of type …`.
 
 A metric is called like a function, from formulas, actions, tests and other metrics:
 

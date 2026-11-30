@@ -197,8 +197,6 @@ letture del ledger, non campi che qualcuno aggiorna a mano.
 ### Viste, report, ruoli, test
 
 ```python
-view SalesOrderForm(o: SalesOrder):
-    table o.lines as l: l.product, l.qty, l.price
 report SalesAnalysis:
     from SalesLine as l where l.order.state is Confirmed
 role Salesperson is Employee:

@@ -98,7 +98,10 @@ impl Local {
 
     /// `GET /v1/search/{entity}?q=&limit=` as `user`.
     pub fn search(&mut self, user: u64, entity: &str, q: &str, limit: usize) -> (u16, J) {
-        answer(self.engine.search(&principal(user), entity, q, limit, None))
+        answer(
+            self.engine
+                .search(&principal(user), entity, q, limit, None, None),
+        )
     }
 
     /// `POST /v1/tx` as `user`, with an idempotency key.

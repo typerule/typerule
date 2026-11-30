@@ -17,7 +17,7 @@ typerule serve examples/extended --url sqlite:/tmp/demo.db --port 8091 --dev-log
 | `GET /v1/records/{Entity}/{id}` | one record, with what the user may do on it now |
 | `GET /v1/records/{Entity}/{id}/history` | every write of the record, with its cause |
 | `GET /v1/records/{Entity}/{id}/files/{field}` | the document a `File` field names (an invoice's PDF) |
-| `GET /v1/search/{Entity}` | records found by their number, code, name or login, then by full-text search (pickers) |
+| `GET /v1/search/{Entity}` | records found by their name (`shown as`, or number, code, name, login), then by full-text search (pickers) |
 | `POST /v1/tx` | a transaction: creates, updates, actions |
 | `GET /v1/stream` | live events, one per committed transaction |
 | `POST /in/<connection>[/<path>]` | a message for an `inbound`, signed by the sender ([Variables and connections](/reference/connections#inbound-messages-in)) |
@@ -64,11 +64,15 @@ The entities the user may read (temporary entities, records and traits excluded)
 | `name`, `module`, `ledger`, `traits` | the entity |
 | `can_create` | whether the user may create records |
 | `frozen_when` | the `frozen when` condition, as text |
-| `fields` | for each visible field: `name`, `kind` (`text`, `int`, `decimal`, `percent`, `money`, `price`, `qty`, `date`, `datetime`, `duration`, `bool`, `enum`, `ref`, `record`, `list`, `set`, `role`, `other`), the currency or unit (`currency`, `unit`, `per`, or `currency_from`… when it comes from another field), `variants` of an enum, `entity` of a reference, `formula`, `required`, `optional`, `has_default`, `editable`, `parent`, `per_company`; a `File` field also `file`: `{"accept": ["pdf", "image"], "max": 10485760}` (none: any file; `max` in bytes, `null` when not said) |
+| `fields` | for each visible field: `name`, `kind` (`text`, `int`, `decimal`, `percent`, `money`, `price`, `qty`, `date`, `datetime`, `duration`, `bool`, `enum`, `ref`, `record`, `list`, `set`, `role`, `other`), the currency or unit (`currency`, `unit`, `per`, or `currency_from`… when it comes from another field), `variants` of an enum, `entity` of a reference, `fields` of a value record (`record`: an address, each of its fields described the same way), `of` of a `list` or a `set` (the kind of its elements: a `record` with its `fields` for a list of value records, `[RecipeIngredient]`), `formula`, `required`, `optional`, `has_default`, `editable`, `parent`, `per_company`; a `File` field also `file`: `{"accept": ["pdf", "image"], "max": 10485760}` (none: any file; `max` in bytes, `null` when not said) |
+| `shown` | the other ways its records can be shown, by name (`shown as short:`): `["short"]` |
 | `actions` | the actions the user may run, with their parameters (`name`, `type`, `default` as written, `optional`) |
 | `flows` | each flow's field and transitions (`from`, `to`, `by`, `automatic`) |
 
-The answer also has `base`, the latest transaction.
+The answer also has `base`, the latest transaction, and `records`: the record views of the
+interface files (`record of Order:`, [Interface files](/reference/interfaces#record-views)), as
+their JSON definitions (`{"kind": "record", "entity", "name", "description", "config"}`). Their
+expressions are computed for a record by `POST /v1/query` with `ids` and `columns`.
 
 ### `POST /v1/query`
 
@@ -92,7 +96,8 @@ The answer also has `base`, the latest transaction.
 | `fields` | field paths to return (at most 100), following references with `.`; default: every non-collection field not hidden from the user |
 | `where` | a TypeRule expression on the record, like a formula |
 | `columns` | computed columns: name (letters, digits, `_`, at most 40) → TypeRule expression |
-| `order_by` | up to 5 field paths, each ascending or `desc` |
+| `shown` | `{"<field path>": "<way>"}`: the cells of a reference field (or a list of them) show the records the way their entity declares (`shown as short:`), and the field orders by it; a way it does not declare: `` 400 `PriceList` has no `shown as long:` `` |
+| `order_by` | up to 5 field paths, each ascending or `desc`; `id` first: the order the records were created in (`{"field": "id", "desc": true}`: the newest first) |
 | `limit` | rows per page: at most 1000, 200 by default |
 | `after` | the `next` cursor of the previous page (opaque): the page that follows it |
 | `offset` | rows to skip (without `after`) |
@@ -267,6 +272,11 @@ read, in id order (`v`, `names`), how many there are (`count`; `"estimated": tru
                "d": "C0001, C0002, C0003 … (1000)", "count": 1000, "next": "7b226b…" }
 ```
 
+A cell holding value records (an address, the lines of a recipe) also has `refs`: the records
+they point to, with their names (`[{"ent": "Ingredient", "ref": 22, "name": "Spaghetti"}]`).
+A list of value records is written as a list of objects:
+`"ingredients": [{"ingredient": 22, "quantity": "500 g"}]`.
+
 The next pages are `POST /v1/query {"entity": "Customer", "refs": {"region": 12},
 "after": "<next>"}`. A collection the record stores (`team: {User}`) or computes with a
 formula comes whole.
@@ -305,14 +315,17 @@ curl -L -H "Authorization: Bearer $TOKEN" -o photo.jpg "$API/v1/records/Expense/
 
 ### `GET /v1/search/{Entity}`
 
-`?q=rossi&limit=20&after=…`: the records a reference picker offers. First those one of whose
-display fields — `number`, `code`, `name`, `login`, the stored text ones the user may see —
-starts with `q` (ASCII case-insensitive, an index search), then those matching the full-text
-search of `q` (every word begins a word of a stored text field the user may see); each group
-by its display text and id. Only the records the user may read.
+`?q=rossi&limit=20&after=…&shown=…`: the records a reference picker offers. First those whose
+name — the entity's `shown as`, else `number`, `code`, `name`, `login`, the text ones the user
+may see — starts with `q` (ASCII case-insensitive, an index search), then those matching the
+full-text search of `q` (every word begins a word of a text field the user may see, the
+ways the record is shown included); each group by its name and id. Only the records the user
+may read. `shown=short` shows the rows the way the entity declares by that name, with the
+default name in `default`.
 
 ```json
 { "entity": "Customer", "rows": [{ "id": 12, "name": "K0000012" }], "next": "…" }
+{ "entity": "PriceList", "rows": [{ "id": 3, "name": "L1 (EUR)", "default": "L1 - Rossi Alimentari - EUR" }], "next": null }
 ```
 
 ### `GET /v1/stream`
@@ -366,6 +379,7 @@ Content-Type: application/json
 | `update` | `entity`, `id`, `values` |
 | `action` | `entity`, `id`, `action`, and optionally `args` (named parameters) |
 | `erase` | `entity`, `id`, `reason`: the record's `personal` fields emptied ([Retention and erasure](#retention-and-erasure)); needs no `base` |
+| `remove` | `entity`, `id`: a line taken off its document (a record with a `parent` field), with its own lines: an edit of the document, so it needs `edit`, not `deletable`, and the history keeps it. Refused (`422`) when the document is frozen, when the line or one of its lines has posted to a ledger (those rows are history), when a required reference holds it |
 
 All the operations are **one transaction**: everything is written or nothing is. Rules are
 checked at the end, as for any transaction ([Rules](/reference/rules#when-rules-are-checked)).
@@ -386,7 +400,12 @@ Values in `values` and `args`:
 Literals are read by fixed rules and never evaluated. Amounts are checked against the field:
 another currency is refused (`Product.list_price: expected an amount in EUR, not USD`),
 another unit of the same kind is converted (`"2000 g"` becomes `"2 kg"`), another kind is
-refused. A bare number takes the field's currency or unit.
+refused. A bare number takes the field's currency or unit, also when it comes from the record
+(`Qty<uom>`, with `uom` a reference to a unit or an enum of units: `uom: enum(g, kg, l)`). An
+amount written in a price field is a price per the field's unit: `"2 EUR"` in a
+`Price<EUR, uom>` of an ingredient sold by the kg is `2.00 EUR/kg`. The fields of value records
+are checked the same way, each against its own record (`quantity: Qty<ingredient.uom>`:
+`"100 g"` of an ingredient by the kg is `0.1 kg`, `"100 l"` is refused).
 
 ### Files
 
@@ -469,6 +488,12 @@ saw.
 
 Show the conflicts to the user, read again, and send a new request (with a new key) from the
 new `base`.
+
+**By field.** With `"conflicts": "fields"`, an `update` conflicts only with changes of the
+fields it writes: what others changed in the other fields of the record is kept, and the update
+goes on top of it (a pane that changed the delivery date of an order while someone else
+changed its notes saves). An `action`, a `remove` or a `delete` still decides on the whole
+record. The `conflicts` of a `409` then name only the fields both changed.
 
 Everything else the transaction relies on (totals, rollups, the records its rules read) is
 read when it runs, on the latest data, and its rules are checked on that: a credit limit or

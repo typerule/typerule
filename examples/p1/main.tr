@@ -1,0 +1,27 @@
+entity Supplier:
+    name: Text
+
+entity PriceList:
+    supplier: Supplier
+    currency: Currency
+    shown as f"{supplier.name} ({currency})"
+
+entity Ingredient:
+    name: Text
+    uom: enum(g, kg, l, ml)
+    min_price_eur = ItemPrice.where(x => x.ingredient == self).min(p => convert(p.price, to=EUR)) ?? 0
+
+entity ItemPrice:
+    price_list: PriceList
+    ingredient: Ingredient
+    price: Price<price_list.currency, ingredient.uom>
+
+record RecipeIngredient:
+    ingredient: Ingredient
+    quantity: Qty<ingredient.uom>
+    
+entity Recipe:
+    name: Text
+    ingredients: [RecipeIngredient]
+    average_dish_weight = ingredients.where(i => i.ingredient.uom in [g, kg]).sum(i => i.quantity.to(kg))
+    cost_of_ingredients_eur: Money<EUR> = ingredients.sum(i => i.ingredient.min_price_eur * i.quantity).round()

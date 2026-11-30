@@ -204,8 +204,7 @@ pub fn iso_decimals(cur: &str) -> u32 {
 }
 
 fn fmt_dec(d: &Decimal) -> String {
-    let s = d.normalize().to_string();
-    s
+    d.normalize().to_string()
 }
 
 /// The amount of a price: at least the currency's decimals (`7.50 EUR/pcs`), more when the
@@ -290,7 +289,7 @@ pub fn duration_text(secs: i64) -> String {
     if s == 0 {
         return "0 h".into();
     }
-    if s % 86400 == 0 {
+    if s.is_multiple_of(86400) {
         let n = s / 86400;
         return format!("{sign}{n} {}", if n == 1 { "day" } else { "days" });
     }

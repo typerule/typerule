@@ -239,18 +239,25 @@ pub struct Database {
     signing: Option<Option<String>>,
     /// in a commit that brought cold records back: where their history is read (the rows in use
     /// and those of their volumes, attached), until the statements that write them back run
-    cold_history: HashMap<
-        u64,
-        Vec<(
-            i64,
-            String,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            i64,
-        )>,
-    >,
+    cold_history: HashMap<u64, Vec<HistoryRow>>,
 }
+
+/// A row of `_typerule_history` as a commit that brings cold records back reads it.
+type HistoryRow = (
+    i64,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
+
+/// A column of a row and its value.
+type ColValue = (String, ColType, Sql);
+
+/// Rows to write, by table and set of columns: the columns, and the values of each row.
+type RowsByColumns =
+    std::collections::BTreeMap<(String, Vec<String>), (Vec<(String, ColType)>, Vec<Vec<Sql>>)>;
 
 #[derive(Debug)]
 pub struct Status {
@@ -863,7 +870,7 @@ impl Database {
         tables: Option<&std::collections::BTreeSet<String>>,
         concurrently: bool,
     ) -> Result<(Vec<String>, Vec<String>), String> {
-        let wanted = |t: &str| tables.map_or(true, |ts| ts.contains(t));
+        let wanted = |t: &str| tables.is_none_or(|ts| ts.contains(t));
         if self.dialect() == Dialect::Sqlite {
             self.sync_search(tables)?;
         }
@@ -917,7 +924,7 @@ impl Database {
         &mut self,
         tables: Option<&std::collections::BTreeSet<String>>,
     ) -> Result<(), String> {
-        let wanted = |t: &str| tables.map_or(true, |ts| ts.contains(t));
+        let wanted = |t: &str| tables.is_none_or(|ts| ts.contains(t));
         let present: Vec<(String, String)> = self
             .conn
             .query("SELECT \"type\", \"name\" FROM \"sqlite_master\" WHERE \"name\" LIKE 'qx\\_%\\_fts%' ESCAPE '\\'", &[])?
@@ -1234,7 +1241,7 @@ impl Database {
         store: &Store,
         id: u64,
         map: &dyn Fn(u64) -> u64,
-    ) -> Option<(String, Vec<(String, ColType, Sql)>)> {
+    ) -> Option<(String, Vec<ColValue>)> {
         let rec = store.records.get(&id)?;
         let &ti = self.entity_tables.get(&*rec.ent)?;
         let table = &self.schema.tables[ti];
@@ -1301,7 +1308,7 @@ impl Database {
         if !self.entity_tables.contains_key(&ent) {
             return Ok(());
         }
-        let fresh = written.map_or(true, |tx| rec.created_tx == tx);
+        let fresh = written.is_none_or(|tx| rec.created_tx == tx);
         let wrote = |field: &str| {
             fresh
                 || written.is_some_and(|tx| {
@@ -1319,7 +1326,7 @@ impl Database {
                     if self
                         .schema
                         .table(&tname)
-                        .map_or(false, |x| matches!(x.source, Source::Trait(_)))
+                        .is_some_and(|x| matches!(x.source, Source::Trait(_)))
                     {
                         self.upsert(
                             &tname,
@@ -1802,10 +1809,7 @@ impl Database {
             }
         }
         // entity rows, one statement per table and set of columns
-        let mut rows: std::collections::BTreeMap<
-            (String, Vec<String>),
-            (Vec<(String, ColType)>, Vec<Vec<Sql>>),
-        > = Default::default();
+        let mut rows: RowsByColumns = Default::default();
         for id in &ids {
             if let Some((table, cols)) = self.entity_row(c.after, *id, &map) {
                 let names: Vec<String> = cols.iter().map(|(n, _, _)| n.clone()).collect();
@@ -1825,10 +1829,7 @@ impl Database {
             self.project_extras(model, c.after, *id, Some(local))?;
         }
         // formula columns only
-        let mut updates: std::collections::BTreeMap<
-            (String, Vec<String>),
-            (Vec<(String, ColType)>, Vec<Vec<Sql>>),
-        > = Default::default();
+        let mut updates: RowsByColumns = Default::default();
         let mut bumped: Vec<u64> = Vec::new();
         for (id, fields) in &changed_formulas {
             if touched.contains(id) {
@@ -3204,7 +3205,7 @@ pub(crate) fn fits(d: &crate::schema::Decode, v: &V) -> bool {
     use crate::schema::Decode;
     use chrono::Timelike;
     {
-        let fits = match (d, v) {
+        match (d, v) {
             (_, V::None) => true,
             (Decode::Bool, V::Bool(_))
             | (Decode::Int, V::Int(_))
@@ -3223,8 +3224,7 @@ pub(crate) fn fits(d: &crate::schema::Decode, v: &V) -> bool {
             (Decode::DateTime, V::DateTime(d)) => d.nanosecond() == 0,
             (Decode::Ref(e), V::Ref { ent, .. }) => **ent == **e,
             _ => false,
-        };
-        fits
+        }
     }
 }
 
@@ -3288,10 +3288,7 @@ pub(crate) fn same(a: &Option<String>, b: &Option<String>) -> bool {
 }
 
 /// Applied scripts and renames of a transaction: written next to the history, part of the hash.
-fn script_payload(
-    before: &Store,
-    after: &Store,
-) -> (Vec<(String, u64)>, Vec<(String, String, String, u64)>) {
+fn script_payload(before: &Store, after: &Store) -> (Vec<(String, u64)>, crate::source::Renames) {
     let mut applied: Vec<(String, u64)> = after
         .applied
         .iter()
@@ -3323,7 +3320,7 @@ pub(crate) fn find_conflicts(
                 "SELECT CAST(h.\"tx\" AS TEXT), CAST(h.\"record_id\" AS TEXT), h.\"field\", r.\"entity\" FROM \"_typerule_history\" h JOIN \"_typerule_records\" r ON r.\"id\" = h.\"record_id\" WHERE h.\"tx\" > ?bigint AND h.\"record_id\" IN ({})",
                 chunk.join(", ")
             ),
-            &[b.clone()],
+            std::slice::from_ref(&b),
         )? {
             what.entry(num(&r[0]) as u64).or_default().push(format!("{}#{}.{}", r[3].clone().unwrap_or_default(), num(&r[1]), r[2].clone().unwrap_or_default()));
         }
@@ -3332,7 +3329,7 @@ pub(crate) fn find_conflicts(
     let fids: Vec<String> = reads.formulas.iter().map(|i| i.to_string()).collect();
     for chunk in fids.chunks(400) {
         for r in
-            conn.query(&format!("SELECT CAST(\"last_tx\" AS TEXT), CAST(\"id\" AS TEXT), \"entity\" FROM \"_typerule_records\" WHERE \"last_tx\" > ?bigint AND \"id\" IN ({})", chunk.join(", ")), &[b.clone()])?
+            conn.query(&format!("SELECT CAST(\"last_tx\" AS TEXT), CAST(\"id\" AS TEXT), \"entity\" FROM \"_typerule_records\" WHERE \"last_tx\" > ?bigint AND \"id\" IN ({})", chunk.join(", ")), std::slice::from_ref(&b))?
         {
             let (tx, id) = (num(&r[0]) as u64, num(&r[1]));
             let ent = r[2].clone().unwrap_or_default();
@@ -3376,7 +3373,7 @@ pub(crate) fn find_conflicts(
             let row = crate::source::decode_row(&r)?;
             let hit = match filter {
                 None => true,
-                Some((col, key)) => row.cols.get(col).map_or(false, |v| match v {
+                Some((col, key)) => row.cols.get(col).is_some_and(|v| match v {
                     V::Ref { id, .. } => format!("#{id}") == *key,
                     other => other.to_string() == *key,
                 }),

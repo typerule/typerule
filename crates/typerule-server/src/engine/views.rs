@@ -136,7 +136,7 @@ pub(super) fn access(who: &Who, v: &ViewRow, shares: &[Share]) -> Option<Access>
         let applies = match s.target.split_once(':') {
             None => s.target == "everyone",
             Some(("user", id)) => id.parse::<u64>().ok() == Some(who.id),
-            Some(("team", id)) => id.parse::<u64>().map_or(false, |t| who.teams.contains(&t)),
+            Some(("team", id)) => id.parse::<u64>().is_ok_and(|t| who.teams.contains(&t)),
             Some(("role", r)) => who.roles.iter().any(|x| x == r),
             _ => false,
         };
@@ -382,7 +382,7 @@ const SYSTEM_FIELDS: &[&str] = &[
 fn entity_of(t: &T) -> Option<String> {
     match t {
         T::Ent(n) => Some(n.clone()),
-        T::Opt(i) => entity_of(i),
+        T::Opt(i) | T::Refined { of: i, .. } => entity_of(i),
         _ => None,
     }
 }
@@ -469,6 +469,9 @@ fn renamed_path(
 /// A diagnostic of a view's expression: (item, range in the expression, message).
 type ItemDiag = (usize, Option<(usize, usize)>, String);
 
+/// The folders shown to a caller: (every folder, those shown, those shared directly).
+type ShownFolders = (HashMap<u64, ViewRow>, HashSet<u64>, HashSet<u64>);
+
 impl Engine {
     /// The model's identity: views checked against another one are checked again.
     pub(super) fn model_key(&self) -> String {
@@ -512,7 +515,7 @@ impl Engine {
             .model
             .as_ref()
             .and_then(|m| m.entity("User"))
-            .map_or(false, |e| {
+            .is_some_and(|e| {
                 self.checked
                     .model
                     .as_ref()
@@ -654,7 +657,7 @@ impl Engine {
         let model = checked.model.as_ref().unwrap();
         if model
             .entity(entity)
-            .map_or(true, |e| e.kind != EntityKind::Entity || e.temporary)
+            .is_none_or(|e| e.kind != EntityKind::Entity || e.temporary)
         {
             return Ok(vec![format!("the entity `{entity}` no longer exists")]);
         }
@@ -1024,11 +1027,7 @@ impl Engine {
     /// The folders shown to the caller: theirs and those shared with them (`direct`), and
     /// those holding (at any depth) an app or a folder they are shown (every folder with
     /// `all`, an admin's). (every folder, shown, direct)
-    fn shown_folders(
-        &mut self,
-        who: &Who,
-        all: bool,
-    ) -> Result<(HashMap<u64, ViewRow>, HashSet<u64>, HashSet<u64>), Fail> {
+    fn shown_folders(&mut self, who: &Who, all: bool) -> Result<ShownFolders, Fail> {
         let folders = self.all_folders()?;
         let apps = store::views(&mut self.conn, Some("app"), None).map_err(|e| (500, e))?;
         let ids: Vec<u64> = folders
@@ -1308,7 +1307,7 @@ impl Engine {
         let model = checked.model.as_ref().unwrap();
         if model
             .entity(&entity)
-            .map_or(true, |e| e.kind != EntityKind::Entity || e.temporary)
+            .is_none_or(|e| e.kind != EntityKind::Entity || e.temporary)
         {
             return Err((404, format!("unknown entity `{entity}`")));
         }

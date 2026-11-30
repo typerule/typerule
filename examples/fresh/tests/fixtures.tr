@@ -1,0 +1,80 @@
+# The `demo` world, loaded by `typerule dev` into a new database and used by the tests: three
+# rooms, three suppliers, three customers who want different shelf lives, lots received over
+# the last days, an order already shipped and one confirmed for tomorrow.
+#
+# Its dates count from today: the tests run it on 30 November 2026 (`clock`), a database loads
+# it on the day it is made (a database's commits keep the real time), and either way the lots
+# are as fresh as the story says.
+
+fixture demo:
+    clock 2026-11-30 07:00
+    let day = today()
+
+    User(login="admin", roles={Admin})
+    User(login="marco", roles={Buyer})
+    User(login="giulia", roles={Sales})
+    User(login="luca", roles={Warehouse})
+    User(login="elena", roles={Quality})
+    User(login="paolo", roles={Quality})
+
+    let cold = Room(code="C1", name="Cold room", storage=Chilled)
+    let freezer = Room(code="F1", name="Freezer", storage=Frozen)
+    let dry = Room(code="A1", name="Dry store", storage=Ambient)
+
+    let piana = Supplier(code="PIANA", name="Ortofrutta Piana", email="lotti@piana.example")
+    let valle = Supplier(code="VALLE", name="Caseificio Valle", email="qualita@valle.example")
+    let adria = Supplier(code="ADRIA", name="Pescheria Adriatica", email="tracciabilita@adria.example")
+
+    let salmon = Product(sku="SALMON", name="Fresh salmon", uom=kg, shelf_life=6 days, price=18.50 EUR/kg)
+    let mozza = Product(sku="MOZZA", name="Mozzarella 125 g", uom=pcs, shelf_life=10 days, price=1.10 EUR/pcs)
+    let berries = Product(sku="STRAWB", name="Strawberries", uom=kg, shelf_life=5 days, price=6.40 EUR/kg)
+    let lettuce = Product(sku="LETTUCE", name="Lettuce", uom=pcs, shelf_life=7 days, price=0.90 EUR/pcs)
+    let prawns = Product(sku="PRAWNS", name="Frozen prawns", uom=kg, storage=Frozen, shelf_life=180 days, price=14.00 EUR/kg)
+    let potatoes = Product(sku="POTATO", name="Potatoes", uom=kg, storage=Ambient, shelf_life=30 days, price=0.95 EUR/kg)
+
+    let rossi = Customer(code="ROSSI", name="Supermercato Rossi", kind=Retail, min_shelf=4 days, email="ordini@rossi.example")
+    let gino = Customer(code="GINO", name="Trattoria da Gino", kind=Restaurant, min_shelf=1 day)
+    let outlet = Customer(code="OUTLET", name="Outlet Fresco", kind=Outlet, min_shelf=0 days)
+
+    # three days ago: fish and dairy
+    let r1 = Receipt(number="R-1001", supplier=adria, date=day - 3 days)
+    let salmon_a = Lot(receipt=r1, product=salmon, code="ADR-4471", expiry=day + 2 days, qty=40 kg, cost=12.00 EUR/kg, arrival_temp=2 degC, room=cold)
+    let prawns_a = Lot(receipt=r1, product=prawns, code="ADR-4475", expiry=day + 171 days, qty=60 kg, cost=8.50 EUR/kg, arrival_temp=-20 degC, room=freezer)
+    r1.receive()
+
+    let r2 = Receipt(number="R-1002", supplier=valle, date=day - 3 days)
+    let mozza_a = Lot(receipt=r2, product=mozza, code="V-2211", expiry=day + 6 days, qty=300 pcs, cost=0.62 EUR/pcs, arrival_temp=3 degC, room=cold)
+    r2.receive()
+
+    # yesterday: more fish, fruit and vegetables; one crate of strawberries came in warm
+    let r3 = Receipt(number="R-1003", supplier=adria, date=day - 1 day)
+    let salmon_b = Lot(receipt=r3, product=salmon, code="ADR-4502", expiry=day + 5 days, qty=30 kg, cost=12.40 EUR/kg, arrival_temp=1.5 degC, room=cold)
+    r3.receive()
+
+    let r4 = Receipt(number="R-1004", supplier=piana, date=day - 1 day)
+    let berries_a = Lot(receipt=r4, product=berries, code="P-881", expiry=day + 1 day, qty=25 kg, cost=3.90 EUR/kg, arrival_temp=4 degC, room=cold)
+    let berries_warm = Lot(receipt=r4, product=berries, code="P-882", expiry=day + 3 days, qty=20 kg, cost=3.90 EUR/kg, arrival_temp=9 degC, room=cold)
+    let lettuce_a = Lot(receipt=r4, product=lettuce, code="P-890", expiry=day + 5 days, qty=200 pcs, cost=0.45 EUR/pcs, arrival_temp=4 degC, room=cold)
+    let potatoes_a = Lot(receipt=r4, product=potatoes, code="P-900", expiry=day + 28 days, qty=500 kg, cost=0.40 EUR/kg, arrival_temp=12 degC, room=dry)
+    r4.receive()
+
+    # this morning: the freshest salmon
+    let r5 = Receipt(number="R-1005", supplier=adria, date=day)
+    let salmon_c = Lot(receipt=r5, product=salmon, code="ADR-4530", expiry=day + 6 days, qty=30 kg, cost=12.60 EUR/kg, arrival_temp=1 degC, room=cold)
+    r5.receive()
+
+    # yesterday the restaurant got salmon and mozzarella
+    let o1 = Order(number="O-501", customer=gino, delivery=day - 1 day,
+                   lines=[OrderLine(product=salmon, qty=8 kg), OrderLine(product=mozza, qty=40 pcs)])
+    o1.confirm()
+    o1.ship()
+
+    # tomorrow the supermarket wants salmon and mozzarella with four days left
+    let o2 = Order(number="O-502", customer=rossi, delivery=day + 1 day,
+                   lines=[OrderLine(product=salmon, qty=20 kg), OrderLine(product=mozza, qty=120 pcs),
+                          OrderLine(product=lettuce, qty=60 pcs)])
+    o2.confirm()
+
+    # a draft for the outlet, which takes what expires soonest
+    let o3 = Order(number="O-503", customer=outlet, delivery=day + 1 day,
+                   lines=[OrderLine(product=berries, qty=10 kg), OrderLine(product=salmon, qty=5 kg)])

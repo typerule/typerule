@@ -448,7 +448,7 @@ impl Expr {
                 index: b(index, f),
             },
             ExprKind::Unary { op, expr } => ExprKind::Unary {
-                op: op.clone(),
+                op: *op,
                 expr: b(expr, f),
             },
             ExprKind::As { user, body } => ExprKind::As {
@@ -457,7 +457,7 @@ impl Expr {
             },
             ExprKind::Fail(e) => ExprKind::Fail(b(e, f)),
             ExprKind::Binary { op, lhs, rhs } => ExprKind::Binary {
-                op: op.clone(),
+                op: *op,
                 lhs: b(lhs, f),
                 rhs: b(rhs, f),
             },
@@ -486,10 +486,10 @@ impl Expr {
                     })
                     .collect(),
             ),
-            ExprKind::Set(items) => ExprKind::Set(items.iter().map(|e| f(e)).collect()),
+            ExprKind::Set(items) => ExprKind::Set(items.iter().map(&mut *f).collect()),
             ExprKind::When(arms) => ExprKind::When(
                 arms.iter()
-                    .map(|(c, v)| (c.as_ref().map(|c| f(c)), f(v)))
+                    .map(|(c, v)| (c.as_ref().map(&mut *f), f(v)))
                     .collect(),
             ),
             ExprKind::Match { subject, arms } => ExprKind::Match {
@@ -544,6 +544,10 @@ pub enum StmtKind {
         body: Vec<Stmt>,
     },
     Return(Option<Expr>),
+    /// `break`: the innermost `for` loop ends
+    Break,
+    /// `continue`: the innermost `for` loop goes on with its next element
+    Continue,
     Require {
         cond: Expr,
         message: Option<Expr>,
@@ -682,7 +686,27 @@ pub struct Field {
     pub retention: Retention,
     /// `personal`: data about a person, emptied by `erase`
     pub personal: bool,
+    /// `shown as …` (`Some("")`) or `shown as short: …` (`Some("short")`): a formula of text
+    /// that says how the record is shown, kept in its column and searched; never listed among
+    /// the record's fields (`shown_field`)
+    pub label: Option<String>,
     pub span: Span,
+}
+
+/// Whether a field holds a way a record is shown (`shown as`): a formula of text that is kept
+/// in its column, indexed and searched like a stored text field.
+pub fn is_shown_field(name: &str) -> bool {
+    name == "_shown" || name.starts_with("_shown_")
+}
+
+/// The name of the field that holds a way a record is shown: `shown as …` (`variant` empty)
+/// or `shown as short: …`.
+pub fn shown_field(variant: &str) -> String {
+    if variant.is_empty() {
+        "_shown".to_string()
+    } else {
+        format!("_shown_{variant}")
+    }
 }
 
 /// How long a value or a record is kept: at least (`retain`: it cannot be erased before) and
@@ -1659,6 +1683,19 @@ impl Model {
             .collect()
     }
 
+    /// The field a record of `e` is shown by: its `shown as` (`_shown`), else the first of
+    /// `number`, `code`, `name` and `login` it has (a stored one).
+    pub fn shown_by(&self, e: &Entity) -> Option<String> {
+        let shown = shown_field("");
+        if self.find_field(e, &shown).is_some() {
+            return Some(shown);
+        }
+        ["number", "code", "name", "login"]
+            .iter()
+            .find(|n| self.find_field(e, n).is_some_and(|f| f.formula.is_none()))
+            .map(|n| n.to_string())
+    }
+
     pub fn implements(&self, entity: &Entity, trait_name: &str) -> bool {
         if entity.name == trait_name {
             return true;
@@ -1667,7 +1704,7 @@ impl Model {
             t == trait_name
                 || self
                     .entity(t)
-                    .map_or(false, |te| self.implements(te, trait_name))
+                    .is_some_and(|te| self.implements(te, trait_name))
         })
     }
 

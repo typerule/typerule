@@ -1,0 +1,39 @@
+# The units of the yard and the pound, shared by the United States and the United Kingdom
+# (international definitions of 1959): `[project] units = ["customary"]`, brought also by
+# "us" and "imperial".
+
+seed:
+    let weight = UomCategory.single(c => c.name == "Weight")
+    let volume = UomCategory.single(c => c.name == "Volume")
+    let length = UomCategory.single(c => c.name == "Length")
+    let area = UomCategory.single(c => c.name == "Area")
+    let temperature = UomCategory.single(c => c.name == "Temperature")
+    let speed = UomCategory.single(c => c.name == "Speed")
+
+    Uom(code="inch", name="Inches", category=length, factor=0.0254)
+    Uom(code="ft", name="Feet", category=length, factor=0.3048)
+    Uom(code="yd", name="Yards", category=length, factor=0.9144)
+    Uom(code="mi", name="Miles", category=length, factor=1609.344)
+    Uom(code="nmi", name="Nautical miles", category=length, factor=1852)
+
+    Uom(code="in2", name="Square inches", category=area, factor=0.00064516)
+    Uom(code="ft2", name="Square feet", category=area, factor=0.09290304)
+    Uom(code="yd2", name="Square yards", category=area, factor=0.83612736)
+    Uom(code="mi2", name="Square miles", category=area, factor=2589988.110336)
+    Uom(code="acre", name="Acres", category=area, factor=4046.8564224)
+
+    Uom(code="in3", name="Cubic inches", category=volume, factor=0.016387064)
+    Uom(code="ft3", name="Cubic feet", category=volume, factor=28.316846592)
+    Uom(code="yd3", name="Cubic yards", category=volume, factor=764.554857984)
+
+    Uom(code="lb", name="Pounds", category=weight, factor=0.45359237)
+    Uom(code="oz", name="Ounces", category=weight, factor=0.028349523125)
+    Uom(code="gr", name="Grains", category=weight, factor=0.00006479891)
+    Uom(code="oz_t", name="Troy ounces", category=weight, factor=0.0311034768)
+
+    Uom(code="degF", name="Degrees Fahrenheit", category=temperature, factor=5, divisor=9, offset=459.67)
+    Uom(code="degR", name="Degrees Rankine", category=temperature, factor=5, divisor=9)
+
+    Uom(code="mph", name="Miles per hour", category=speed, factor=0.44704)
+    Uom(code="ft_s", name="Feet per second", category=speed, factor=0.3048)
+    Uom(code="kn", name="Knots", category=speed, factor=1852, divisor=3600)

@@ -403,10 +403,10 @@ fn new(args: &[String]) -> Result<(), String> {
     std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
     // the canonical form, as the client writes it back
     let text = typerule_tri::format(&text).map_err(|e| {
-        format!(
-            "{}",
-            e.first().map(|d| d.message.clone()).unwrap_or_default()
-        )
+        e.first()
+            .map(|d| d.message.clone())
+            .unwrap_or_default()
+            .to_string()
     })?;
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     println!(

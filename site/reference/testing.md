@@ -150,10 +150,11 @@ fixture big_shop extends shop:
 | Rule | Detail |
 |---|---|
 | One transaction | A fixture runs as a single transaction, so its records may refer to each other freely. |
+| Automations | After each of its statements the automations run (automatic transitions, `becomes` reactions, postings), as after a statement of a test: `r.receive()` and the next line sees the lots its flow moved. |
 | System | It runs without permission checks. |
 | `extends` | The fixtures it extends run first, in the same transaction. |
 | Variables | Its `let` variables become variables of the test that uses it (`anna`, `pen`, and with `big_shop` also `vip`). |
-| `clock` | Sets the clock for the fixture and for the rest of the test. |
+| `clock` | Sets the clock for the fixture and for the rest of the test. `typerule db fixture` (and `typerule dev`, which loads `demo`) skips it: a database's commits keep the real time. Dates written from `today()` (`expiry=today() + 5 days`) make a fixture that is as fresh in a database as in the tests. |
 
 `use name` loads a fixture into the test. A fixture declared in another file of `tests/` must
 be imported: `from tests.fixtures import shop`.

@@ -116,7 +116,7 @@ pub fn handle(files: &str, fixture: &str, statements: &str, request: &str) -> J 
                 &mut |_, model, _, i, _| {
                     if model
                         .entity(&entity)
-                        .map_or(true, |e| e.kind != EntityKind::Entity || e.temporary)
+                        .is_none_or(|e| e.kind != EntityKind::Entity || e.temporary)
                     {
                         return Err((404, format!("unknown entity `{entity}`")));
                     }
@@ -256,7 +256,7 @@ fn write(files: &str, fixture: &str, statements: &[String], body: &J) -> J {
         let mut taken: Vec<String> = bindings.keys().cloned().collect();
         for (n, v) in bindings {
             if let V::Ref { id, .. } = v {
-                let better = names.get(id).map_or(true, |old| {
+                let better = names.get(id).is_none_or(|old| {
                     old.starts_with("__") || (n.len() < old.len() && !n.starts_with("__"))
                 });
                 if better {
@@ -290,7 +290,7 @@ fn write(files: &str, fixture: &str, statements: &[String], body: &J) -> J {
                     };
                     for k in values.keys() {
                         let v = i.get(&rec, k, i.company, None).map_err(describe)?;
-                        lines.push(format!("{target}.{k} = {}", literal(i, model, &v, &names)?));
+                        lines.push(format!("{target}.{k} = {}", literal(i, &v, &names)?));
                     }
                 }
                 Some("action") => {
@@ -310,7 +310,7 @@ fn write(files: &str, fixture: &str, statements: &[String], body: &J) -> J {
                                 .find(|p| &p.name == k)
                                 .and_then(|p| p.ty.clone());
                             let val = decode(i, model, ty.as_ref(), v, &|_| None)?;
-                            args.push(format!("{k}={}", literal(i, model, &val, &names)?));
+                            args.push(format!("{k}={}", literal(i, &val, &names)?));
                         }
                     }
                     lines.push(format!("{target}.{name}({})", args.join(", ")));
@@ -415,14 +415,14 @@ fn constructor(
                             e.fields
                                 .iter()
                                 .find(|f| &f.name == name)
-                                .map_or(true, |f| !f.parent)
+                                .is_none_or(|f| !f.parent)
                         });
                     }
                     parts.push(constructor(i, model, ce, *cid, &o, names)?);
                 }
                 format!("[{}]", parts.join(", "))
             }
-            _ => literal(i, model, &v, names)?,
+            _ => literal(i, &v, names)?,
         };
         args.push(format!("{k}={text}"));
     }
@@ -436,7 +436,7 @@ fn quote(s: &str) -> String {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
-            '{' => out.push_str("{"),
+            '{' => out.push('{'),
             c => out.push(c),
         }
     }
@@ -445,15 +445,9 @@ fn quote(s: &str) -> String {
 }
 
 /// A value as TypeRule source.
-fn literal(
-    i: &mut Interp,
-    model: &Model,
-    v: &V,
-    names: &HashMap<u64, String>,
-) -> Result<String, String> {
+fn literal(i: &mut Interp, v: &V, names: &HashMap<u64, String>) -> Result<String, String> {
     let list = |i: &mut Interp, xs: &[V], open: &str, close: &str| -> Result<String, String> {
-        let parts: Result<Vec<String>, String> =
-            xs.iter().map(|x| literal(i, model, x, names)).collect();
+        let parts: Result<Vec<String>, String> = xs.iter().map(|x| literal(i, x, names)).collect();
         Ok(format!("{open}{}{close}", parts?.join(", ")))
     };
     Ok(match v {
@@ -476,7 +470,7 @@ fn literal(
         V::Rec { ent, fields } => {
             let parts: Result<Vec<String>, String> = fields
                 .iter()
-                .map(|(k, x)| Ok(format!("{k}={}", literal(i, model, x, names)?)))
+                .map(|(k, x)| Ok(format!("{k}={}", literal(i, x, names)?)))
                 .collect();
             format!("{ent}({})", parts?.join(", "))
         }

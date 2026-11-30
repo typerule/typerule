@@ -149,7 +149,7 @@ pub fn import(
         while !pending.is_empty() {
             // those whose folder is placed (or not in the file: at the top)
             let (ready, wait): (Vec<&J>, Vec<&J>) = pending.iter().partition(|v| {
-                v["parent"].as_u64().map_or(true, |p| {
+                v["parent"].as_u64().is_none_or(|p| {
                     ids.contains_key(&p)
                         || !items
                             .iter()
@@ -208,7 +208,7 @@ pub fn import(
         for v in items.iter().filter(|v| v["kind"] != json!("folder")) {
             let shares = shares_of(v, &user, &teams)?;
             for (k, e) in [("where", &v["config"]["where"])] {
-                if e.as_str().map_or(false, |x| x.contains('\n')) {
+                if e.as_str().is_some_and(|x| x.contains('\n')) {
                     return Err(format!("view `{}`: its {k} is not one line", v["name"]));
                 }
             }

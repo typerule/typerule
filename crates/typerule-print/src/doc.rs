@@ -310,9 +310,9 @@ fn block(out: &mut String, b: &Block) {
                 args.push(format!("fill: rgb({})", lit(f)));
                 args[0] = "inset: 3mm".into();
             }
-            let _ = write!(
+            let _ = writeln!(
                 out,
-                "#align({}, block({})[\n",
+                "#align({}, block({})[",
                 style.align.typst(),
                 args.join(", ")
             );

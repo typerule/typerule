@@ -37,6 +37,7 @@ An entity's body is a list of **members**:
 | Member | Page |
 |---|---|
 | fields and formulas | [below](#fields) |
+| `shown as f"…"`, `shown as short: f"…"` | [how its records are shown](#how-records-are-shown) |
 | `check`, `warn`, `unique (…)`, `frozen when …`, `live …` | [Rules](/reference/rules) |
 | `retain 10 years after date`, `expire 2 days after created_at`, `history 1 year`, `history last 10`, `history none`, `deletable, trash 30 days` | [Retention and erasure](/reference/retention) |
 | `flow field:` and `action name:` | [Flows and actions](/reference/flows-and-actions) |
@@ -67,6 +68,38 @@ of the [HTTP API](/reference/http-api#reading).
 The history is not a value in expressions: `rec.history`, `rec.as_of(…)` and
 `rec.explain()` are compile errors that say where to find it (`why(rec)` for the cause, the
 history endpoint of the API for the past values).
+
+### How records are shown
+
+A record is shown by its name wherever it appears: in the cell of a reference, in the picker
+that chooses one, in `f"{order.customer}"`, in the names the API gives. Without a declaration,
+the name is the first of its `number`, `code`, `name` and `login` fields it has (stored ones),
+else `PriceList#342`. `shown as` says what it is:
+
+```typerule
+entity PriceList:
+    code: Code
+    supplier: Supplier
+    currency: Currency
+    shown as f"{code} - {supplier.name} - {currency}"
+    shown as short: f"{code} ({currency})"
+```
+
+- `shown as` is a formula of text, checked like any other (no clock, no `me`). A record in
+  the text is written by its own name: `{currency}` is `EUR`.
+- It is kept in a column of its own and follows the records it reads: a supplier renamed
+  renames its price lists.
+- A picker finds a record by the beginning of its name, then by any of its words: `rossi`
+  finds `L1 - Rossi Alimentari - EUR`. The name is in the entity's full-text index and has an
+  index on its lower case ([storage](/reference/storage#full-text-search)), so the search
+  never reads the whole table.
+- `shown as <name>: …` is another way to show the records, for the views that choose it: a
+  view where the supplier is a column of its own shows the lists `short`
+  ([Views](/reference/views-and-boards#saved-views)). Each way has its own column and is in the
+  full-text index too.
+- Once by default and once per name: `` `shown as short:` is declared twice in PriceList ``.
+  Only an entity has it: a value `record` is shown by its values
+  (`` `shown as` is for an entity: Address shows its values as they are ``).
 
 ## Fields
 
@@ -571,13 +604,9 @@ a reaction; see [Flows and actions](/reference/flows-and-actions#events).
 
 ## Views and reports
 
-`view` and `report` declarations are parsed and their names are checked, but the web client
-does not draw them yet; the grammar is in `docs/GRAMMAR.md`.
-
-```typerule
-view SalesOrderForm(o: SalesOrder):
-    header: o.number, o.customer, o.date, o.state
-    table o.lines as l: l.product, l.qty, l.price, l.subtotal
-    footer: o.untaxed, o.tax, o.total
-    actions: o.send, o.confirm
-```
+How a record is shown (its sections, the tables of its lines, where its actions go) is not
+written in the code: it is a record view of an interface file, `record of SalesOrder:` in
+`interfaces/…/*.tri` ([Interface files](/reference/interfaces#record-views)). A `view`
+declaration of the code is refused with that pointer. `report` declarations are parsed and
+their names are checked, but the web client does not draw them yet; the grammar is in
+`docs/GRAMMAR.md`.

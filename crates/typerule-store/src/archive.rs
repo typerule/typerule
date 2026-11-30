@@ -15,6 +15,11 @@
 //! value in force of any field.
 
 use crate::conn::Sql;
+
+/// Reads an object of the store of archives by its key (None: not there).
+pub type Get<'a> = dyn FnMut(&str) -> Result<Option<Vec<u8>>, String> + 'a;
+/// Writes an object of the store of archives under its key.
+pub type Put<'a> = dyn FnMut(&str, &[u8]) -> Result<(), String> + 'a;
 use crate::db::Database;
 use chrono::NaiveDateTime;
 use serde_json::{json, Value as J};
@@ -150,8 +155,8 @@ pub fn read(c: &Checkpoint, bytes: &[u8]) -> Result<Vec<Row>, String> {
 /// when it changed. Returns how many values.
 pub fn redact(
     conn: &mut crate::Conn,
-    get: &mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, String>,
-    put: &mut dyn FnMut(&str, &[u8]) -> Result<(), String>,
+    get: &mut Get<'_>,
+    put: &mut Put<'_>,
 ) -> Result<usize, String> {
     let mut n = 0;
     for c in checkpoints(conn)? {
@@ -211,7 +216,7 @@ pub fn archive(
     report: &Report,
     before: NaiveDateTime,
     time: NaiveDateTime,
-    put: &mut dyn FnMut(&str, &[u8]) -> Result<(), String>,
+    put: &mut Put<'_>,
 ) -> Result<Option<Checkpoint>, String> {
     archive_with(url, model, report, before, time, None, put)
 }
@@ -224,7 +229,7 @@ pub fn archive_with(
     before: NaiveDateTime,
     time: NaiveDateTime,
     sequencer: Option<&crate::Sequencer>,
-    put: &mut dyn FnMut(&str, &[u8]) -> Result<(), String>,
+    put: &mut Put<'_>,
 ) -> Result<Option<Checkpoint>, String> {
     let mut db = Database::open(url, model, report)?;
     let at = before.format("%Y-%m-%dT%H:%M:%S").to_string();

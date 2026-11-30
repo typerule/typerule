@@ -1,0 +1,99 @@
+# Goods in: a receipt brings lots, each with the supplier's lot number, its expiry date and the
+# temperature it arrived at. A lot that arrives too warm is rejected and never enters the
+# stock. The stock is not a field: it is a reading of the ledger, by lot.
+
+from catalog import Product, Supplier, Room, Storage, max_temp
+
+enum WriteOffReason: Expired, Recalled, Damaged
+
+
+entity Receipt:
+    number: Code unique
+    supplier: Supplier
+    date: Date default today()
+    state: enum(Draft, Received) default Draft
+    lots: [Lot]
+
+    lot_count = lots.count()
+    value: Money<EUR> = lots.where(l => l.state is not Rejected).sum(l => l.value)
+    rejected = lots.count(l => l.state is Rejected)
+
+    flow state:
+        Draft -> Received   by receive
+
+    # each lot is checked at the door: accepted into the stock, or rejected
+    action receive:
+        require lot_count > 0, "A receipt needs lots"
+        for l in lots:
+            l.check_in()
+
+
+entity Lot:
+    receipt: Receipt
+    product: Product
+    code: Code                                          # the supplier's lot number
+    expiry: Date
+    qty: Qty<product.uom> where > 0                     # as received
+    cost: Price<EUR, product.uom> where > 0
+    arrival_temp: Qty<degC>                             # measured at the door
+    room: Room where r => r.storage == product.storage  # a chilled product goes to a chilled room
+    state: enum(Pending, Available, Rejected, Expired, Recalled) default Pending
+
+    unique (product, code)
+
+    supplier = receipt.supplier
+    received = receipt.date
+    temp_ok = arrival_temp <= max_temp(product.storage)
+    value: Money<EUR> = (qty * cost).round()
+    write_offs: [WriteOff]
+    on_hand: Qty<product.uom> = Stock.where(s => s.lot == self).sum(s => s.qty)
+    wasted: Qty<product.uom> = write_offs.sum(w => w.qty)
+
+    check expiry > receipt.date, "The lot is already expired when it arrives"
+    check state is not Pending or receipt.state is Draft, "A lot is added to a receipt before it is received"
+    warn expiry - receipt.date >= product.shelf_life * 0.5, "Less than half the usual shelf life left at receipt"
+
+    flow state:
+        Pending -> Available                by check_in when temp_ok
+        Pending -> Rejected                 by check_in when not temp_ok
+        Available -> Expired                by expire
+        Available | Expired -> Recalled     by recall
+
+    post to Stock when state in {Available, Expired, Recalled}:
+        add(product=product, lot=self, qty=qty, value=value)
+
+
+ledger Stock:
+    key product: Product
+    key lot: Lot
+    measure qty: Qty<product.uom>
+    measure value: Money<EUR>
+
+    # the rows of a lot are of its product: so they are in one unit, and summed by lot
+    check product == lot.product, "A row of a lot is of the lot's product"
+    check per (lot): g => g.sum(r => r.qty) >= 0, "Negative stock"
+
+
+# what leaves the stock without being sold: expired, recalled, damaged
+entity WriteOff:
+    lot: Lot
+    qty: Qty<lot.product.uom> where > 0
+    reason: WriteOffReason
+    date: Date default today()
+    note: Text?
+
+    value: Money<EUR> = (qty * lot.cost).round()
+
+    post to Stock:
+        add(product=lot.product, lot=lot, qty=-qty, value=-value)
+
+
+extend Product:
+    lots: [Lot]
+    on_hand: Qty<uom> = Stock.where(s => s.product == self).sum(s => s.qty)
+    stock_value: Money<EUR> = Stock.where(s => s.product == self).sum(s => s.value)
+    wasted_value: Money<EUR> = WriteOff.where(w => w.lot.product == self).sum(w => w.value)
+
+
+extend Supplier:
+    receipts: [Receipt]

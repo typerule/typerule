@@ -67,7 +67,7 @@ fn row_name(model: &Model, entity: &str, binder: &Binder, bound: &[String], n: &
         Binder::Param(p) => p == n,
         Binder::This => {
             IMPLICIT.contains(&n)
-                || model.entity(entity).map_or(false, |e| {
+                || model.entity(entity).is_some_and(|e| {
                     model.find_field(e, n).is_some()
                         || e.actions.iter().any(|a| a.name == n)
                         || e.methods.iter().any(|m| m.name == n)
@@ -125,7 +125,7 @@ pub fn mentions_row(
         ExprKind::Set(items) => items.iter().any(|x| m(x, bound)),
         ExprKind::When(arms) => arms
             .iter()
-            .any(|(c, v)| c.as_ref().map_or(false, |c| m(c, bound)) || m(v, bound)),
+            .any(|(c, v)| c.as_ref().is_some_and(|c| m(c, bound)) || m(v, bound)),
         ExprKind::Match { subject, arms } => {
             m(subject, bound) || arms.iter().any(|a| m(&a.body, bound))
         }
@@ -342,7 +342,7 @@ impl Bucket {
                 .format("%Y-%m-%d")
                 .to_string(),
             Bucket::Month => d.format("%Y-%m").to_string(),
-            Bucket::Quarter => format!("{}-Q{}", d.format("%Y"), (d.month() + 2) / 3),
+            Bucket::Quarter => format!("{}-Q{}", d.format("%Y"), d.month().div_ceil(3)),
             Bucket::Year => d.format("%Y").to_string(),
         }
     }
@@ -448,7 +448,8 @@ pub fn searchable(model: &Model, ent: &str) -> Vec<String> {
         .all_fields(e)
         .iter()
         .filter(|f| {
-            f.formula.is_none()
+            // how the record is shown is searched too: its column is kept by every commit
+            (f.formula.is_none() || f.label.is_some())
                 && !f.per_company
                 && !f.name.starts_with("__")
                 && text_type(f.ty.as_ref())

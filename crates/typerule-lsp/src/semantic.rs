@@ -184,7 +184,7 @@ fn classify(
         {
             if BUILTIN_TYPE_NAMES.contains(&text) {
                 (T_TYPE, T_BUILTIN)
-            } else if text.chars().next().map_or(false, char::is_lowercase) {
+            } else if text.chars().next().is_some_and(char::is_lowercase) {
                 (T_PROPERTY, 0) // `Money<order.currency>`
             } else {
                 (T_UNIT, 0) // `Money<EUR>`, `Qty<pcs>`
@@ -193,19 +193,19 @@ fn classify(
         NAME_REF => {
             let is_member = parent
                 .prev_sibling_or_token()
-                .map_or(false, |p| matches!(p.kind(), DOT | QUESTION_DOT));
-            let called = grand.as_ref().map_or(false, |g| g.kind() == CALL_EXPR)
+                .is_some_and(|p| matches!(p.kind(), DOT | QUESTION_DOT));
+            let called = grand.as_ref().is_some_and(|g| g.kind() == CALL_EXPR)
                 && (is_member
                     && grand
                         .as_ref()
                         .and_then(|g| g.parent())
-                        .map_or(false, |p| p.kind() == CALL_EXPR)
+                        .is_some_and(|p| p.kind() == CALL_EXPR)
                     || !is_member);
             let callee = if is_member {
                 grand
                     .as_ref()
                     .and_then(|g| g.parent())
-                    .map_or(false, |p| p.kind() == CALL_EXPR)
+                    .is_some_and(|p| p.kind() == CALL_EXPR)
             } else {
                 called
             };

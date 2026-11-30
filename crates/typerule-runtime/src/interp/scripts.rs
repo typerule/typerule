@@ -150,7 +150,7 @@ impl<'m> Interp<'m> {
                             }
                             if r.fields
                                 .get(&format!("{}#provisional", p[1]))
-                                .map_or(false, |v| !v.is_none())
+                                .is_some_and(|v| !v.is_none())
                             {
                                 prov += 1;
                             }
@@ -453,7 +453,7 @@ impl<'m> Interp<'m> {
                     if self
                         .store
                         .read(id, &k, None)
-                        .map_or(false, |v| v.to_string() == cell)
+                        .is_some_and(|v| v.to_string() == cell)
                     {
                         return Ok(V::Ref {
                             ent: Rc::from(target.as_str()),
@@ -611,7 +611,7 @@ impl<'m> Interp<'m> {
         let ids = self.ids(ent, None);
         ids.into_iter()
             .filter(|id| {
-                self.store.records.get(id).map_or(false, |r| {
+                self.store.records.get(id).is_some_and(|r| {
                     r.created_tx == tx || r.history.iter().any(|(t, _, _)| *t == tx)
                 })
             })
@@ -635,7 +635,7 @@ impl<'m> Interp<'m> {
                     continue;
                 };
                 if let Some((reason, until)) = provisional_marker(v) {
-                    if until.map_or(false, |u| u < today) {
+                    if until.is_some_and(|u| u < today) {
                         return fail(format!("{}#{}.{field} is provisional ({reason}) and expired on {}: give it a real value", r.ent, r.id, until.unwrap()));
                     }
                 }

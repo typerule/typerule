@@ -249,6 +249,12 @@ A bound filter becomes a condition of the queries (`Order.where(…)` in the for
 of `/v1/query`) that is the same whatever the values: it is checked once and translated to
 SQL with the rest of the query.
 
+A binding is checked with the code: the path holds values of the kind the filter chooses
+(`` `customer` is `Customer`: `@region` chooses `Region`, so it cannot filter it ``), a date
+range filters a date. A view's own `where` is the same for every value of the filters (its rows
+are queried by it): a filter or a selection reaches the rows through a binding, and `@region` in
+a `where` is refused with the binding to write instead.
+
 ### The selected record
 
 A **View** may publish the record selected in it (click a row or a card; click again to

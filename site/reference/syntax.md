@@ -113,6 +113,7 @@ and is an ordinary name elsewhere. This keeps common words available as field na
 | `by`, `unless` | in a flow transition |
 | `enters`, `becomes`, `created`, `changes`, `converges`, `delivered`, `failed`, `expired`, `skipped`, `rejected` | in a reaction |
 | `require`, `fail`, `emit`, `use`, `clock`, `expect`, `expect_error`, `expect_compile_error` | at the start of a statement |
+| `break`, `continue` | alone on the line of a statement, in a `for` loop |
 | `rename`, `convert`, `backfill`, `verify` | in a migration |
 | `read`, `create`, `edit`, `run`, `all`, `hide`, `show`, `history` | in a permission rule |
 | `extends` | in a fixture |

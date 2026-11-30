@@ -113,6 +113,9 @@ pub fn verify_with(
     Ok((problems, records))
 }
 
+/// Reads a row: (its key for the next page, its transaction, the entry).
+type ReadRow = fn(&[Option<String>]) -> (i64, i64, String);
+
 /// Entries of the commits read in order: (transaction, the entry as the hash has it).
 struct Stream {
     sql: &'static str,
@@ -120,7 +123,7 @@ struct Stream {
     buf: VecDeque<(i64, String)>,
     done: bool,
     /// a row read: (its key for the next page, its transaction, the entry)
-    row: fn(&[Option<String>]) -> (i64, i64, String),
+    row: ReadRow,
 }
 
 impl Stream {

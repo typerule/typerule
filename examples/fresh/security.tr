@@ -1,0 +1,45 @@
+# Who does what. Costs and margins are for the buyers and the managers, not for the sales desk.
+
+from catalog import Product, Supplier, Customer, Room
+from lots import Receipt, Lot, WriteOff
+from orders import Order, OrderLine, Pick
+from recalls import Recall, RecallNotice
+
+
+role Admin:
+    all *
+
+
+role Buyer:
+    read Product, Supplier, Room, Customer, Order, WriteOff, Recall
+    read, create, edit Receipt, Lot
+    run Receipt.receive
+    edit Product.price
+
+
+role Sales:
+    read Product, Customer, Lot, Room
+    read, create, edit Order
+    run Order.confirm, Order.cancel, Order.allocate
+    hide Lot.cost, Lot.value, Order.cost, Order.margin, OrderLine.cost, Pick.value, Product.stock_value
+
+
+role Warehouse:
+    read Product, Supplier, Customer, Room, Receipt, Lot, Order
+    run Receipt.receive, Order.ship
+    edit Lot.room                                   # a lot moved to another room
+    read, create WriteOff                           # damaged goods
+    hide Lot.cost, Order.cost, Order.margin, OrderLine.cost, Pick.value
+
+
+role Quality:
+    read *
+    read history *
+    create Recall
+    edit RecallNotice.acknowledged
+    run Recall.close
+    read, create WriteOff
+
+
+# whoever opens a recall does not close it
+deny run Recall.close where r => r.created_by == me

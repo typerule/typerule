@@ -51,13 +51,50 @@ pub fn cell(interp: &mut Interp, v: &V) -> J {
                 .collect::<Vec<_>>());
         }
     }
+    // records inside the value (an address, the ingredients of a recipe): the name of each
+    // record they point to, for the client to show them by name
+    if matches!(v, V::Rec { .. } | V::List(_) | V::Set(_)) {
+        let mut found = Vec::new();
+        refs_in_records(v, false, &mut found);
+        if !found.is_empty() {
+            c["refs"] = J::Array(
+                found
+                    .into_iter()
+                    .take(500)
+                    .map(|r| {
+                        let name = interp.display(&r);
+                        match r {
+                            V::Ref { ent, id } => {
+                                json!({ "ent": ent.to_string(), "ref": id, "name": name })
+                            }
+                            _ => J::Null,
+                        }
+                    })
+                    .collect(),
+            );
+        }
+    }
     c
+}
+
+/// The references inside the value records of `v` (`inside`: `v` is already in one).
+fn refs_in_records(v: &V, inside: bool, out: &mut Vec<V>) {
+    match v {
+        V::Ref { .. } if inside && !out.contains(v) => out.push(v.clone()),
+        V::Rec { fields, .. } => fields
+            .iter()
+            .for_each(|(_, x)| refs_in_records(x, true, out)),
+        V::List(items) | V::Set(items) => {
+            items.iter().for_each(|x| refs_in_records(x, inside, out))
+        }
+        _ => {}
+    }
 }
 
 /// How the client should show and edit a field.
 pub fn kind(t: &T) -> J {
     match t {
-        T::Opt(i) => kind(i),
+        T::Opt(i) | T::Refined { of: i, .. } => kind(i),
         T::Bool => json!({ "kind": "bool" }),
         T::Num(Num::Int) => json!({ "kind": "int" }),
         T::Num(Num::Percent) => json!({ "kind": "percent" }),
@@ -142,7 +179,7 @@ pub fn literal(interp: &mut Interp, text: &str) -> Result<V, String> {
         !s.is_empty()
             && s.len() <= 12
             && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            && s.chars().next().map_or(false, |c| c.is_ascii_alphabetic())
+            && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
     };
     if let Some((n, unit)) = t.split_once(' ') {
         let (n, unit) = (n.trim(), unit.trim());
@@ -349,7 +386,7 @@ pub fn decode(
     }
     if model
         .entity(&name)
-        .map_or(false, |e| e.kind == EntityKind::Record)
+        .is_some_and(|e| e.kind == EntityKind::Record)
     {
         let o = j.as_object().ok_or_else(|| format!("expected a {name}"))?;
         let args = decode_fields(interp, model, &name, o, created)?;
@@ -423,7 +460,7 @@ fn reference(interp: &mut Interp, ent: &str, id: u64) -> Result<V, String> {
         || interp
             .m
             .entity(&actual)
-            .map_or(false, |e| interp.m.implements(e, ent));
+            .is_some_and(|e| interp.m.implements(e, ent));
     if !ok {
         return err(format!("#{id} is a {actual}, not a {ent}"));
     }
@@ -462,6 +499,9 @@ pub fn describe(f: typerule_runtime::Flow) -> String {
     match f {
         typerule_runtime::Flow::Fail(m) | typerule_runtime::Flow::Denied(m) => m,
         typerule_runtime::Flow::Return(_) => "unexpected return".into(),
+        typerule_runtime::Flow::Break | typerule_runtime::Flow::Continue => {
+            "`break` or `continue` outside a loop".into()
+        }
         typerule_runtime::Flow::Conflict(c) => format!(
             "changed by others: {}",
             c.iter()

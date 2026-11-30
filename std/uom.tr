@@ -1,17 +1,23 @@
-# Units of measure. Qty<U>.to(V) converts through `factor` and fails across categories.
+# Units of measure. Qty<U>.to(V) converts between units of one category, exactly: 60 s are
+# 1 min, 16 oz are 1 lb. More units come with `[project] units = [...]` in typerule.toml
+# (std/units/: customary, us, imperial, engineering).
 
 entity UomCategory:
     name: Text unique
     uoms: [Uom]
-    reference = uoms.single(u => u.factor == 1)
-    check uoms.count(u => u.factor == 1) == 1, f"Category {name} needs exactly one reference unit"
+    reference = uoms.single(u => u.factor == 1 and u.divisor == 1 and u.offset == 0)
+    check uoms.count(u => u.factor == 1 and u.divisor == 1 and u.offset == 0) == 1, f"Category {name} needs exactly one reference unit"
 
 
 entity Uom:
     code: Code unique
     name: Text
     category: UomCategory
-    factor: Decimal where > 0                       # 1 unit = factor reference units
+    # 1 unit = factor / divisor reference units: exact fractions, never rounded decimals
+    factor: Decimal where > 0
+    divisor: Decimal where > 0 default 1
+    # a scale that does not start at zero (temperatures): (x + offset) × factor / divisor
+    offset: Decimal default 0
     precision: Decimal default 0.001                # rounding of quantities in this unit
 
 
@@ -20,15 +26,41 @@ seed:
     let weight = UomCategory(name="Weight")
     let volume = UomCategory(name="Volume")
     let length = UomCategory(name="Length")
+    let area = UomCategory(name="Area")
     let time = UomCategory(name="Time")
+    let temperature = UomCategory(name="Temperature")
+    let speed = UomCategory(name="Speed")
 
     Uom(code="pcs", name="Pieces", category=units, factor=1, precision=1)
+
     Uom(code="kg", name="Kilograms", category=weight, factor=1)
     Uom(code="g", name="Grams", category=weight, factor=0.001)
+    Uom(code="mg", name="Milligrams", category=weight, factor=0.000001)
     Uom(code="t", name="Tonnes", category=weight, factor=1000)
+
     Uom(code="l", name="Litres", category=volume, factor=1)
     Uom(code="ml", name="Millilitres", category=volume, factor=0.001)
+    Uom(code="cl", name="Centilitres", category=volume, factor=0.01)
+    Uom(code="m3", name="Cubic metres", category=volume, factor=1000)
+
     Uom(code="m", name="Metres", category=length, factor=1)
+    Uom(code="km", name="Kilometres", category=length, factor=1000)
     Uom(code="cm", name="Centimetres", category=length, factor=0.01)
-    Uom(code="h", name="Hours", category=time, factor=1)
-    Uom(code="min", name="Minutes", category=time, factor=1/60)
+    Uom(code="mm", name="Millimetres", category=length, factor=0.001)
+
+    Uom(code="m2", name="Square metres", category=area, factor=1)
+    Uom(code="km2", name="Square kilometres", category=area, factor=1000000)
+    Uom(code="cm2", name="Square centimetres", category=area, factor=0.0001)
+    Uom(code="ha", name="Hectares", category=area, factor=10000)
+
+    Uom(code="s", name="Seconds", category=time, factor=1)
+    Uom(code="ms", name="Milliseconds", category=time, factor=0.001)
+    Uom(code="min", name="Minutes", category=time, factor=60)
+    Uom(code="h", name="Hours", category=time, factor=3600)
+    Uom(code="d", name="Days", category=time, factor=86400)
+
+    Uom(code="K", name="Kelvin", category=temperature, factor=1)
+    Uom(code="degC", name="Degrees Celsius", category=temperature, factor=1, offset=273.15)
+
+    Uom(code="m_s", name="Metres per second", category=speed, factor=1)
+    Uom(code="km_h", name="Kilometres per hour", category=speed, factor=1000, divisor=3600)

@@ -1,0 +1,60 @@
+# Expiry and recalls: the two ways a lot leaves the shelves before it is sold.
+#
+# A lot expires by itself, the day after its expiry date: no job to schedule, the server sweeps
+# when the time comes. A recall (the supplier's, or the authority's) blocks the lot at once and
+# traces it one step back (the supplier) and one step forward (every customer it was shipped to).
+
+from catalog import Customer, Supplier
+from lots import Lot, WriteOffReason
+from orders import Order, Pick
+
+
+event RecallNotified(customer: Customer, lot: Lot, reason: Text)
+
+
+on Lot becomes state is Available and today() > expiry as l converges:
+    l.expire()
+
+on Lot enters Expired as l:
+    l.withdraw(Expired)
+
+on Lot enters Recalled as l:
+    l.withdraw(Recalled)
+
+
+entity Recall:
+    lot: Lot unique
+    reason: Text
+    opened: Date default today()
+    state: enum(Open, Closed) default Open
+    notices: [RecallNotice]
+
+    supplier = lot.supplier                                 # one step back
+    customer_count = notices.count()
+    shipped: Qty<lot.product.uom> = notices.sum(n => n.qty) # what is out there
+    pending = notices.count(n => not n.acknowledged)
+
+    flow state:
+        Open -> Closed      by close unless pending > 0
+
+
+# one customer who received the lot, until they confirm it is off their shelves
+entity RecallNotice:
+    recall: Recall parent
+    customer: Customer
+    qty: Qty<recall.lot.product.uom>
+    orders: Text                                            # the numbers of the orders that took it
+    acknowledged: Bool default false
+
+    unique (recall, customer)
+
+
+on Recall created as r:
+    r.lot.recall()
+    # one step forward: every customer the lot was shipped to
+    let shipped = r.lot.picks.where(p => not p.withdrawn and p.line.order.state is Shipped)
+    for c in shipped.map(p => p.line.order.customer).distinct():
+        let theirs = shipped.where(p => p.line.order.customer == c)
+        RecallNotice(recall=r, customer=c, qty=theirs.sum(p => p.qty),
+                     orders=theirs.map(p => p.line.order.number).distinct().join(", "))
+        emit RecallNotified(customer=c, lot=r.lot, reason=r.reason)

@@ -1,0 +1,45 @@
+# How the records of the wholesaler are shown in the record pane, beside the grid: an order.
+record of Order:
+    top: confirm, ship
+    bottom: cancel
+    lists: lines
+    alert warning when short_lines > 0: "{short_lines} lines are not fully picked: pick again or change their quantities"
+    alert info when state is Draft and delivery <= today() + 1 day: "Delivered tomorrow: confirm it today to pick its lots"
+    section "Order": number, customer, delivery, state
+    section "Totals": total, cost, margin
+    section "Shelf life": accepts_from
+    summary "By product": lines.group_by(l => l.product)
+        .map(g => (product: g.key, lines: g.items.count(), amount: g.items.sum(l => l.amount)))
+    list lines:
+        fields: product, qty, price, amount, allocated, short
+        sum: qty, amount
+        open: "Picking"
+    action cancel:
+        confirm: "Cancel this order? Its picks free the stock."
+
+record "Warehouse" of Order:
+    description: "What the warehouse needs to pick and ship an order: no costs, no margins."
+    for: Warehouse
+    top: ship
+    hide: cost, margin
+    alert warning when short_lines > 0: "{short_lines} lines to complete before shipping"
+    section "To ship": number, customer, delivery, accepts_from, state
+    list lines:
+        fields: product, qty, allocated, short
+        open: "Picking"
+
+record "Picking" of OrderLine:
+    section "Line": product, qty, allocated, short
+    list picks:
+        fields: lot, qty, withdrawn
+        sum: qty
+
+record of Lot:
+    alert danger when state is Recalled: "Recalled: take it off the shelves"
+    alert warning when state is Available and expiry <= today() + 2 days: "Expires on {expiry}: offer it to the outlet first"
+    section "Lot": code, product, supplier, receipt, expiry, room, state
+    section "Stock": qty, on_hand, reserved, available, wasted
+    section "Cost": cost, value
+    list picks:
+        fields: line, qty, withdrawn
+        sort: qty desc

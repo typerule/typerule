@@ -191,6 +191,7 @@ changes, and in multi-line formulas (only `let` there).
 | `if cond:` … `else:` … | conditional; for more branches, nest an `if` inside the `else:` block |
 | `if let v = optional:` … `else:` … | runs the block with `v` when the value is not `none` |
 | `for x in coll:` | loop; `for a, b in pairs:` takes tuples apart; over a value that is not a collection (`none` included) it fails: `` for: `items` is none, not a collection `` |
+| `break` · `continue` | ends the innermost `for` loop, or goes on with its next element; only inside a `for` (`` `break` is only used inside a `for` loop ``) |
 | `return expr` | returns from a function or an action; a function with a return type must return on every path (`` `f` does not return a value on every path ``) |
 | `require cond, "message"` | fails with the message when `cond` is false; without a message: `requirement failed: <cond>` |
 | `fail expr` | fails with the text of the value; `fail` is also an expression: `x ?? fail "missing"` |
@@ -216,6 +217,29 @@ above: it is the `else` of an `a if c else b` written on two lines.
 
 A `let` variable can be assigned again, also from inside a `for` or `if` block: the
 assignment changes the variable declared outside it. `x += v` and `x -= v` add and subtract.
+
+```typerule
+entity Lot:
+    code: Code
+    qty: Qty<kg>
+    expiry: Date
+
+# first expired, first out: what is missing is taken from the lots that expire first
+fn pick(lots: [Lot], wanted: Qty<kg>) -> [Lot]:
+    let missing = wanted
+    let taken: [Lot] = []
+    for lot in lots.sort_by(l => l.expiry):
+        if lot.qty == 0 kg:
+            continue
+        taken = taken + [lot]
+        missing = missing - min(missing, lot.qty)
+        if missing == 0 kg:
+            break
+    return taken
+```
+
+`break` and `continue` belong to the loop they are written in: in a `for` over the records of
+an entity (`for o in Order.where(…)`, read page by page), `break` also stops reading pages.
 
 ```typerule
 fn total(xs: [Int]) -> Int:
@@ -247,6 +271,7 @@ entity implementing a trait).
 | `.first(n)` · `.last(n)` | a list of the first or last `n` elements | `n` a whole number; over an entity (after `where` and `sort_by`) one page of SQL |
 | `.contains(x)` | `x` is an element | the same equality as `in`: `[1 kg].contains(1000 g)` is true |
 | `.distinct()` | the elements without duplicates, in order | a list |
+| `.join(sep)` | the texts one after the other, `sep` between them: `lines.map(l => l.order.number).distinct().join(", ")` | texts only (`.map(x => f"{x}")` first for other values), none of them `none`; `""` for an empty collection |
 | `.sort_by(x => key)` | the elements in ascending order of `key` | stable; a tuple key sorts by several keys; negate a number for descending order |
 | `.last_by(x => key)` | the element with the greatest `key`, or `none` | |
 | `.max(x => v)` · `.min(x => v)` · `.max()` · `.min()` | the greatest or smallest **value** `v`, or `none` | returns the value, not the element; `none` values are skipped |
@@ -393,9 +418,10 @@ tree = {self} + self.closure(l => l.children)
 
 | Function | Result | Notes |
 |---|---|---|
-| `today()` | the current `Date` | not allowed in a formula |
-| `now()` | the current `DateTime` | not allowed in a formula |
-| `convert(x, to=C, on=d)` · `convert(x, to=C, rate=r)` | `x` (`Money` or `Price`) in currency `C`, `Exact` | in a formula, `on=` or `rate=` is required |
+| `today()` | the current `Date` | not allowed in a formula; allowed in a view's `where` and columns, a KPI, a cell |
+| `now()` | the current `DateTime` | not allowed in a formula; allowed where `today()` is |
+| `min(a, b, …)` · `max(a, b, …)` | the smallest or the greatest of two values or more | compared as `<=` compares them: quantities of one kind in any of their units (`min(1 kg, 500 g)` is `500 g`), amounts of one currency, dates; none of them may be `none` (`` `min` compares values: this one may be none ``). Of a collection: `xs.min()` |
+| `convert(x, to=C)` · `convert(x, to=C, on=d)` · `convert(x, to=C, rate=r)` | `x` (`Money` or `Price`) in currency `C`, `Exact` | without `on=` or `rate=`, at the latest rate recorded |
 | `exchange_rate(src, dst, on)` | `Decimal` | from the standard library ([Types](/reference/types#conversions)) |
 | `next_number(company, code, on=today())` | the next number of a sequence, as `Code` | see below |
 | `Qty(value, unit)` | a quantity | when the unit is known only at run time: `Qty(1, product.uom)` |

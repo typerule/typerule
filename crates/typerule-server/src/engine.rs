@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value as J};
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -275,6 +275,41 @@ pub struct Reply {
 }
 
 /// The answer of `POST /v1/tx` that committed `tx`: the same when the request is replayed.
+/// The conflicts that touch what a transaction writes: of a record it updates, the changes of
+/// the fields it writes (`Order#12.delivery`); of a record it acts on (`None`), every change.
+fn same_fields(conflicts: Vec<J>, written: &HashMap<u64, Option<HashSet<String>>>) -> Vec<J> {
+    conflicts
+        .into_iter()
+        .filter_map(|mut c| {
+            let what: Vec<J> = c["what"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter(|w| {
+                            let Some(w) = w.as_str() else { return true };
+                            let Some((rec, field)) = w.split_once('.') else {
+                                return true;
+                            };
+                            let id = rec.rsplit('#').next().and_then(|i| i.parse::<u64>().ok()); // fallback: a `what` without an id is kept, as a conflict
+                            let name = field.split(['@', '#']).next().unwrap_or(field);
+                            match id.and_then(|i| written.get(&i)) {
+                                Some(Some(fields)) => fields.contains(name),
+                                _ => true,
+                            }
+                        })
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default(); // fallback: a conflict without `what` touches nothing written
+            if what.is_empty() {
+                return None;
+            }
+            c["what"] = J::Array(what);
+            Some(c)
+        })
+        .collect()
+}
+
 fn tx_answer(tx: u64, created: J) -> J {
     json!({ "tx": tx, "base": tx, "created": created })
 }
@@ -361,6 +396,8 @@ pub enum Req {
         q: String,
         limit: usize,
         after: Option<String>,
+        /// a way the entity is shown (`shown as short:`)
+        shown: Option<String>,
     },
     Tx {
         body: J,
@@ -524,16 +561,7 @@ pub enum Job {
     /// the model has any `outbound` at all
     Deliveries {
         limit: usize,
-        reply: oneshot::Sender<
-            Result<
-                (
-                    Vec<crate::deliver::Plan>,
-                    Option<chrono::NaiveDateTime>,
-                    bool,
-                ),
-                String,
-            >,
-        >,
+        reply: oneshot::Sender<Result<Due, String>>,
     },
     /// a message sent to `/in/<connection><path>`: checked and kept in the inbox
     /// (`crate::inbound`); the answer for the sender
@@ -667,6 +695,8 @@ pub fn now() -> chrono::NaiveDateTime {
 pub struct Engine {
     root: PathBuf,
     files: Vec<(PathBuf, String)>,
+    /// the record views of the interface files (`record of Order:`), as JSON definitions
+    records: Vec<J>,
     checked: Rc<Checked>,
     /// the values of typerule.toml's variables here (`Outside::env`): every model it checks gets them
     env: std::collections::BTreeMap<String, String>,
@@ -741,6 +771,25 @@ pub struct Engine {
 }
 
 type Fail = (u16, String);
+
+/// The deliveries due (`Job::Deliveries`): the plans, when the next pending one is due after
+/// them, and whether the model has any `outbound`.
+type Due = (
+    Vec<crate::deliver::Plan>,
+    Option<chrono::NaiveDateTime>,
+    bool,
+);
+
+/// The record views of a project's interface files (`record of Order:`): the client gets them
+/// with the model. A file that does not convert gives none (the checker says why).
+fn record_views(project: &Project) -> Vec<J> {
+    project
+        .interface_files()
+        .filter_map(|f| typerule_tri::to_json(&f.text).ok()) // fallback: a file that does not convert gives none: the checker reports it
+        .flatten()
+        .filter(|d| d["kind"] == json!("record"))
+        .collect()
+}
 
 /// The interface files of a project, as `typerule dev` compares them.
 fn interface_texts(project: &Project) -> Vec<(PathBuf, String)> {
@@ -847,6 +896,7 @@ impl Engine {
             env: cfg.outside.env.clone(),
             root: cfg.root.clone(),
             files,
+            records: record_views(&project),
             checked: Rc::new(checked),
             url: cfg.url.clone(),
             schema,
@@ -1001,17 +1051,7 @@ impl Engine {
 
     /// The plans of up to `limit` due events with an `outbound`, and when the next pending one
     /// is due (`crate::deliver`).
-    fn deliveries(
-        &mut self,
-        limit: usize,
-    ) -> Result<
-        (
-            Vec<crate::deliver::Plan>,
-            Option<chrono::NaiveDateTime>,
-            bool,
-        ),
-        String,
-    > {
+    fn deliveries(&mut self, limit: usize) -> Result<Due, String> {
         let checked = self.checked.clone();
         let Some(model) = checked.model.as_ref() else {
             return Ok((Vec::new(), None, false));
@@ -3396,7 +3436,8 @@ impl Engine {
                 q,
                 limit,
                 after,
-            } => self.search(&who, &entity, &q, limit, after.as_deref()),
+                shown,
+            } => self.search(&who, &entity, &q, limit, after.as_deref(), shown),
             Req::Tx { body, key } => self.tx(&who, &body, &key),
             Req::DevFiles => self.dev_files(&who),
             Req::DevRead { path } => self.dev_read(&who, &path),
@@ -3539,7 +3580,7 @@ impl Engine {
             auto || i
                 .store
                 .read(*id, "login", None)
-                .map_or(false, |v| v.to_string() == login)
+                .is_some_and(|v| v.to_string() == login)
         }) else {
             return error(401, "unknown user");
         };
@@ -3845,9 +3886,11 @@ impl Engine {
         let entities = typerule_api::model_json(&mut i, model, &checked.report, &|s| {
             modules.get(&s.file).cloned().unwrap_or_default()
         });
+        // the record views of the interface files (`record of Order:`): how the record pane
+        // shows the records; a file that does not convert gives none (the checker says why)
         Ok(reply(
             200,
-            json!({ "entities": entities, "base": i.store.base }),
+            json!({ "entities": entities, "base": i.store.base, "records": self.records }),
         ))
     }
 
@@ -3918,7 +3961,7 @@ impl Engine {
             .as_ref()
             .unwrap()
             .entity(&entity)
-            .map_or(true, |e| e.kind != EntityKind::Entity || e.temporary)
+            .is_none_or(|e| e.kind != EntityKind::Entity || e.temporary)
         {
             return Err((404, format!("unknown entity `{entity}`")));
         }
@@ -4245,10 +4288,15 @@ impl Engine {
         q: &str,
         limit: usize,
         after: Option<&str>,
+        shown: Option<String>,
     ) -> Result<Reply, Fail> {
         let checked = self.checked.clone();
         let model = checked.model.as_ref().unwrap();
         let mut i = self.interp(model, Some(who), None)?;
+        if let Some(v) = &shown {
+            typerule_api::check_shown(model, entity, v)?;
+        }
+        i.shown_variant = shown;
         Ok(reply(
             200,
             typerule_api::search_rows(&mut i, model, entity, q, limit, after)?,
@@ -4299,7 +4347,7 @@ impl Engine {
             )
             .map_err(|e| (500, e))?;
         // a page (newest first): one more row says whether there are older entries
-        let more = limit.map_or(false, |n| rows.len() > n.clamp(1, 500));
+        let more = limit.is_some_and(|n| rows.len() > n.clamp(1, 500));
         let mut rows = rows;
         if more {
             rows.pop();
@@ -4332,8 +4380,10 @@ impl Engine {
             let v = typerule_store::codec::from_json(
                 &serde_json::from_str(r[2].as_deref().unwrap_or("null")).unwrap_or(J::Null),
             );
-            let user = match r[4].as_deref().and_then(|u| u.parse::<u64>().ok()) {
-                Some(u) => Some(
+            let user = r[4]
+                .as_deref()
+                .and_then(|u| u.parse::<u64>().ok())
+                .map(|u| {
                     logins
                         .entry(u)
                         .or_insert_with(|| {
@@ -4342,10 +4392,8 @@ impl Engine {
                                 .map(|v| v.to_string())
                                 .unwrap_or_default()
                         })
-                        .clone(),
-                ),
-                None => None,
-            };
+                        .clone()
+                });
             let mut entry = json!({ "tx": tx, "at": r[3], "user": user, "cause": r[5], "field": field, "value": cell(&mut i, &v) });
             if out.len() < archived_count {
                 entry["archived"] = json!(true);
@@ -4495,6 +4543,29 @@ impl Engine {
             .filter(|o| o["op"] != json!("create"))
             .filter_map(|o| o["id"].as_u64())
             .collect();
+        // `"conflicts": "fields"`: an update conflicts only with changes of the fields it
+        // writes (what others changed in the other fields is kept, the update goes on top of
+        // it); an action, a removal or a deletion decides on the whole record
+        let by_field = body["conflicts"] == json!("fields");
+        let mut written: HashMap<u64, Option<HashSet<String>>> = HashMap::new();
+        for o in ops.iter().filter(|o| o["op"] != json!("create")) {
+            let Some(id) = o["id"].as_u64() else { continue };
+            let fields = (by_field && o["op"] == json!("update"))
+                .then(|| {
+                    o["values"]
+                        .as_object()
+                        .map(|v| v.keys().cloned().collect::<HashSet<_>>())
+                })
+                .flatten();
+            match (written.get_mut(&id), fields) {
+                (Some(Some(have)), Some(f)) => have.extend(f),
+                (Some(slot), None) => *slot = None,
+                (Some(None), Some(_)) => {}
+                (None, f) => {
+                    written.insert(id, f);
+                }
+            }
+        }
         // a commit of another engine may land while this one runs: then it runs again on it
         let mut attempt = 0;
         loop {
@@ -4504,6 +4575,11 @@ impl Engine {
             // it read (the records it changes among them), and it runs again, checked again
             if let Some(b) = base {
                 let conflicts = self.changed_since(model, &targets, b)?;
+                let conflicts = if by_field {
+                    same_fields(conflicts, &written)
+                } else {
+                    conflicts
+                };
                 if !conflicts.is_empty() {
                     // changed by the same request, sent before and committed meanwhile (by
                     // another engine): its answer, not a conflict
@@ -4623,7 +4699,7 @@ impl Engine {
             let computed = model
                 .entity(&ent)
                 .and_then(|e| model.find_field(e, name))
-                .map_or(false, |f| f.formula.is_some());
+                .is_some_and(|f| f.formula.is_some());
             if computed {
                 continue;
             }

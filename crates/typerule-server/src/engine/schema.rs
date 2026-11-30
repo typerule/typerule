@@ -242,7 +242,7 @@ impl Engine {
                         "type": ty,
                         "kind": field_kind(f),
                         "target": target.as_ref().map(|t| &t.0),
-                        "many": target.as_ref().map_or(false, |t| t.1),
+                        "many": target.as_ref().is_some_and(|t| t.1),
                         "optional": ty.ends_with('?'),
                         "unique": f.unique,
                         "parent": f.parent,

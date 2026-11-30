@@ -233,7 +233,7 @@ fn closest<'a>(name: &str, options: impl Iterator<Item = &'a str>) -> Option<Str
             && (o.contains(name) || name.contains(o))
             && o.len().min(name.len()) >= 3;
         let d = if contains { d.min(2) } else { d };
-        if d <= 2.max(name.len() / 3) && best.map_or(true, |b| d < b.0) {
+        if d <= 2.max(name.len() / 3) && best.is_none_or(|b| d < b.0) {
             best = Some((d, o));
         }
     }
@@ -657,17 +657,17 @@ fn app_params(
     out
 }
 
-/// The generated script of an interface file, and what it found.
-fn generate(
-    model: &Model,
-    file: &File,
-    src: &str,
-) -> (
+/// The generated script of an interface file, and what it found: the script, its diagnostics,
+/// the references to resolve once the project is analysed, the app's parameters (name, type).
+type Generated = (
     Gen,
     Vec<Diag>,
     Vec<(Span, Pending)>,
     Vec<(String, Option<String>)>,
-) {
+);
+
+/// The generated script of an interface file, and what it found.
+fn generate(model: &Model, file: &File, src: &str) -> Generated {
     let mut out = Gen::default();
     let mut diags = Vec::new();
     let mut refs = Vec::new();
@@ -829,6 +829,36 @@ fn generate(
                 refs.extend(ctx.refs);
                 counter = ctx.counter;
             }
+            Item::Record(r) => {
+                let mut ctx = Ctx {
+                    model,
+                    src,
+                    diags: Vec::new(),
+                    refs: Vec::new(),
+                    params: Vec::new(),
+                    known: HashSet::new(),
+                    params_text: String::new(),
+                    unknown: Vec::new(),
+                    sheets: HashSet::new(),
+                    ranges: HashSet::new(),
+                    filters: HashSet::new(),
+                    counter,
+                };
+                let mut g = Gen::default();
+                if ctx.entity(&r.entity.text, r.entity.span) {
+                    record_view(&mut ctx, r, &mut g);
+                }
+                for (name, span) in std::mem::take(&mut ctx.unknown) {
+                    ctx.err(
+                        format!("`@{name}`: a record view has no filters or selections (it is about its record)"),
+                        span,
+                    );
+                }
+                out.append(g);
+                diags.extend(ctx.diags);
+                refs.extend(ctx.refs);
+                counter = ctx.counter;
+            }
         }
     }
     (out, diags, refs, all_params)
@@ -969,7 +999,9 @@ fn component(ctx: &mut Ctx, c: &Component, body: &mut Gen, extra: &mut Gen) {
                             ctx.err(format!("no filter `{}` in the app", f.text), f.span);
                         }
                         if let Some(p) = p {
-                            ctx.path(&ae.text, &p.text, p.span);
+                            if let Some(Some(t)) = ctx.path(&ae.text, &p.text, p.span) {
+                                binding_types(ctx, &f.text, &p.text, &t, p.span);
+                            }
                         }
                     }
                 }
@@ -1036,6 +1068,218 @@ fn markdown(ctx: &mut Ctx, t: &str, span: Span, body: &mut Gen) {
         }
         let expr = plain_expr(e, Span::new(file, file + e.len() as u32));
         let_expr(ctx, body, &expr);
+    }
+}
+
+/// Whether `name` is an action of `entity` or the action of one of its flow transitions.
+fn has_action(model: &Model, entity: &str, name: &str) -> bool {
+    model.entity(entity).is_some_and(|e| {
+        e.actions.iter().any(|a| a.name == name)
+            || e.flows
+                .iter()
+                .any(|f| f.transitions.iter().any(|t| t.by.as_deref() == Some(name)))
+    })
+}
+
+fn action_names(model: &Model, entity: &str) -> Vec<String> {
+    model.entity(entity).map_or(Vec::new(), |e| {
+        e.actions
+            .iter()
+            .map(|a| a.name.clone())
+            .chain(
+                e.flows
+                    .iter()
+                    .flat_map(|f| f.transitions.iter().filter_map(|t| t.by.clone())),
+            )
+            .collect()
+    })
+}
+
+/// The actions a record view names: each an action of its entity.
+fn actions_of(ctx: &mut Ctx, entity: &str, list: &[Name]) {
+    for a in list {
+        if has_action(ctx.model, entity, &a.text) {
+            ctx.refs
+                .push((a.span, Pending::Member(entity.to_string(), a.text.clone())));
+        } else {
+            let names = action_names(ctx.model, entity);
+            let hint = closest(&a.text, names.iter().map(String::as_str));
+            ctx.err(
+                format!(
+                    "`{entity}` has no action `{}`{}",
+                    a.text,
+                    hint.map(|h| format!(": did you mean `{h}`?"))
+                        .unwrap_or_default() // fallback: no suggestion
+                ),
+                a.span,
+            );
+        }
+    }
+}
+
+/// A field of lines of `entity` (`lines` of an order): the entity of its lines.
+fn lines_entity(ctx: &mut Ctx, entity: &str, field: &Name) -> Option<String> {
+    let e = ctx.model.entity(entity)?;
+    let Some(f) = ctx.model.find_field(e, &field.text) else {
+        ctx.path(entity, &field.text, field.span);
+        return None;
+    };
+    ctx.refs.push((
+        field.span,
+        Pending::Member(entity.to_string(), field.text.clone()),
+    ));
+    let of = match f.ty.as_ref() {
+        Some(Ty::List(t) | Ty::Set(t)) => named(t),
+        _ => None,
+    };
+    match of {
+        Some(of) if ctx.model.entity(&of).is_some() => Some(of),
+        _ => {
+            ctx.err(
+                format!(
+                    "`{}` is not a field of lines of {entity} (a list of records)",
+                    field.text
+                ),
+                field.span,
+            );
+            None
+        }
+    }
+}
+
+/// A record view: the names it uses (fields, lines, actions, roles) and its expressions, checked
+/// as formulas of its entity's records (computed when the record is read: they may read the
+/// clock).
+fn record_view(ctx: &mut Ctx, r: &RecordView, g: &mut Gen) {
+    let entity = r.entity.text.clone();
+    for role in &r.roles {
+        if !ctx.model.roles.iter().any(|x| x.name == role.text) {
+            let hint = closest(&role.text, ctx.model.roles.iter().map(|x| x.name.as_str()));
+            ctx.err(
+                format!(
+                    "no role `{}`{}",
+                    role.text,
+                    hint.map(|h| format!(": did you mean `{h}`?"))
+                        .unwrap_or_default() // fallback: no suggestion
+                ),
+                role.span,
+            );
+        }
+    }
+    actions_of(ctx, &entity, &r.top);
+    actions_of(ctx, &entity, &r.bottom);
+    for f in &r.hide {
+        ctx.path(&entity, &f.text, f.span);
+    }
+    for f in &r.lists {
+        lines_entity(ctx, &entity, f);
+    }
+    let mut formulas = Gen::default();
+    let typed = |ctx: &mut Ctx, formulas: &mut Gen, ty: Option<&str>, e: &Expr| {
+        let n = ctx.next();
+        formulas.put(&format!(
+            "    __tri_{n}{} = ",
+            ty.map(|t| format!(": {t}")).unwrap_or_default() // fallback: no type written
+        ));
+        ctx.expr(formulas, e);
+        formulas.put("\n");
+    };
+    for p in &r.parts {
+        match p {
+            RecordPart::Section { when, fields, .. } => {
+                for f in fields {
+                    ctx.path(&entity, &f.text, f.span);
+                }
+                if let Some(w) = when {
+                    typed(ctx, &mut formulas, Some("Bool"), w);
+                }
+            }
+            RecordPart::Alert {
+                when, text, span, ..
+            } => {
+                typed(ctx, &mut formulas, Some("Bool"), when);
+                // the text, an f-string of the record: what it interpolates is checked too
+                let n = ctx.next();
+                formulas.ctx(*span);
+                formulas.put(&format!(
+                    "    __tri_{n}: Text = f{}\n",
+                    crate::text::quote(text)
+                ));
+            }
+            RecordPart::Compute { expr, .. } | RecordPart::Summary { expr, .. } => {
+                typed(ctx, &mut formulas, None, expr)
+            }
+        }
+    }
+    for l in &r.list_opts {
+        let Some(child) = lines_entity(ctx, &entity, &l.field) else {
+            continue;
+        };
+        for f in l
+            .fields
+            .iter()
+            .chain(&l.sums)
+            .chain(l.sort.iter().map(|(f, _)| f))
+        {
+            ctx.path(&child, &f.text, f.span);
+        }
+        actions_of(ctx, &child, &l.row);
+        actions_of(ctx, &child, &l.selection);
+    }
+    for a in &r.actions {
+        actions_of(ctx, &entity, std::slice::from_ref(&a.name));
+    }
+    if !formulas.text.is_empty() {
+        g.put(&format!("extend {entity}:\n"));
+        g.append(formulas);
+    }
+}
+
+/// A filter or a selected record bound to a path of a component's entity: the path holds
+/// values of the kind the filter chooses (`apply Pick: order -> line.order`, not `-> lot`).
+/// Paths whose type depends on a record (`Qty<product.uom>`) are left to the query.
+fn binding_types(ctx: &mut Ctx, name: &str, path: &str, t: &Ty, span: Span) {
+    let param = ctx
+        .params
+        .iter()
+        .find(|p| p.0 == name)
+        .or_else(|| ctx.params.iter().find(|p| p.0 == format!("{name}_min")));
+    let Some(want) = param.and_then(|p| p.2.clone()) else {
+        return;
+    };
+    let want = want
+        .trim_end_matches('?')
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    let base = match unopt(t) {
+        Ty::Set(i) | Ty::List(i) => unopt(i),
+        t => t,
+    };
+    let have = typerule_ir::print::ty(base);
+    let ok = match want.as_str() {
+        "DateRange" => matches!(have.as_str(), "Date" | "DateTime"),
+        "Text" => true,
+        _ if want.contains('<') || have.contains('<') => true,
+        _ => {
+            let related = |a: &str, b: &str| {
+                ctx.model
+                    .entity(a)
+                    .is_some_and(|e| ctx.model.implements(e, b))
+            };
+            have == want || related(&have, &want) || related(&want, &have)
+        }
+    };
+    if !ok {
+        let what = if want == "DateRange" {
+            "a date".to_string()
+        } else {
+            format!("`{want}`")
+        };
+        ctx.err(
+            format!("`{path}` is `{have}`: `@{name}` chooses {what}, so it cannot filter it"),
+            span,
+        );
     }
 }
 
@@ -1173,12 +1417,12 @@ fn view_rows(ctx: &mut Ctx, entity: &str, lines: &[Line], extra: &mut Gen) {
                     ("sort", Value::Sort(s)) => s.iter().for_each(|(p, _)| path(ctx, p)),
                     ("group", Value::Group(g)) => g.iter().for_each(|(p, _)| path(ctx, p)),
                     ("by" | "card_title" | "sum", Value::Word(w)) => path(ctx, w),
-                    ("where", Value::Expr(e)) => formula(ctx, &mut formulas, e),
+                    ("where", Value::Expr(e)) => row_formula(ctx, entity, &mut formulas, e),
                     _ => {}
                 }
             }
             Line::Compute { expr, .. } | Line::Color { expr, .. } => {
-                formula(ctx, &mut formulas, expr)
+                row_formula(ctx, entity, &mut formulas, expr)
             }
             _ => {}
         }
@@ -1187,6 +1431,42 @@ fn view_rows(ctx: &mut Ctx, entity: &str, lines: &[Line], extra: &mut Gen) {
         extra.put(&format!("extend {entity}:\n"));
         extra.append(formulas);
     }
+}
+
+/// An expression of a view's rows. It is the same for every value of the app's filters and
+/// selections (the rows are queried by it, its shape checked once): those reach the rows
+/// through a binding, `apply Pick: order -> line.order`.
+fn row_formula(ctx: &mut Ctx, entity: &str, g: &mut Gen, e: &Expr) {
+    if let Some((name, span)) = first_param(e) {
+        ctx.err(
+            format!("a view's rows are the same for every value of `@{name}`: filter them by it with `apply {entity}: {name} -> <field path>`"),
+            span,
+        );
+        return;
+    }
+    formula(ctx, g, e)
+}
+
+/// The first `@name` an expression writes, with its place in the file.
+fn first_param(e: &Expr) -> Option<(String, Span)> {
+    let (toks, _) = typerule_syntax::lexer::tokenize(&e.text);
+    let toks: Vec<_> = toks
+        .into_iter()
+        .filter(|t| {
+            !matches!(
+                t.kind,
+                K::WHITESPACE | K::COMMENT | K::NEWLINE | K::INDENT | K::DEDENT
+            )
+        })
+        .collect();
+    let k = toks.iter().position(|t| t.kind == K::AT)?;
+    let n = toks.get(k + 1)?;
+    let name = e.text[n.range].to_string();
+    let start = e.map.get(k).map_or(e.span.start, |m| m.1);
+    Some((
+        name.clone(),
+        Span::new(start, start + 1 + name.len() as u32),
+    ))
 }
 
 fn formula(ctx: &mut Ctx, g: &mut Gen, e: &Expr) {
@@ -1429,6 +1709,44 @@ pub fn check(project: &Project, model: Option<&Model>) -> Interfaces {
             }
         }
         trees.insert(f.id, tree);
+    }
+    // `open: "Picking"` names a record view of the lines' entity, in any interface file
+    if let Some(model) = model {
+        let mut views: HashSet<(String, String)> = HashSet::new();
+        for t in trees.values() {
+            for it in &t.items {
+                if let Item::Record(r) = it {
+                    let name = r.name.clone().unwrap_or_default(); // fallback: "": the default view
+                    views.insert((r.entity.text.clone(), name));
+                }
+            }
+        }
+        for f in project.interface_files() {
+            let Some(t) = trees.get(&f.id) else { continue };
+            for it in &t.items {
+                let Item::Record(r) = it else { continue };
+                for l in &r.list_opts {
+                    let Some(open) = &l.open else { continue };
+                    let child = model
+                        .entity(&r.entity.text)
+                        .and_then(|e| model.find_field(e, &l.field.text))
+                        .and_then(|fd| match fd.ty.as_ref() {
+                            Some(Ty::List(x) | Ty::Set(x)) => named(x),
+                            _ => None,
+                        });
+                    if let Some(child) = child {
+                        if !views.contains(&(child.clone(), open.clone())) {
+                            diagnostics.push(diagnostic(
+                                f.id,
+                                &f.text,
+                                &Diag::new(format!("no record view \"{open}\" of {child} (write it: `record \"{open}\" of {child}:`)"), l.span),
+                                Severity::Error,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
     }
     let scripts: Vec<(PathBuf, String)> = gens
         .iter()

@@ -18,6 +18,34 @@ use typerule_types::Report;
 /// An answer that is not a success: (HTTP status, message).
 pub type Fail = (u16, String);
 
+/// The kind of a value record (`{kind: "record", entity, fields}`), when `k` names one.
+fn record_kind(model: &Model, report: &Report, k: &J) -> Option<J> {
+    let re = k["entity"]
+        .as_str()
+        .and_then(|n| model.entity(n))
+        .filter(|r| r.kind == EntityKind::Record)?;
+    let subs: Vec<J> = model
+        .all_fields(re)
+        .iter()
+        .filter(|sf| sf.formula.is_none())
+        .map(|sf| {
+            let mut sk = report
+                .field_types
+                .get(&(re.name.clone(), sf.name.clone()))
+                .map(kind)
+                .unwrap_or(json!({ "kind": "other" }));
+            sk["name"] = json!(sf.name);
+            sk["optional"] = json!(
+                matches!(sf.ty, Some(Ty::Optional(_)))
+                    || sf.required_when.is_some()
+                    || sf.default.is_some()
+            );
+            sk
+        })
+        .collect();
+    Some(json!({ "kind": "record", "entity": re.name, "fields": subs }))
+}
+
 /// Entities, fields, actions and flows the user of `i` may see, with what they may do.
 pub fn model_json(
     i: &mut Interp,
@@ -32,37 +60,18 @@ pub fn model_json(
         }
         let mut fields = Vec::new();
         for f in model.all_fields(e) {
-            if i.hidden(&e.name, &f.name) {
+            // how the record is shown is its name, not one of its fields
+            if i.hidden(&e.name, &f.name) || f.label.is_some() {
                 continue;
             }
             let t = report.field_types.get(&(e.name.clone(), f.name.clone()));
             let mut k = t.map(kind).unwrap_or(json!({ "kind": "other" }));
-            // a value record (an address): edited as a small form of its fields
-            if let Some(re) = k["entity"]
-                .as_str()
-                .and_then(|n| model.entity(n))
-                .filter(|r| r.kind == EntityKind::Record)
-            {
-                let subs: Vec<J> = model
-                    .all_fields(re)
-                    .iter()
-                    .filter(|sf| sf.formula.is_none())
-                    .map(|sf| {
-                        let mut sk = report
-                            .field_types
-                            .get(&(re.name.clone(), sf.name.clone()))
-                            .map(kind)
-                            .unwrap_or(json!({ "kind": "other" }));
-                        sk["name"] = json!(sf.name);
-                        sk["optional"] = json!(
-                            matches!(sf.ty, Some(Ty::Optional(_)))
-                                || sf.required_when.is_some()
-                                || sf.default.is_some()
-                        );
-                        sk
-                    })
-                    .collect();
-                k = json!({ "kind": "record", "entity": re.name, "fields": subs });
+            // a value record (an address): edited as a small form of its fields; a list of
+            // them (the ingredients of a recipe) as a small table of the same fields
+            if let Some(r) = record_kind(model, report, &k) {
+                k = r;
+            } else if let Some(r) = record_kind(model, report, &k["of"]) {
+                k["of"] = r;
             }
             let optional = matches!(
                 f.ty,
@@ -100,7 +109,10 @@ pub fn model_json(
             // to the record (`lines: [OrderLine]`, their `parent`), or the records that point
             // to it (`orders: [Order] via customer`)
             if let Some(Ty::List(inner) | Ty::Set(inner)) = &f.ty {
-                if let Some(target) = entity_named(inner).and_then(|n| model.entity(&n)) {
+                if let Some(target) = entity_named(inner)
+                    .and_then(|n| model.entity(&n))
+                    .filter(|t| t.kind != EntityKind::Record)
+                {
                     let children = model.all_fields(target).iter().any(|tf| {
                         tf.parent
                             && tf.ty.as_ref().and_then(entity_named).as_deref()
@@ -124,7 +136,7 @@ pub fn model_json(
                                 .find(|x| {
                                     x.ty.as_ref()
                                         .and_then(entity_named)
-                                        .map_or(false, |n| n == e.name || e.traits.contains(&n))
+                                        .is_some_and(|n| n == e.name || e.traits.contains(&n))
                                 })
                                 .map(|x| x.name.clone())
                         });
@@ -189,6 +201,8 @@ pub fn model_json(
             },
             "frozen_when": e.frozen.as_ref().map(|f| typerule_ir::print::expr(&f.when)),
             "fields": fields,
+            // the other ways its records can be shown (`shown as short:`), for a view to choose
+            "shown": model.all_fields(e).iter().filter_map(|f| f.label.clone().filter(|v| !v.is_empty())).collect::<Vec<_>>(),
             "actions": actions,
             "flows": flows,
         }));
@@ -212,8 +226,11 @@ fn action_params(a: &typerule_ir::Action) -> Vec<J> {
         .collect()
 }
 
+/// What a query adds to its entity: (entity, formulas as (name, source), personal columns).
+pub type QueryItems = (String, Vec<(String, String)>, Vec<String>);
+
 /// The formulas a query adds to its entity: the `where` filter and personal columns.
-pub fn query_items(q: &J) -> Result<(String, Vec<(String, String)>, Vec<String>), Fail> {
+pub fn query_items(q: &J) -> Result<QueryItems, Fail> {
     let entity = q["entity"]
         .as_str()
         .ok_or((400, "`entity` is required".to_string()))?
@@ -280,7 +297,7 @@ pub fn same_shape(base: &Model, over: &Model, entity: &str, items: &[(String, St
                     && a.posts.len() == b.posts.len()
                     && a.fields.len() + extra == b.fields.len()
             })
-        && over.entity(entity).map_or(false, |e| {
+        && over.entity(entity).is_some_and(|e| {
             items
                 .iter()
                 .all(|(n, _)| e.fields.iter().any(|f| &f.name == n && f.formula.is_some()))
@@ -371,7 +388,7 @@ fn encode_cursor(c: &J) -> String {
 
 fn decode_cursor(s: &str) -> Result<J, Fail> {
     let bad = || (400, "`after`: not a cursor of this query".to_string());
-    if s.len() % 2 != 0 || s.len() > 4000 {
+    if !s.len().is_multiple_of(2) || s.len() > 4000 {
         return Err(bad());
     }
     let bytes: Result<Vec<u8>, _> = (0..s.len())
@@ -380,6 +397,60 @@ fn decode_cursor(s: &str) -> Result<J, Fail> {
         .collect();
     let text = String::from_utf8(bytes.map_err(|_| bad())?).map_err(|_| bad())?;
     serde_json::from_str(&text).map_err(|_| bad())
+}
+
+/// Whether `entity` declares the way `variant` to be shown (`shown as short:`).
+pub fn check_shown(model: &Model, entity: &str, variant: &str) -> Result<(), Fail> {
+    let e = model
+        .entity(entity)
+        .ok_or((404, format!("unknown entity `{entity}`")))?;
+    if model
+        .find_field(e, &typerule_ir::shown_field(variant))
+        .is_some_and(|f| f.label.as_deref() == Some(variant))
+    {
+        Ok(())
+    } else {
+        Err((400, format!("`{entity}` has no `shown as {variant}:`")))
+    }
+}
+
+/// `"shown": {"<field path>": "<way>"}` of a query: for each path that ends on a reference (or
+/// a list of them), a way its entity is shown.
+fn shown_of(
+    model: &Model,
+    entity: &str,
+    q: &J,
+) -> Result<std::collections::HashMap<String, String>, Fail> {
+    let mut out = std::collections::HashMap::new();
+    let Some(o) = q["shown"].as_object() else {
+        return Ok(out);
+    };
+    for (path, v) in o.iter().take(100) {
+        let v = v
+            .as_str()
+            .ok_or((400, format!("shown `{path}`: the name of a way, as text")))?;
+        let mut ent = entity.to_string();
+        for seg in path.split('.') {
+            let f = model
+                .entity(&ent)
+                .and_then(|e| model.find_field(e, seg))
+                .ok_or((400, format!("shown `{path}`: `{ent}` has no field `{seg}`")))?;
+            ent = typerule_analysis_ty_name(f.ty.as_ref())
+                .ok_or((400, format!("shown `{path}`: `{seg}` is not a reference")))?;
+        }
+        check_shown(model, &ent, v)?;
+        out.insert(path.clone(), v.to_string());
+    }
+    Ok(out)
+}
+
+/// The entity a field's type names, through `?`, lists and sets.
+fn typerule_analysis_ty_name(t: Option<&Ty>) -> Option<String> {
+    match t? {
+        Ty::Path { segments, .. } => segments.last().cloned(),
+        Ty::Optional(i) | Ty::List(i) | Ty::Set(i) => typerule_analysis_ty_name(Some(i)),
+        _ => None,
+    }
 }
 
 /// The order of a query: (field path, descending), at most 5 keys.
@@ -406,7 +477,7 @@ fn where_expr<'m>(
     entity: &str,
     items: &[(String, String)],
 ) -> Option<&'m typerule_ir::Expr> {
-    if items.first().map_or(true, |(n, _)| n != "__where") {
+    if items.first().is_none_or(|(n, _)| n != "__where") {
         return None;
     }
     model
@@ -466,7 +537,7 @@ fn grid_keys(
             let next = f.ty.as_ref().and_then(entity_named)?;
             if model
                 .entity(&next)
-                .map_or(true, |x| x.kind != EntityKind::Entity)
+                .is_none_or(|x| x.kind != EntityKind::Entity)
                 || !i.read_unconditional(&next)
             {
                 return None;
@@ -643,7 +714,8 @@ fn aggregate_value(
 
 /// Rows of a query (the model must include the overlay of `items`).
 ///
-/// - `where` (a condition on the record's current values), `order_by` (field paths), `limit`
+/// - `where` (a condition on the record's current values), `order_by` (field paths; `id`
+///   first: the records in the order they were created, `"desc": true` the newest first), `limit`
 ///   (at most 1000) with `offset` or `after` (the `next` cursor of the previous page);
 /// - `total` (exact up to `COUNT_CAP` rows, else `estimated: true`; `"count": false` skips it);
 /// - `aggregates: {"field": "sum" | "count" | "min" | "max" | "avg"}` of the filtered rows;
@@ -679,7 +751,8 @@ pub fn query_rows(
                 .all_fields(e)
                 .iter()
                 .filter(|f| {
-                    !matches!(f.ty, Some(Ty::List(_)) | Some(Ty::Set(_)))
+                    f.label.is_none()
+                        && !matches!(f.ty, Some(Ty::List(_)) | Some(Ty::Set(_)))
                         && !f.name.starts_with("__")
                 })
                 .map(|f| f.name.clone())
@@ -690,7 +763,19 @@ pub fn query_rows(
                 .collect()
         }
     };
-    let order = order_of(q);
+    // the way a column shows the records its field points to (`shown as short:`)
+    let shown = shown_of(model, &entity, q)?;
+    let mut order = order_of(q);
+    // `id` (no field has that name): in the order of creation; first, it gives the direction
+    // of the ties (the newest first, descending); after another key it adds nothing
+    let by_id_desc = order.first().filter(|(p, _)| p == "id").map(|(_, d)| *d);
+    order.retain(|(p, _)| p != "id");
+    for (path, _) in order.iter_mut() {
+        if let Some(v) = shown.get(path.as_str()) {
+            // ordered as the column shows them
+            *path = format!("{path}.{}", typerule_ir::shown_field(v));
+        }
+    }
     let offset = q["offset"].as_u64().unwrap_or(0) as usize;
     let limit = q["limit"].as_u64().unwrap_or(200).min(1000) as usize;
     let after = match q["after"].as_str() {
@@ -752,7 +837,7 @@ pub fn query_rows(
         None => None,
     };
     let keys = grid_keys(i, model, &entity, &order);
-    if let (Some(keys), true) = (&keys, after.as_ref().map_or(true, |c| c["k"] == json!("s"))) {
+    if let (Some(keys), true) = (&keys, after.as_ref().is_none_or(|c| c["k"] == json!("s"))) {
         spec.order = keys
             .iter()
             .map(|(p, d)| typerule_runtime::query::Key::Grid {
@@ -761,7 +846,7 @@ pub fn query_rows(
             })
             .collect();
         // ties by id, in the direction of the first key
-        spec.id_desc = order.first().map_or(false, |(_, d)| *d);
+        spec.id_desc = by_id_desc.unwrap_or_else(|| order.first().is_some_and(|(_, d)| *d));
         let start = match sql_cursor {
             Some(c) => {
                 let ks: Vec<Option<String>> = c["keys"]
@@ -809,7 +894,7 @@ pub fn query_rows(
                 id,
             };
             if !i.store.exists(id, None)
-                || i.store.get(id).map_or(true, |r| *r.ent != *entity)
+                || i.store.get(id).is_none_or(|r| *r.ent != *entity)
                 || !i.can("read", &entity, None, Some(&rec))
             {
                 continue;
@@ -843,7 +928,8 @@ pub fn query_rows(
             matched.push(rec);
         }
         if !order.is_empty() {
-            let mut keyed: Vec<(Vec<(u8, rust_decimal::Decimal, String)>, V)> = Vec::new();
+            type SortKey = (u8, rust_decimal::Decimal, String);
+            let mut keyed: Vec<(Vec<SortKey>, V)> = Vec::new();
             for rec in matched {
                 let k = order
                     .iter()
@@ -853,7 +939,7 @@ pub fn query_rows(
             }
             // ties by id, in the direction of the first key (an index on the key and the id
             // gives the page in this order)
-            let first_desc = order.first().map_or(false, |(_, d)| *d);
+            let first_desc = order.first().is_some_and(|(_, d)| *d);
             keyed.sort_by(|a, b| {
                 for (n, (_, desc)) in order.iter().enumerate() {
                     let o = a.0[n].cmp(&b.0[n]);
@@ -870,6 +956,9 @@ pub fn query_rows(
                 }
             });
             matched = keyed.into_iter().map(|(_, r)| r).collect();
+        } else if by_id_desc == Some(true) {
+            // the newest first
+            matched.sort_by_key(|r| std::cmp::Reverse(r.as_ref_id().unwrap_or(0)));
         }
         let all_ids: Vec<u64> = matched.iter().filter_map(|r| r.as_ref_id()).collect();
         let start = match &after {
@@ -1080,7 +1169,10 @@ pub fn query_rows(
         };
         let mut cells = serde_json::Map::new();
         for f in &fields {
-            cells.insert(f.clone(), path_cell(i, &entity, &rec, f));
+            i.shown_variant = shown.get(f.as_str()).cloned();
+            let c = path_cell(i, &entity, &rec, f);
+            i.shown_variant = None;
+            cells.insert(f.clone(), c);
         }
         for c in columns {
             let v = match i.get(&rec, &format!("__col_{c}"), None, None) {
@@ -1144,7 +1236,7 @@ fn prefetch_lines(
                 .find(|x| {
                     x.ty.as_ref()
                         .and_then(entity_named)
-                        .map_or(false, |n| n == e.name || e.traits.contains(&n))
+                        .is_some_and(|n| n == e.name || e.traits.contains(&n))
                 })
                 .map(|x| x.name.clone())
         });
@@ -1171,9 +1263,7 @@ fn computing(
     let formulas: Vec<String> = model
         .all_fields(e)
         .iter()
-        .filter(|f| {
-            f.formula.is_some() && fields.map_or(true, |fs| fs.iter().any(|x| x == &f.name))
-        })
+        .filter(|f| f.formula.is_some() && fields.is_none_or(|fs| fs.iter().any(|x| x == &f.name)))
         .map(|f| f.name.clone())
         .collect();
     if formulas.is_empty() {
@@ -1265,8 +1355,27 @@ fn prefetch_paths(i: &mut Interp, model: &Model, entity: &str, page: &[u64], fie
     }
 }
 
-/// `GET /v1/search/{Entity}?q=&limit=&after=`: records found by what they are shown by
-/// (`number`, `code`, `name`, `login`: the stored text fields among them the user may see)
+/// A record a picker offers: how it is shown there, and the default way when the picker shows
+/// another (`shown as short:`).
+fn picked(i: &mut Interp, rec: &V, id: u64) -> J {
+    let name = i.display(rec);
+    let mut row = json!({ "id": id, "name": name });
+    if i.shown_variant.is_some() {
+        let v = i.shown_variant.take();
+        let default = i.display(rec);
+        i.shown_variant = v;
+        if default != name {
+            row["default"] = json!(default);
+        }
+    }
+    row
+}
+
+/// `GET /v1/search/{Entity}?q=&limit=&after=&shown=`: records found by what they are shown by
+/// (`shown as`, else `number`, `code`, `name`, `login`: the text fields among them the user may
+/// see) starting with the text (ASCII case-insensitive) first, then those matching the
+/// full-text search; `shown` names a way the entity declares (`shown as short:`), the rows
+/// show it, with the default way in `default`. Fields:
 /// starting with the text (ASCII case-insensitive) first, then those matching the full-text
 /// search (every word of the text begins a word of a stored text field the user may see:
 /// `query::searchable`), each group by the display text and id; only records the user may
@@ -1294,7 +1403,7 @@ pub fn search_rows(
     let fields: Vec<String> = typerule_store_display_fields()
         .iter()
         .filter_map(|n| model.find_field(e, n))
-        .filter(|f| f.formula.is_none() && text_field(f))
+        .filter(|f| (f.formula.is_none() || f.label.is_some()) && text_field(f))
         .map(|f| f.name.clone())
         .filter(|n| !i.hidden(entity, n))
         .collect();
@@ -1364,7 +1473,7 @@ pub fn search_rows(
             let rows = found.rows;
             let n = rows.len();
             let ids: Vec<u64> = rows.iter().map(|(id, _, _)| *id).collect();
-            i.store.prefetch_as(&entity, &ids);
+            i.store.prefetch_as(entity, &ids);
             for (id, c, check) in rows {
                 scanned += 1;
                 let rec = V::Ref {
@@ -1379,7 +1488,7 @@ pub fn search_rows(
                     next = cursor.clone();
                     break 'pages;
                 }
-                out.push(json!({ "id": id, "name": i.display(&rec) }));
+                out.push(picked(i, &rec, id));
                 cursor = Some(c);
             }
             if n < batch {
@@ -1406,7 +1515,13 @@ pub fn search_rows(
             }
             let vals: Vec<String> = fields
                 .iter()
-                .filter_map(|f| i.store.read(id, f, None))
+                .filter_map(|f| {
+                    if typerule_ir::is_shown_field(f) {
+                        i.get(&rec, f, None, None).ok() // fallback: a text that fails is not found by it
+                    } else {
+                        i.store.read(id, f, None)
+                    }
+                })
                 .filter(|v| !v.is_none())
                 .map(|v| v.to_string().to_ascii_lowercase())
                 .collect();
@@ -1425,12 +1540,17 @@ pub fn search_rows(
             } else {
                 continue;
             };
+            // as SQL orders them: the first display field the record has, or nothing
             let key = typerule_store_display_fields()
                 .iter()
                 .find_map(|k| {
-                    i.store
-                        .read(id, k, None)
-                        .filter(|v| !v.is_none())
+                    let v = if typerule_ir::is_shown_field(k) {
+                        model.find_field(e, k)?;
+                        i.get(&rec_v, k, None, None).ok() // fallback: then the next display field
+                    } else {
+                        i.store.read(id, k, None)
+                    };
+                    v.filter(|v| !v.is_none())
                         .map(|v| v.to_string().to_ascii_lowercase())
                 })
                 .unwrap_or_default();
@@ -1453,7 +1573,7 @@ pub fn search_rows(
                 ent: Rc::from(entity),
                 id: *id,
             };
-            out.push(json!({ "id": id, "name": i.display(&rec) }));
+            out.push(picked(i, &rec, *id));
             next = Some(typerule_runtime::query::After {
                 keys: vec![Some(ph.clone()), Some(key.clone())],
                 id: *id,
@@ -1469,7 +1589,7 @@ pub fn search_rows(
 }
 
 fn typerule_store_display_fields() -> &'static [&'static str] {
-    &["number", "code", "name", "login"]
+    &["_shown", "number", "code", "name", "login"]
 }
 
 /// A stored field holding text (`Text`, `Code`…), optional or not.
@@ -1512,7 +1632,7 @@ pub fn record_json(i: &mut Interp, model: &Model, entity: &str, id: u64) -> Resu
     let mut cells = serde_json::Map::new();
     let mut editable = Vec::new();
     for f in model.all_fields(e) {
-        if i.hidden(&actual, &f.name) {
+        if i.hidden(&actual, &f.name) || f.label.is_some() {
             continue;
         }
         let v = match lines_of(model, e, f) {
@@ -1531,7 +1651,7 @@ pub fn record_json(i: &mut Interp, model: &Model, entity: &str, id: u64) -> Resu
                 o == id
                     && e.frozen
                         .as_ref()
-                        .map_or(false, |fr| fr.except.iter().any(|x| x == &f.name))
+                        .is_some_and(|fr| fr.except.iter().any(|x| x == &f.name))
             }
         };
         if f.formula.is_none()
@@ -1556,7 +1676,7 @@ pub fn record_json(i: &mut Interp, model: &Model, entity: &str, id: u64) -> Resu
             .unwrap_or_default();
         for t in &fl.transitions {
             let Some(by) = &t.by else { continue };
-            if t.from.iter().any(|f| *f == state) && i.can("run", &actual, Some(by), Some(&rec)) {
+            if t.from.contains(&state) && i.can("run", &actual, Some(by), Some(&rec)) {
                 if let Some(a) = actions.iter_mut().find(|a| a["name"] == json!(by)) {
                     a["to"] = json!(t.to);
                 } else {
@@ -1572,7 +1692,7 @@ pub fn record_json(i: &mut Interp, model: &Model, entity: &str, id: u64) -> Resu
                 || fl
                     .transitions
                     .iter()
-                    .any(|t| t.by.as_deref() == Some(name) && t.from.iter().any(|f| *f == state))
+                    .any(|t| t.by.as_deref() == Some(name) && t.from.contains(&state))
         });
     }
     // the others, with the reason (a button of an app shows it)
@@ -1651,7 +1771,7 @@ fn lines_of(
             .find(|x| {
                 x.ty.as_ref()
                     .and_then(entity_named)
-                    .map_or(false, |n| n == e.name || e.traits.contains(&n))
+                    .is_some_and(|n| n == e.name || e.traits.contains(&n))
             })
             .map(|x| x.name.clone())
     })?;
@@ -1887,9 +2007,24 @@ pub fn apply_ops(
                     id,
                 })?;
             }
+            // a line taken off its document (the document can still change): an edit of it
+            Some("remove") => {
+                let id = op["id"]
+                    .as_u64()
+                    .ok_or_else(|| fail("`id` is required".into()))?;
+                let of_it =
+                    i.store.exists(id, None) && i.store.get(id).is_some_and(|r| &*r.ent == ent);
+                if !of_it {
+                    return Err(fail(format!("{ent}#{id} does not exist")));
+                }
+                i.remove_line(&V::Ref {
+                    ent: Rc::from(ent),
+                    id,
+                })?;
+            }
             _ => {
                 return Err(fail(
-                    "`op` must be create, update, action, erase, delete or restore".into(),
+                    "`op` must be create, update, action, erase, delete, remove or restore".into(),
                 ))
             }
         }
@@ -1996,7 +2131,7 @@ fn typerule_store_is_inverse(
     child.fields.iter().any(|x| {
         x.ty.as_ref()
             .and_then(entity_named)
-            .map_or(false, |n| n == owner.name || owner.traits.contains(&n))
+            .is_some_and(|n| n == owner.name || owner.traits.contains(&n))
     })
 }
 

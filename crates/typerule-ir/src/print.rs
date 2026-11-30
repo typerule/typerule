@@ -232,6 +232,8 @@ pub fn stmt(s: &Stmt) -> String {
         StmtKind::Let { name, value, .. } => format!("let {name} = {}", expr(value)),
         StmtKind::Return(Some(e)) => format!("return {}", expr(e)),
         StmtKind::Return(None) => "return".into(),
+        StmtKind::Break => "break".into(),
+        StmtKind::Continue => "continue".into(),
         StmtKind::Expr(e) => expr(e),
         StmtKind::Assign { target, value, .. } => format!("{} = {}", expr(target), expr(value)),
         StmtKind::Require { cond, .. } => format!("require {}", expr(cond)),

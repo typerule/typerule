@@ -294,6 +294,8 @@ fn next_id(conn: &mut Conn, table: &str) -> Result<u64, String> {
     Ok(r.first().map(|r| num(&r[0])).unwrap_or(1).max(1))
 }
 
+// (each argument is a column of the row written)
+#[allow(clippy::too_many_arguments)]
 fn log(
     conn: &mut Conn,
     object: &str,

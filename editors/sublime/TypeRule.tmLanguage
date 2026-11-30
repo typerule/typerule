@@ -734,6 +734,28 @@
 				</dict>
 				<dict>
 					<key>match</key>
+					<string>^\s*(shown)\s+(as)\b(?:\s+([A-Za-z_][A-Za-z0-9_]*)(?=\s*:))?</string>
+					<key>captures</key>
+					<dict>
+						<key>1</key>
+						<dict>
+							<key>name</key>
+							<string>keyword.other.typerule</string>
+						</dict>
+						<key>2</key>
+						<dict>
+							<key>name</key>
+							<string>keyword.other.typerule</string>
+						</dict>
+						<key>3</key>
+						<dict>
+							<key>name</key>
+							<string>entity.name.function.typerule</string>
+						</dict>
+					</dict>
+				</dict>
+				<dict>
+					<key>match</key>
 					<string>^\s*(frozen)\s+(when)\b</string>
 					<key>captures</key>
 					<dict>
@@ -802,7 +824,7 @@
 				</dict>
 				<dict>
 					<key>match</key>
-					<string>^\s*(require|fail|emit|expect|expect_error|expect_compile_error|use|clock|rename|convert|backfill|verify)\b</string>
+					<string>^\s*(require|fail|emit|expect|expect_error|expect_compile_error|use|clock|rename|convert|backfill|verify|break|continue)\b</string>
 					<key>captures</key>
 					<dict>
 						<key>1</key>

@@ -473,6 +473,20 @@
           }
         },
         {
+          "match": "^\\s*(shown)\\s+(as)\\b(?:\\s+([A-Za-z_][A-Za-z0-9_]*)(?=\\s*:))?",
+          "captures": {
+            "1": {
+              "name": "keyword.other.typerule"
+            },
+            "2": {
+              "name": "keyword.other.typerule"
+            },
+            "3": {
+              "name": "entity.name.function.typerule"
+            }
+          }
+        },
+        {
           "match": "^\\s*(frozen)\\s+(when)\\b",
           "captures": {
             "1": {
@@ -517,7 +531,7 @@
           }
         },
         {
-          "match": "^\\s*(require|fail|emit|expect|expect_error|expect_compile_error|use|clock|rename|convert|backfill|verify)\\b",
+          "match": "^\\s*(require|fail|emit|expect|expect_error|expect_compile_error|use|clock|rename|convert|backfill|verify|break|continue)\\b",
           "captures": {
             "1": {
               "name": "keyword.control.typerule"

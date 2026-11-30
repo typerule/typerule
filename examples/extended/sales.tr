@@ -102,15 +102,6 @@ on SalesOrder enters Confirmed as o:
                 origin=o, sale_line=l)))
 
 
-view SalesOrderForm(o: SalesOrder):
-    header: o.number, o.customer, o.date, o.valid_until, o.pricelist, o.currency, o.state
-    table o.lines as l: l.product, l.description, l.qty, l.uom, l.price, l.discount, l.tax, l.subtotal
-    footer: o.untaxed, o.tax, o.total
-    tab "Consegne": o.deliveries
-    tab "Altro": o.salesperson, o.payment_term, o.delivery_address, o.notes
-    actions: o.send, o.confirm, o.lock, o.cancel
-
-
 report SalesAnalysis:
     # Il filtro sulla società corrente rende unica la valuta di conto: solo così la somma compila.
     from SalesLine as l where l.order.state in {Confirmed, Locked} and l.order.company == current.company

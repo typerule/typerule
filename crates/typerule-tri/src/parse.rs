@@ -311,6 +311,7 @@ fn layout(src: &str, raw: &[Tok], diags: &mut Vec<Diag>) -> Vec<Tok> {
 fn last_comment_slot(file: &mut File) -> Option<&mut Option<String>> {
     match file.items.last_mut()? {
         Item::View(v) => Some(&mut v.comment),
+        Item::Record(r) => Some(&mut r.comment),
         Item::App(a) => {
             if a.pages.is_empty() {
                 if let Some(l) = a.lets.last_mut() {
@@ -912,11 +913,19 @@ impl<'a> Parser<'a> {
     /// An expression: the rest of the line (continued on the lines after it as in `.tr`), up
     /// to a word of `stop` outside brackets.
     fn expr_until(&mut self, stop: &[&str]) -> Option<Expr> {
+        self.expr_until_or(stop, false)
+    }
+
+    /// The same, also stopping at a `:` outside brackets (`when <condition>: …`).
+    fn expr_until_or(&mut self, stop: &[&str], colon: bool) -> Option<Expr> {
         let start = self.pos;
         let mut depth = 0i32;
         while !self.end_of_line() {
             let t = self.peek().unwrap();
             if depth == 0 && self.is_word(t) && stop.contains(&self.text(t)) {
+                break;
+            }
+            if depth == 0 && colon && t.kind == K::COLON {
                 break;
             }
             match t.kind {
@@ -1410,8 +1419,15 @@ impl<'a> Parser<'a> {
                 if let Some(v) = self.saved_view(comment) {
                     items.push(Item::View(v));
                 }
+            } else if self.at_word("record") {
+                if let Some(r) = self.record_view(comment) {
+                    items.push(Item::Record(r));
+                }
             } else {
-                self.fail_line(format!("expected `app` or `view`, found {}", self.what()));
+                self.fail_line(format!(
+                    "expected `app`, `view` or `record`, found {}",
+                    self.what()
+                ));
             }
         }
         File { items }
@@ -2462,6 +2478,307 @@ impl<'a> Parser<'a> {
     }
 
     // ---- saved views ---------------------------------------------------------------------------
+
+    /// `record of Order:` or `record "Warehouse" of Order:` and its lines.
+    fn record_view(&mut self, comment: Option<String>) -> Option<RecordView> {
+        let start = self.bump().unwrap().start;
+        let name = if self.at(K::STRING) {
+            self.string("the view's name")
+        } else {
+            None
+        };
+        if !self.eat_word("of") {
+            self.fail_line(format!("expected `of <Entity>`, found {}", self.what()));
+            return None;
+        }
+        let Some(entity) = self.word("an entity") else {
+            self.skip_line();
+            return None;
+        };
+        let mut r = RecordView {
+            comment,
+            name,
+            entity,
+            description: None,
+            roles: Vec::new(),
+            top: Vec::new(),
+            bottom: Vec::new(),
+            hide: Vec::new(),
+            lists: Vec::new(),
+            parts: Vec::new(),
+            list_opts: Vec::new(),
+            actions: Vec::new(),
+            span: Span::default(),
+        };
+        self.opt_block(|p| p.record_line(&mut r));
+        let end = self
+            .toks
+            .get(self.pos.saturating_sub(1))
+            .map_or(start, |t| t.end);
+        r.span = Span::new(start, end);
+        Some(r)
+    }
+
+    /// `a, b.c` with the place of each name.
+    fn name_list(&mut self, what: &str) -> Option<Vec<Name>> {
+        let mut out = Vec::new();
+        loop {
+            out.push(self.path(what)?);
+            if !self.eat(K::COMMA) {
+                break;
+            }
+        }
+        Some(out)
+    }
+
+    fn record_line(&mut self, r: &mut RecordView) {
+        let Some(t) = self.peek() else { return };
+        self.captured.clear();
+        let word = if self.is_word(t) { self.text(t) } else { "" };
+        let start = t.start;
+        let here = |p: &Self| Span::new(start, p.toks[p.pos.saturating_sub(1)].end);
+        match word {
+            "description" => {
+                self.pos += 1;
+                if self.colon() {
+                    r.description = self.string("the description");
+                }
+                self.end_line();
+            }
+            "for" | "top" | "bottom" | "hide" | "lists" => {
+                self.pos += 1;
+                if !self.colon() {
+                    self.skip_line();
+                    return;
+                }
+                let what = match word {
+                    "for" => "a role",
+                    "top" | "bottom" => "an action",
+                    "lists" => "a field of lines",
+                    _ => "a field",
+                };
+                let names = self.name_list(what).unwrap_or_default(); // fallback: the error of the list is reported
+                match word {
+                    "for" => r.roles.extend(names),
+                    "top" => r.top.extend(names),
+                    "bottom" => r.bottom.extend(names),
+                    "hide" => r.hide.extend(names),
+                    _ => r.lists.extend(names),
+                }
+                self.end_line();
+            }
+            "section" => {
+                self.pos += 1;
+                let title = self.opt_string();
+                let when = if self.eat_word("when") {
+                    self.expr_until_or(&[], true)
+                } else {
+                    None
+                };
+                if !self.colon() {
+                    self.skip_line();
+                    return;
+                }
+                let fields = self.name_list("a field").unwrap_or_default(); // fallback: the error of the list is reported
+                let span = here(self);
+                r.parts.push(RecordPart::Section {
+                    title,
+                    when,
+                    fields,
+                    span,
+                });
+                self.end_line();
+            }
+            "alert" => {
+                self.pos += 1;
+                let Some(level) = self.word("info, warning or danger") else {
+                    self.skip_line();
+                    return;
+                };
+                if !["info", "warning", "danger"].contains(&level.text.as_str()) {
+                    self.err("an alert is info, warning or danger", level.span);
+                }
+                if !self.eat_word("when") {
+                    self.fail_line(format!("expected `when <condition>`, found {}", self.what()));
+                    return;
+                }
+                let Some(when) = self.expr_until_or(&[], true) else {
+                    self.skip_line();
+                    return;
+                };
+                if !self.colon() {
+                    self.skip_line();
+                    return;
+                }
+                let Some(text) = self.string("the alert's text") else {
+                    self.skip_line();
+                    return;
+                };
+                let span = here(self);
+                r.parts.push(RecordPart::Alert {
+                    level,
+                    when,
+                    text,
+                    span,
+                });
+                self.end_line();
+            }
+            "compute" => {
+                self.pos += 1;
+                let Some(name) = self.word("the value's name") else {
+                    self.skip_line();
+                    return;
+                };
+                if !self.colon() {
+                    self.skip_line();
+                    return;
+                }
+                if let Some(expr) = self.expr() {
+                    let span = here(self);
+                    r.parts.push(RecordPart::Compute { name, expr, span });
+                }
+                self.end_line();
+            }
+            "summary" => {
+                self.pos += 1;
+                let Some(title) = self.string("the summary's title") else {
+                    self.skip_line();
+                    return;
+                };
+                if !self.colon() {
+                    self.skip_line();
+                    return;
+                }
+                if let Some(expr) = self.expr() {
+                    let span = here(self);
+                    r.parts.push(RecordPart::Summary { title, expr, span });
+                }
+                self.end_line();
+            }
+            "list" => {
+                self.pos += 1;
+                let Some(field) = self.word("a field of lines") else {
+                    self.skip_line();
+                    return;
+                };
+                let mut lo = ListOpts {
+                    field,
+                    fields: Vec::new(),
+                    sums: Vec::new(),
+                    open: None,
+                    row: Vec::new(),
+                    selection: Vec::new(),
+                    sort: Vec::new(),
+                    span: Span::default(),
+                };
+                self.opt_block(|p| p.list_line(&mut lo));
+                lo.span = here(self);
+                r.list_opts.push(lo);
+            }
+            "action" => {
+                self.pos += 1;
+                let Some(name) = self.word("an action") else {
+                    self.skip_line();
+                    return;
+                };
+                let mut ao = ActionOpts {
+                    name,
+                    label: None,
+                    confirm: None,
+                    span: Span::default(),
+                };
+                self.opt_block(|p| p.action_line(&mut ao));
+                ao.span = here(self);
+                r.actions.push(ao);
+            }
+            _ => self.fail_line(format!(
+                "expected a line of a record view (description, for, top, bottom, hide, lists, section, alert, compute, summary, list, action), found {}",
+                self.what()
+            )),
+        }
+    }
+
+    fn list_line(&mut self, lo: &mut ListOpts) {
+        let Some(t) = self.peek() else { return };
+        let word = if self.is_word(t) { self.text(t) } else { "" };
+        match word {
+            "open" => {
+                self.pos += 1;
+                if self.colon() {
+                    lo.open = self.string("the name of a record view");
+                }
+                self.end_line();
+            }
+            "fields" | "sum" | "row" | "selection" => {
+                self.pos += 1;
+                if !self.colon() {
+                    self.skip_line();
+                    return;
+                }
+                let what = if matches!(word, "row" | "selection") {
+                    "an action"
+                } else {
+                    "a field"
+                };
+                let names = self.name_list(what).unwrap_or_default(); // fallback: the error of the list is reported
+                match word {
+                    "fields" => lo.fields.extend(names),
+                    "sum" => lo.sums.extend(names),
+                    "row" => lo.row.extend(names),
+                    _ => lo.selection.extend(names),
+                }
+                self.end_line();
+            }
+            "sort" => {
+                self.pos += 1;
+                if !self.colon() {
+                    self.skip_line();
+                    return;
+                }
+                while let Some(f) = self.path("a field") {
+                    let desc = if self.eat_word("desc") {
+                        true
+                    } else {
+                        self.eat_word("asc");
+                        false
+                    };
+                    lo.sort.push((f, desc));
+                    if !self.eat(K::COMMA) {
+                        break;
+                    }
+                }
+                self.end_line();
+            }
+            _ => self.fail_line(format!(
+                "expected fields, sum, sort, open, row or selection, found {}",
+                self.what()
+            )),
+        }
+    }
+
+    fn action_line(&mut self, ao: &mut ActionOpts) {
+        let Some(t) = self.peek() else { return };
+        let word = if self.is_word(t) { self.text(t) } else { "" };
+        match word {
+            "label" | "confirm" => {
+                self.pos += 1;
+                if self.colon() {
+                    let s = self.string(if word == "label" {
+                        "the label"
+                    } else {
+                        "the question"
+                    });
+                    if word == "label" {
+                        ao.label = s;
+                    } else {
+                        ao.confirm = s;
+                    }
+                }
+                self.end_line();
+            }
+            _ => self.fail_line(format!("expected label or confirm, found {}", self.what())),
+        }
+    }
 
     fn saved_view(&mut self, comment: Option<String>) -> Option<SavedView> {
         let start = self.bump().unwrap().start;

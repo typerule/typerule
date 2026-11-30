@@ -17,7 +17,7 @@
 //! Names sort in the order of the log: a segment `<first>-<last>-<last_tx>.json`, a snapshot
 //! `<batch>-<tx>.snapshot.db` (numbers of 20 digits).
 
-use crate::conn::{Conn, Dialect, Sql};
+use crate::conn::{Conn, Dialect, Sql, Statement};
 use crate::sequencer::{Batch, DurabilitySink};
 use serde_json::{json, Value as J};
 use std::io::Write;
@@ -157,7 +157,7 @@ pub fn position(conn: &mut Conn) -> Result<(u64, u64), String> {
 /// row of `_typerule_batches`, which says its number and its first and last transaction (a batch
 /// with no transaction of its own has `first_tx = last_tx + 1`): (number, first_tx, last_tx,
 /// statements).
-fn batches(s: &Segment) -> Vec<(u64, u64, u64, &[(String, Vec<Sql>)])> {
+fn batches(s: &Segment) -> Vec<(u64, u64, u64, &[Statement])> {
     let mut out = Vec::new();
     let mut start = 0;
     for (i, (sql, ps)) in s.statements.iter().enumerate() {
@@ -187,7 +187,7 @@ pub fn apply(conn: &mut Conn, segments: &[Segment]) -> Result<u64, String> {
 /// its row of `_typerule_commits`), then the batch's state row (its counters are past every id the
 /// transactions before took): the database as of `tx`. Its batch row is left out: the copy is a
 /// fork, the batches after it do not apply to it.
-fn cut(statements: &[(String, Vec<Sql>)], tx: u64) -> Option<(Vec<(String, Vec<Sql>)>, u64)> {
+fn cut(statements: &[Statement], tx: u64) -> Option<(Vec<Statement>, u64)> {
     // the last transaction of the batch at or before `tx` (a number given up has no commit row)
     let (end, at) = statements
         .iter()
@@ -200,7 +200,7 @@ fn cut(statements: &[(String, Vec<Sql>)], tx: u64) -> Option<(Vec<(String, Vec<S
             }
             _ => None,
         })
-        .last()?;
+        .next_back()?;
     let mut out = statements[..=end].to_vec();
     // the state row says where the database is: at the cut
     for (sql, ps) in statements.iter().filter(|(sql, _)| {

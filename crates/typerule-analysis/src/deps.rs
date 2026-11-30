@@ -162,7 +162,7 @@ pub fn incremental(m: &Model, ent: &str, field: &str) -> Result<(), String> {
         return Err(format!("it {why}"));
     }
     for (path, e, _) in &d.reads {
-        let ledger = |n: &str| m.entity(n).map_or(false, |x| x.is_ledger);
+        let ledger = |n: &str| m.entity(n).is_some_and(|x| x.is_ledger);
         if ledger(e)
             || path
                 .iter()
@@ -457,7 +457,15 @@ impl<'m> An<'m> {
             ExprKind::FString(parts) => {
                 for p in parts {
                     if let FPart::Expr(x, _) = p {
-                        self.expr(x, env, this);
+                        let v = self.expr(x, env, this);
+                        // a record in the text is written as it is shown: its `shown as`, or its
+                        // number, code, name or login
+                        if let Val::Path(_, ent) | Val::Global(ent) = &v {
+                            let ent = ent.clone();
+                            if let Some(f) = self.m.entity(&ent).and_then(|e| self.m.shown_by(e)) {
+                                self.access(v, &f);
+                            }
+                        }
                     }
                 }
                 Val::Other
@@ -474,7 +482,7 @@ impl<'m> An<'m> {
                     if self
                         .m
                         .entity(&t)
-                        .map_or(false, |e| self.m.find_field(e, n).is_some())
+                        .is_some_and(|e| self.m.find_field(e, n).is_some())
                     {
                         return self.access(this.clone(), n);
                     }
@@ -678,7 +686,7 @@ impl<'m> An<'m> {
         let target = target.filter(|(n, _)| {
             self.m
                 .entity(n)
-                .map_or(false, |x| x.kind != EntityKind::Record)
+                .is_some_and(|x| x.kind != EntityKind::Record)
         });
         match target {
             Some((child, true)) if f.kind == FieldKind::Stored && self.is_inverse(e, f, &child) => {
@@ -783,7 +791,7 @@ impl<'m> An<'m> {
                         other => ty_names(other.as_ref()),
                     };
                     n.as_deref() == Some(owner.name.as_str())
-                        || n.map_or(false, |n| owner.traits.contains(&n))
+                        || n.is_some_and(|n| owner.traits.contains(&n))
                 })
                 .map(|x| x.name.clone())
         })
@@ -852,7 +860,7 @@ impl<'m> An<'m> {
                     if let Some(rt) = ty_names(f.ret.as_ref()).filter(|n| {
                         self.m
                             .entity(n)
-                            .map_or(false, |e| e.kind != EntityKind::Record)
+                            .is_some_and(|e| e.kind != EntityKind::Record)
                     }) {
                         self.deps.globals.insert(rt.clone());
                         return Val::Global(rt);
@@ -1010,14 +1018,12 @@ fn conjuncts(e: &Expr) -> Vec<&Expr> {
 fn bind_pattern(m: &Model, p: &Pattern, v: &Val, scope: &mut HashMap<String, Val>) {
     match p {
         // lower-case names bind the subject (upper-case ones are variants and types)
-        Pattern::Name(n) if n.chars().next().map_or(false, |c| c.is_lowercase()) => {
+        Pattern::Name(n) if n.chars().next().is_some_and(|c| c.is_lowercase()) => {
             scope.insert(n.clone(), v.clone());
         }
         Pattern::Ctor { name, args } => {
             // `PurchaseLine(pl)`: a type test on a reference; `pl` is the subject itself
-            let entity = m
-                .entity(name)
-                .map_or(false, |e| e.kind != EntityKind::Record);
+            let entity = m.entity(name).is_some_and(|e| e.kind != EntityKind::Record);
             for a in args {
                 let inner = match (entity, v) {
                     (true, Val::Path(p, _)) => Val::Path(p.clone(), name.clone()),

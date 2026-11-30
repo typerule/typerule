@@ -508,7 +508,7 @@ fn rows_exact(rows: &[(Id, u64)]) -> bool {
 
 /// A value from the text of its columns (`CAST(… AS TEXT)`), as `db::encode` wrote it: None
 /// for no value, Err when it cannot be read back exactly.
-pub fn decode(fm: &FieldMap, vals: &[Option<String>]) -> Result<Option<V>, ()> {
+pub(crate) fn decode(fm: &FieldMap, vals: &[Option<String>]) -> Result<Option<V>, ()> {
     use rust_decimal::Decimal;
     use std::str::FromStr;
     let Some(first) = vals.first().ok_or(())? else {
@@ -673,6 +673,10 @@ impl Cache {
         self.entries.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub fn bytes(&self) -> usize {
         self.bytes
     }
@@ -726,7 +730,7 @@ impl Cache {
         let expired = self
             .entries
             .get(&id)
-            .map_or(false, |e| e.loaded.elapsed() > ttl);
+            .is_some_and(|e| e.loaded.elapsed() > ttl);
         if expired {
             let e = self.entries.remove(&id).unwrap();
             self.bytes -= e.bytes;
@@ -746,7 +750,7 @@ impl Cache {
             for (_, f, v) in &r.history {
                 r.fields.insert(f.clone(), v.clone());
             }
-            if r.frozen_at.map_or(false, |t| t > base) {
+            if r.frozen_at.is_some_and(|t| t > base) {
                 r.frozen_at = None;
             }
         }
@@ -1407,7 +1411,7 @@ impl Source for DbSource {
         Ok(r.iter().any(|row| {
             row[0]
                 .as_deref()
-                .map_or(false, |e| entities.iter().any(|x| x == e))
+                .is_some_and(|e| entities.iter().any(|x| x == e))
         }))
     }
 

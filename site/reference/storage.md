@@ -136,7 +136,7 @@ Every access path of the engine is an index search, never a scan of the history:
 | `_typerule_history` | `(record_id, seq)`: a record's history; `(tx)`: the writes of a transaction |
 | `_typerule_records` | `(entity, id)`: the records of an entity; `(last_tx)`, `(created_tx)`: what changed after a transaction |
 | `_typerule_ledger_rows` | `(ledger, tx)` |
-| the tables of the model | every reference column; the far side of every many-to-many join table; the fields of a `unique … when`; the fields compared with `==` in row permissions; every stored `Date` and `DateTime` field (pages ordered by date); the ASCII lower case of the `number`, `code`, `name` and `login` text fields (the search, `qx_<table>_lower_<column>`) |
+| the tables of the model | every reference column; the far side of every many-to-many join table; the fields of a `unique … when`; the fields compared with `==` in row permissions; every stored `Date` and `DateTime` field (pages ordered by date); the ASCII lower case of the `number`, `code`, `name` and `login` text fields and of the `shown as` of the entity (the search, `qx_<table>_lower_<column>`) |
 
 The indexes of the model are named `qx_<table>_<columns>`; they follow the model at every
 deploy (on PostgreSQL, those of existing tables are built `CONCURRENTLY` after the commit). A
@@ -147,7 +147,9 @@ not declared: the editor's hints say when a query reads every row of a table for
 ### Full-text search
 
 The stored text fields of each entity (`Text`, `Code`, `Email`, `Phone`, `VatNumber`,
-`Barcode`; not formulas, not `per company`) have a search index of their **words** — runs of
+`Barcode`; not formulas, not `per company`) and the ways it is shown (`shown as`, a formula
+kept in its column: `f"{code} - {supplier.name}"` puts the supplier's name in the price list's
+index) have a search index of their **words** — runs of
 letters and digits, in lower case, accents kept — searched by word prefix (`search` of
 `POST /v1/query`, `GET /v1/search`):
 

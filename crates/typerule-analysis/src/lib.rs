@@ -78,6 +78,7 @@ pub fn check(project: &Project) -> Checked {
     }
     diagnostics.extend(declarations);
     diagnostics.extend(reactions(&model, &report));
+    diagnostics.extend(reserved_names(project, &model));
     let interfaces = interfaces(project, Some(&model), &mut diagnostics);
     diagnostics.sort_by_key(|d| (d.file, d.range.start()));
     Checked {
@@ -86,6 +87,32 @@ pub fn check(project: &Project) -> Checked {
         diagnostics,
         interfaces,
     }
+}
+
+/// The names the tools give the formulas they add for a view or a query
+/// (`typerule_types::query_formula`) are theirs: such a formula may read the clock, which the
+/// formulas of the code may not, so the code cannot declare one. The tools' own sources are
+/// scripts under `tests/__…` (`tests/__api__.tr`, `tests/__tri__/…`).
+fn reserved_names(project: &Project, model: &Model) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for e in &model.entities {
+        for f in &e.fields {
+            if typerule_types::query_formula(&f.name)
+                && !project.file(f.span.file).module.starts_with("tests.__")
+            {
+                out.push(Diagnostic {
+                    file: f.span.file,
+                    range: f.span.range,
+                    severity: Severity::Error,
+                    message: format!(
+                        "`{}`: names starting with `__where`, `__col_`, `__fmt_` or `__tri_` are kept for the formulas of views and queries",
+                        f.name
+                    ),
+                });
+            }
+        }
+    }
+    out
 }
 
 /// The interface files of the project checked with its model, their problems added.
@@ -125,7 +152,7 @@ fn zeros(model: &Model, report: &Report) -> HashMap<typerule_ir::Span, typerule_
             if let Some(z) = report
                 .field_types
                 .get(&(e.name.clone(), f.name.clone()))
-                .and_then(|t| zero(t))
+                .and_then(&zero)
             {
                 out.insert(f.span, z);
             }
@@ -146,7 +173,7 @@ fn is_formula(model: &Model, node: &Node) -> bool {
     model
         .entity(&node.0)
         .and_then(|e| model.find_field(e, &node.1))
-        .map_or(false, |f| f.kind == FieldKind::Formula)
+        .is_some_and(|f| f.kind == FieldKind::Formula)
 }
 
 /// Cycles among formulas, ledgers and metrics. `default` values do not take part: a
@@ -165,7 +192,7 @@ pub fn cycles(model: &Model, report: &Report) -> Vec<Diagnostic> {
         }
     }
     let well_founded = |entity: &str| {
-        model.entity(entity).map_or(false, |e| {
+        model.entity(entity).is_some_and(|e| {
             e.checks
                 .iter()
                 .any(|c| typerule_ir::print::expr(&c.cond).contains("closure("))
@@ -197,6 +224,11 @@ pub fn cycles(model: &Model, report: &Report) -> Vec<Diagnostic> {
                         .map(|(e, f)| {
                             if f == "*" {
                                 e.clone()
+                            } else if f == "_shown" {
+                                // how the record is shown: `shown as`, not a field
+                                format!("{e} shown as")
+                            } else if let Some(v) = f.strip_prefix("_shown_") {
+                                format!("{e} shown as {v}")
                             } else {
                                 format!("{e}.{f}")
                             }
@@ -300,9 +332,11 @@ pub fn frozen_reads(model: &Model) -> Vec<Diagnostic> {
         let line = owner.name != e.name;
         for f in model.all_fields(e) {
             let Some(formula) = &f.formula else { continue };
-            let live = e.frozen.as_ref().map_or(false, |own| {
-                own.live.contains(&f.name) || own.except.contains(&f.name)
-            }) || e.live_decls.iter().any(|(n, _)| n == &f.name);
+            let live = e
+                .frozen
+                .as_ref()
+                .is_some_and(|own| own.live.contains(&f.name) || own.except.contains(&f.name))
+                || e.live_decls.iter().any(|(n, _)| n == &f.name);
             if live {
                 continue;
             }
@@ -316,7 +350,7 @@ pub fn frozen_reads(model: &Model) -> Vec<Diagnostic> {
                     let own = model
                         .entity(child)
                         .and_then(|c| model.find_field(c, back))
-                        .map_or(false, |b| b.parent);
+                        .is_some_and(|b| b.parent);
                     if !own {
                         later.push(format!("{child} (via {back})"));
                         break;
@@ -403,8 +437,8 @@ pub fn reactions(model: &Model, report: &Report) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let related = |a: &str, b: &str| {
         a == b
-            || model.entity(a).map_or(false, |e| model.implements(e, b))
-            || model.entity(b).map_or(false, |e| model.implements(e, a))
+            || model.entity(a).is_some_and(|e| model.implements(e, b))
+            || model.entity(b).is_some_and(|e| model.implements(e, a))
     };
     for r in &model.reactions {
         let Trigger::Becomes(cond) = &r.trigger else {

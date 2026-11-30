@@ -246,8 +246,8 @@ fn rules_of(m: &Model, d: &mut Deep, e: &typerule_ir::Entity) -> Vec<(String, Ru
                 .entity(&segments[0])
                 .filter(|x| x.kind == EntityKind::Record)
             {
-                let fields: Vec<J> = m.all_fields(re).iter().map(|x| to_value(x)).collect();
-                let checks: Vec<J> = m.all_checks(re).iter().map(|x| to_value(x)).collect();
+                let fields: Vec<J> = m.all_fields(re).iter().map(to_value).collect();
+                let checks: Vec<J> = m.all_checks(re).iter().map(to_value).collect();
                 out.push((
                     format!(
                         "rec:{}:{}",
@@ -575,7 +575,7 @@ enum TableOp {
     Create(Table),
     Drop(String),
     /// an entity table that changed
-    Alter(Alter),
+    Alter(Box<Alter>),
     /// a ledger table that changed: rebuilt from `_typerule_ledger_rows`
     Ledger(Table),
     /// the implementors of a trait changed: filled again
@@ -697,12 +697,9 @@ fn make_plan(m: &Model, schema: &Schema, old: &Catalog, new: &Catalog) -> Result
                     || t.columns
                         .iter()
                         .filter(|c| kept.contains(&c.name))
-                        .any(|c| {
-                            o.column(&c.name)
-                                .map_or(true, |oc| !same_constraints(oc, c))
-                        });
+                        .any(|c| o.column(&c.name).is_none_or(|oc| !same_constraints(oc, c)));
                 if !alter.drop.is_empty() || !alter.add.is_empty() || alter.constraints {
-                    tables.push(TableOp::Alter(alter));
+                    tables.push(TableOp::Alter(Box::new(alter)));
                 }
             }
             (TableSource::Ledger(_), TableSource::Ledger(_)) => {
@@ -730,13 +727,13 @@ fn make_plan(m: &Model, schema: &Schema, old: &Catalog, new: &Catalog) -> Result
                     if !ord_added {
                         return Err(Fallback(format!("the table {} changed", t.name)));
                     }
-                    tables.push(TableOp::Alter(Alter {
+                    tables.push(TableOp::Alter(Box::new(Alter {
                         table: t.clone(),
                         old: o.clone(),
                         drop: Vec::new(),
                         add: vec![t.columns.last().unwrap().clone()],
                         constraints: false,
-                    }));
+                    })));
                 }
             }
             _ => return Err(Fallback(format!("the table {} changed kind", t.name))),
@@ -947,14 +944,14 @@ fn required_rule(m: &Model, e: &typerule_ir::Entity, f: &typerule_ir::Field) -> 
     {
         return None;
     }
-    let sp = f.span.clone();
+    let sp = f.span;
     let present = Expr::new(
         ExprKind::Binary {
             op: BinOp::Ne,
-            lhs: Box::new(Expr::new(ExprKind::Name(f.name.clone()), sp.clone())),
-            rhs: Box::new(Expr::new(ExprKind::Lit(Lit::None), sp.clone())),
+            lhs: Box::new(Expr::new(ExprKind::Name(f.name.clone()), sp)),
+            rhs: Box::new(Expr::new(ExprKind::Lit(Lit::None), sp)),
         },
-        sp.clone(),
+        sp,
     );
     Some(match &f.required_when {
         Some(c) => vec![Expr::new(
@@ -966,7 +963,7 @@ fn required_rule(m: &Model, e: &typerule_ir::Entity, f: &typerule_ir::Field) -> 
                         op: UnOp::Not,
                         expr: Box::new(c.clone()),
                     },
-                    sp.clone(),
+                    sp,
                 )),
             },
             sp,
@@ -987,8 +984,8 @@ fn where_rule(m: &Model, e: &typerule_ir::Entity, f: &typerule_ir::Field) -> Opt
     {
         return None;
     }
-    let sp = f.span.clone();
-    let name = || Expr::new(ExprKind::Name(f.name.clone()), sp.clone());
+    let sp = f.span;
+    let name = || Expr::new(ExprKind::Name(f.name.clone()), sp);
     let bin = |op: BinOp, a: Expr, b: Expr| {
         Expr::new(
             ExprKind::Binary {
@@ -996,7 +993,7 @@ fn where_rule(m: &Model, e: &typerule_ir::Entity, f: &typerule_ir::Field) -> Opt
                 lhs: Box::new(a),
                 rhs: Box::new(b),
             },
-            sp.clone(),
+            sp,
         )
     };
     let holds = match f.where_.as_ref()? {
@@ -1020,11 +1017,7 @@ fn where_rule(m: &Model, e: &typerule_ir::Entity, f: &typerule_ir::Field) -> Opt
     };
     Some(bin(
         BinOp::Or,
-        bin(
-            BinOp::Eq,
-            name(),
-            Expr::new(ExprKind::Lit(Lit::None), sp.clone()),
-        ),
+        bin(BinOp::Eq, name(), Expr::new(ExprKind::Lit(Lit::None), sp)),
         holds,
     ))
 }
@@ -1102,7 +1095,7 @@ fn subst(e: &Expr, param: &str, field: &str) -> Option<Expr> {
         ExprKind::Set(items) => ExprKind::Set(items.iter().map(s).collect::<Option<Vec<_>>>()?),
         _ => return None,
     };
-    Some(Expr::new(kind, e.span.clone()))
+    Some(Expr::new(kind, e.span))
 }
 
 fn flow(prefix: &str, e: Flow) -> String {
@@ -1110,6 +1103,7 @@ fn flow(prefix: &str, e: Flow) -> String {
         Flow::Fail(m) | Flow::Denied(m) if prefix.is_empty() => m,
         Flow::Fail(m) | Flow::Denied(m) => format!("{prefix}: {m}"),
         Flow::Return(_) => format!("{prefix}: unexpected return"),
+        Flow::Break | Flow::Continue => format!("{prefix}: `break` or `continue` outside a loop"),
         Flow::Conflict(c) => format!(
             "{prefix}: changed by others in the meantime: {}",
             c.iter()
@@ -1374,7 +1368,8 @@ impl<'m> Run<'m> {
     ) -> Result<Option<()>, String> {
         // (record, position of the unique among its entity's): the first duplicate
         let mut first: Option<(Id, usize, String)> = None;
-        let mut plans: Vec<(String, usize, Vec<String>, Vec<String>, String)> = Vec::new();
+        type Plan = (String, usize, Vec<String>, Vec<String>, String);
+        let mut plans: Vec<Plan> = Vec::new();
         for (ent, p) in passes {
             let Some(t) = self.schema.entity_table(ent) else {
                 return Ok(None);
@@ -1599,7 +1594,7 @@ impl<'m> Run<'m> {
                     .store
                     .records
                     .get(&id)
-                    .map_or(true, |r| *r.ent != *e.name)
+                    .is_none_or(|r| *r.ent != *e.name)
                 {
                     continue;
                 }
@@ -2639,7 +2634,7 @@ fn rename_indexes(
 pub(crate) enum Done {
     /// nothing to do (`migrate` with the schema current and no pending migration)
     Nothing,
-    Report(MigrateReport),
+    Report(Box<MigrateReport>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2957,9 +2952,7 @@ pub(crate) fn deploy(
         }
         Ok(())
     })();
-    if let Err(e) = result {
-        return Err(e);
-    }
+    result?;
     out.steps = steps;
-    Ok(Ok(Done::Report(out)))
+    Ok(Ok(Done::Report(Box::new(out))))
 }

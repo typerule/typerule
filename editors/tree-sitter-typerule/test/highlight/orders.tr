@@ -13,6 +13,10 @@ entity Order:
     state: enum(Draft, Confirmed) default Draft
     #      ^ keyword
 
+    shown as f"{customer} {date}"
+    # <- keyword
+    #     ^ keyword
+
     margin = lines.sum(l => l.margin)
     # <- property
     #              ^ function.method.call

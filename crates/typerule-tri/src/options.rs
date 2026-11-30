@@ -455,7 +455,7 @@ fn vt_doc(vt: Vt) -> String {
         Vt::Text => "`\"text\"`".into(),
         Vt::Int => "a whole number".into(),
         Vt::Bool => "`true` · `false`".into(),
-        Vt::Word(set) if set.is_empty() => "a name".into(),
+        Vt::Word([]) => "a name".into(),
         Vt::Word(set) => set
             .iter()
             .map(|w| format!("`{w}`"))

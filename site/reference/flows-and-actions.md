@@ -70,9 +70,12 @@ When `record.act(…)` is called, in one transaction:
 
 `when` and `unless` are evaluated before the body runs.
 
-Automatic transitions (without `by`) are applied after each statement, together with the
-other automations, until nothing changes. A transition without `by` and without `when` never
-happens.
+Automatic transitions (without `by`) are applied together with the other automations, until
+nothing changes: at the end of every transaction, and after each statement of a fixture (in a
+test every statement is a transaction of its own, so the next one always sees them). Inside an
+action they come when its transaction ends: the rest of the body sees the records as it left
+them, so a step the body needs at once is an action (`by`) that it calls. A transition without
+`by` and without `when` never happens.
 
 ### Checks made by the compiler
 

@@ -143,7 +143,7 @@ pub fn size_bytes(number: &str, unit: &str) -> Option<u64> {
         _ => return None,
     };
     let b = n * k;
-    (b.is_finite() && b >= 1.0 && b < 1e15).then_some(b.round() as u64)
+    (1.0..1e15).contains(&b).then_some(b.round() as u64)
 }
 
 /// A size as people read it: `512 B`, `12.4 KB`, `10 MB`.

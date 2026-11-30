@@ -37,9 +37,12 @@ pub fn lift(defs: &[J]) -> Result<(File, Vec<String>), String> {
             Some("view") => items.push(Item::View(
                 lift_saved_view(d, &mut warnings).map_err(|e| format!("{what}: {e}"))?,
             )),
+            Some("record") => items.push(Item::Record(
+                crate::record::lift(d).map_err(|e| format!("{what}: {e}"))?,
+            )),
             other => {
                 return Err(format!(
-                    "{what}: a definition of kind app or view, not {other:?}"
+                    "{what}: a definition of kind app, view or record, not {other:?}"
                 ))
             }
         }

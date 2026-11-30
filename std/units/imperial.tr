@@ -1,0 +1,15 @@
+# The units of the United Kingdom: imperial volumes, the stone, the long ton and hundredweight
+# (`[project] units = ["imperial"]`, with the "customary" ones).
+
+seed:
+    let weight = UomCategory.single(c => c.name == "Weight")
+    let volume = UomCategory.single(c => c.name == "Volume")
+
+    Uom(code="gal_uk", name="Imperial gallons", category=volume, factor=4.54609)
+    Uom(code="qt_uk", name="Imperial quarts", category=volume, factor=1.1365225)
+    Uom(code="pt_uk", name="Imperial pints", category=volume, factor=0.56826125)
+    Uom(code="fl_oz_uk", name="Imperial fluid ounces", category=volume, factor=0.0284130625)
+
+    Uom(code="st", name="Stones", category=weight, factor=6.35029318)
+    Uom(code="ton_uk", name="Long tons", category=weight, factor=1016.0469088)
+    Uom(code="cwt_uk", name="Long hundredweights", category=weight, factor=50.80234544)

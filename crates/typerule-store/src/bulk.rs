@@ -271,7 +271,7 @@ impl Mem {
             self.indexes
                 .entry(ent.to_string())
                 .or_default()
-                .insert(field.to_string(), ok.then(|| Index::Refs(map)));
+                .insert(field.to_string(), ok.then_some(Index::Refs(map)));
         }
         &self.indexes[ent][field]
     }
@@ -310,10 +310,9 @@ impl Source for Mem {
         let V::Ref { id, .. } = value else {
             return None;
         };
-        match self.index(ent, field) {
-            Some(Index::Refs(m)) => Some(m.get(id).cloned().unwrap_or_default()),
-            None => None,
-        }
+        self.index(ent, field)
+            .as_ref()
+            .map(|Index::Refs(m)| m.get(id).cloned().unwrap_or_default())
     }
 
     fn rows(&mut self, _ledger: &str, _filter: Option<(&str, &V)>) -> Vec<LedgerRow> {
@@ -1833,7 +1832,7 @@ impl HistoryIn<'_> {
         crate::conn::copy_escape(buf, &field);
         buf.push('\t');
         crate::conn::copy_escape(buf, &value);
-        let _ = write!(buf, "\t{salt}\n");
+        let _ = writeln!(buf, "\t{salt}");
         true
     }
 }

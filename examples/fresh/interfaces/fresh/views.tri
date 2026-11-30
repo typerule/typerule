@@ -1,0 +1,28 @@
+# Saved views for the people who work on the lots and the recalls.
+
+view "Expiring soon" of Lot:
+    description: "Lots on sale that expire in the next three days: offer them to the outlet first."
+    share: role Warehouse use, role Sales use, role Admin change
+    fields: code, product, expiry, available, room, supplier
+    where: state is Available and expiry <= today() + 3 days
+    sort: expiry, code
+
+view "Rejected at the door" of Lot:
+    description: "Lots that arrived too warm: for the claim to the supplier."
+    share: role Buyer use, role Quality use, role Admin change
+    fields: code, product, supplier, received, arrival_temp, qty
+    where: state is Rejected
+    sort: received
+
+view "Open recalls" of Recall:
+    description: "Recalls still waiting for a customer to confirm."
+    share: role Quality use, role Admin change
+    fields: lot, reason, opened, supplier, customer_count, pending
+    where: state is Open
+    sort: opened
+
+view "Write-offs" of WriteOff:
+    description: "Everything that left the stock without being sold."
+    share: role Buyer use, role Quality use, role Admin change
+    fields: date, lot, reason, qty, value, note
+    sort: date desc

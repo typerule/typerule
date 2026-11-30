@@ -39,6 +39,70 @@ pub const STD_SOURCES: &[(&str, &str)] = &[
     ("time", include_str!("../../../std/time.tr")),
 ];
 
+/// The families of units a project may add to those of `std.uom` (`[project] units = ["us"]`
+/// in typerule.toml): their name, their source, and the families they bring with them.
+pub const STD_UNITS: &[(&str, &str, &[&str])] = &[
+    (
+        "customary",
+        include_str!("../../../std/units/customary.tr"),
+        &[],
+    ),
+    (
+        "us",
+        include_str!("../../../std/units/us.tr"),
+        &["customary"],
+    ),
+    (
+        "imperial",
+        include_str!("../../../std/units/imperial.tr"),
+        &["customary"],
+    ),
+    (
+        "engineering",
+        include_str!("../../../std/units/engineering.tr"),
+        &[],
+    ),
+];
+
+/// The families of units a project asks for in its typerule.toml (`[project] units = ["us"]`),
+/// with those they bring, in the order of `STD_UNITS`; or why they cannot be read.
+pub fn read_units(root: &Path) -> Result<Vec<&'static str>, String> {
+    let Some(value) = project_setting(root, "units") else {
+        return Ok(Vec::new());
+    };
+    let known = || {
+        STD_UNITS
+            .iter()
+            .map(|(n, ..)| *n)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let inner = value.trim();
+    let Some(inner) = inner.strip_prefix('[').and_then(|v| v.strip_suffix(']')) else {
+        return Err(format!("typerule.toml: units is a list of families of units, such as `units = [\"us\"]` (known: {})", known()));
+    };
+    let mut want: Vec<&str> = Vec::new();
+    for name in inner
+        .split(',')
+        .map(|n| n.trim().trim_matches('"'))
+        .filter(|n| !n.is_empty())
+    {
+        let Some((n, _, with)) = STD_UNITS.iter().find(|(n, ..)| *n == name) else {
+            return Err(format!(
+                "typerule.toml: units `{name}` is not a family of units (known: {})",
+                known()
+            ));
+        };
+        want.push(n);
+        want.extend(with.iter());
+    }
+    Ok(STD_UNITS
+        .iter()
+        .map(|(n, ..)| *n)
+        .filter(|n| want.contains(n))
+        .collect())
+}
+
 /// Pseudo-directory of the standard library files.
 pub fn std_dir() -> PathBuf {
     PathBuf::from("<std>")
@@ -170,6 +234,7 @@ impl Project {
     ) -> std::io::Result<Project> {
         read_edition(root).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         read_timezone(root).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        read_units(root).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         manifest::read(root)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let mut paths = Vec::new();
@@ -179,9 +244,8 @@ impl Project {
             collect_tri(&interfaces, &mut paths)?;
         }
         for p in overlays.keys() {
-            let code = p.extension().map_or(false, |e| e == "tr" || e == "trp");
-            let interface =
-                p.extension().map_or(false, |e| e == "tri") && p.starts_with(&interfaces);
+            let code = p.extension().is_some_and(|e| e == "tr" || e == "trp");
+            let interface = p.extension().is_some_and(|e| e == "tri") && p.starts_with(&interfaces);
             if p.starts_with(root) && (code || interface) && !paths.contains(p) {
                 paths.push(p.clone());
             }
@@ -210,9 +274,25 @@ impl Project {
                 kind: FileKind::Std,
             })
             .collect();
+        // the families of units the project asks for, after `std.uom`
+        let families = read_units(root).unwrap_or_default(); // fallback: `load` refused a wrong one
+        for name in families {
+            let text = STD_UNITS
+                .iter()
+                .find(|(n, ..)| *n == name)
+                .map_or("", |(_, t, _)| t);
+            files.push(SourceFile {
+                id: FileId(0),
+                path: std_dir().join(format!("units/{name}.tr")),
+                module: format!("std.units.{name}"),
+                text: text.to_string(),
+                parse: typerule_syntax::parse(text),
+                kind: FileKind::Std,
+            });
+        }
         for (path, text) in sources {
             let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-            if path.extension().map_or(false, |e| e == "tri") {
+            if path.extension().is_some_and(|e| e == "tri") {
                 let module = format!(
                     "tri:{}",
                     rel.with_extension("").to_string_lossy().replace('\\', "/")
@@ -325,7 +405,7 @@ fn collect_tr(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
                 continue;
             }
             collect_tr(&path, out)?;
-        } else if path.extension().map_or(false, |e| e == "tr" || e == "trp") {
+        } else if path.extension().is_some_and(|e| e == "tr" || e == "trp") {
             out.push(path);
         }
     }
@@ -341,7 +421,7 @@ fn collect_tri(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         }
         if path.is_dir() {
             collect_tri(&path, out)?;
-        } else if path.extension().map_or(false, |e| e == "tri") {
+        } else if path.extension().is_some_and(|e| e == "tri") {
             out.push(path);
         }
     }

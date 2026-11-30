@@ -356,20 +356,20 @@ impl<'m> Interp<'m> {
                     (usize::MAX, _) => Some(V::Int(g.count as i64)),
                     (a, None) => match f.func {
                         // the language's `sum` refuses a missing value, SQL's leaves it out
-                        "sum" if g.aggs[a].rows < g.count as u64 => {
+                        "sum" if g.aggs[a].rows < g.count => {
                             return fail(format!(
                                 "sum: a value is none (in {} of the {} rows of a group): a missing value is not zero, give it a default with `??`",
-                                g.count as u64 - g.aggs[a].rows,
+                                g.count - g.aggs[a].rows,
                                 g.count
                             ));
                         }
                         "sum" => sum_value(&g.aggs[a]),
                         _ => minmax_value(&g.aggs[a]),
                     },
-                    (_, Some(c)) if g.aggs[c].rows < g.count as u64 => {
+                    (_, Some(c)) if g.aggs[c].rows < g.count => {
                         return fail(format!(
                             "avg: a value is none (in {} of the {} rows of a group): a missing value is not zero, give it a default with `??` or leave it out with `where`",
-                            g.count as u64 - g.aggs[c].rows,
+                            g.count - g.aggs[c].rows,
                             g.count
                         ));
                     }

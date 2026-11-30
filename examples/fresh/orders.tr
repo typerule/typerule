@@ -1,0 +1,117 @@
+# Goods out. Confirming an order picks its lots: first expired, first out, among the lots that
+# still have the shelf life the customer wants at delivery. The picks reserve the stock; they
+# take it out of the ledger when the order ships.
+
+from catalog import Product, Customer
+from lots import Lot, Stock, WriteOffReason, WriteOff
+
+
+entity Order:
+    number: Code unique
+    customer: Customer
+    delivery: Date
+    state: enum(Draft, Confirmed, Shipped, Cancelled) default Draft
+    lines: [OrderLine]
+
+    # the earliest expiry the customer accepts for this delivery
+    accepts_from: Date = delivery + customer.min_shelf
+    total: Money<EUR> = lines.sum(l => l.amount)
+    cost: Money<EUR> = lines.sum(l => l.cost)
+    margin: Money<EUR> = total - cost
+    line_count = lines.count()
+    short_lines = lines.count(l => l.short > 0)
+
+    frozen when state in {Shipped, Cancelled}
+
+    check customer.active or state is not Draft, "The customer is not active"
+
+    flow state:
+        Draft -> Confirmed              by confirm
+        Confirmed -> Shipped            by ship
+        Draft | Confirmed -> Cancelled  by cancel
+
+    action confirm:
+        require line_count > 0, "The order has no lines"
+        self.allocate()
+        for l in lines.where(l => l.short > 0):
+            fail f"Not enough {l.product.name} expiring on {accepts_from} or later: {l.short} missing"
+
+    action ship:
+        require short_lines == 0, "Some lines are not fully picked: allocate again or change their quantities"
+
+    # first expired, first out: for each line, what is missing is taken from the lots that
+    # expire first, among those fresh enough for the customer
+    action allocate:
+        require state in {Draft, Confirmed}, "Only an open order is allocated"
+        for l in lines.where(l => l.short > 0):
+            let missing = l.short
+            for lot in Lot.where(x => x.product == l.product and x.state is Available and x.expiry >= accepts_from).sort_by(x => x.expiry):
+                if lot.available > 0:
+                    let take = min(missing, lot.available)
+                    Pick(line=l, lot=lot, qty=take)
+                    missing = missing - take
+                if missing <= 0:
+                    break
+
+
+entity OrderLine:
+    order: Order parent
+    product: Product where p => p.active
+    qty: Qty<product.uom> where > 0
+    price: Price<EUR, product.uom> default product.price    # the list price when the line was written
+    picks: [Pick]
+    # how a line is shown (and found by the search of the order's lines): what it sells
+    shown as f"{product.name} {qty}"
+    live_picks = picks.where(p => not p.withdrawn)
+
+    amount: Money<EUR> = (qty * price).round()
+    allocated: Qty<product.uom> = live_picks.sum(p => p.qty)
+    short: Qty<product.uom> = qty - allocated
+    cost: Money<EUR> = live_picks.sum(p => p.value)
+
+    check allocated <= qty, "Picked more than ordered"
+
+
+# a quantity of one lot for one line
+entity Pick:
+    line: OrderLine parent
+    lot: Lot where l => l.product == line.product
+    qty: Qty<line.product.uom> where > 0
+    # taken off the order when its lot expired or was recalled before shipping: kept, so the
+    # order shows what happened
+    withdrawn: Bool default false
+    shown as f"{lot.code} {qty}"
+
+    value: Money<EUR> = (qty * lot.cost).round()
+
+    check lot.expiry >= line.order.accepts_from, "The lot expires too soon for this customer"
+    check withdrawn or lot.state is Available or line.order.state in {Shipped, Cancelled}, "The lot cannot be sold any more"
+
+    post to Stock when line.order.state is Shipped and not withdrawn:
+        add(product=lot.product, lot=lot, qty=-qty, value=-value)
+
+
+extend Lot:
+    picks: [Pick]
+    # reserved by the orders not shipped yet
+    reserved: Qty<product.uom> = picks.where(p => not p.withdrawn and p.line.order.state in {Draft, Confirmed}).sum(p => p.qty)
+    available: Qty<product.uom> = on_hand - reserved if state is Available else Qty(0, product.uom)
+    sold: Qty<product.uom> = picks.where(p => not p.withdrawn and p.line.order.state is Shipped).sum(p => p.qty)
+
+    # the lot leaves the open orders, which are picked again from other lots, and what is left
+    # of it is written off
+    action withdraw(reason: WriteOffReason):
+        require state in {Expired, Recalled}, "Only an expired or recalled lot is withdrawn"
+        let open = picks.where(p => not p.withdrawn and p.line.order.state is Confirmed)
+        let orders = open.map(p => p.line.order).distinct()
+        for p in open:
+            p.withdrawn = true
+        for o in orders:
+            o.allocate()
+        if on_hand > 0:
+            WriteOff(lot=self, qty=on_hand, reason=reason)
+
+
+extend Customer:
+    orders: [Order]
+    revenue: Money<EUR> = orders.where(o => o.state is Shipped).sum(o => o.total)

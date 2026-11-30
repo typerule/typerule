@@ -67,7 +67,7 @@ fn is_derived(model: &Model, n: &Node) -> bool {
         || model
             .entity(&n.0)
             .and_then(|e| model.find_field(e, &n.1))
-            .map_or(false, |f| f.formula.is_some())
+            .is_some_and(|f| f.formula.is_some())
 }
 
 pub fn trace(
@@ -147,7 +147,7 @@ pub fn trace(
         let live = e
             .frozen
             .as_ref()
-            .map_or(false, |own| own.live.iter().any(|l| l == field))
+            .is_some_and(|own| own.live.iter().any(|l| l == field))
             || e.live_decls.iter().any(|(l, _)| l == field);
         let when = if owner.name == e.name {
             format!("frozen when {}", print::expr(&fr.when))
@@ -204,8 +204,8 @@ pub fn trace(
             }
             let flow_governed = model
                 .entity(&n.0)
-                .map_or(false, |e| e.flows.iter().any(|fl| fl.field == n.1));
-            let ledger = model.entity(&n.0).map_or(false, |e| e.is_ledger);
+                .is_some_and(|e| e.flows.iter().any(|fl| fl.field == n.1));
+            let ledger = model.entity(&n.0).is_some_and(|e| e.is_ledger);
             out.push_str(&format!("  {}\n", label(n)));
             if !flow_governed && !ledger {
                 out.push_str("      user, through forms and API\n");

@@ -93,6 +93,10 @@ view "To ship" of Order:
   `fields`, `confirm`…): docs/TRI.md in the repository lists them all, with the exact grammar.
 - **A button** runs an action as code calls it: `run: @order.ship(carrier=Road)`,
   `run: Order[42].confirm()`.
+- **Bindings**: `apply Pick: order -> line.order` filters a component's rows of `Pick` by the
+  filter or selected record `@order` through the path `line.order` (the lines of the selected
+  order); `apply Order: state -> none` turns a filter off for it; the path's type is checked
+  against the filter's.
 - **Sheets**: `tab s1 "Pivot" free 200 x 10:` and its cells: `A1 bold: "Region"`,
   `A2: = Order.count()`, `width A 160`, `merge A1:D1`, `freeze rows 1`.
 - What the client stores and has no syntax is kept as `config <key>: <value>`: nothing is lost.
@@ -127,6 +131,68 @@ form quick "Quick order" width 10:
   `select <Entity> as <name>` (published as `@name` for the other components). `message` is
   shown after a success; `confirm` asks before submitting.
 - Made in the client too: a form's settings have the mode **Custom**.
+
+## Record views
+
+A **record view** says how a record of an entity is shown in the record pane of the web client
+(the pane beside the grid): its sections, the fields left out, alerts, values and small tables
+computed for it, the tables of its lines and their columns, where its actions go. It is a file's
+item like an app or a view, `record of Order:` (the entity's default) or `record "Warehouse" of
+Order:`, checked with the code; there is no copy of it in the database.
+
+```python
+record of Order:
+    top: confirm, ship
+    bottom: cancel
+    lists: lines
+    alert warning when short_lines > 0: "{short_lines} lines are not fully picked"
+    alert info when state is Draft and delivery <= today() + 1 day: "Delivered tomorrow: confirm it today"
+    section "Order": number, customer, delivery, state
+    section "Totals": total, cost, margin
+    summary "By product": lines.group_by(l => l.product)
+        .map(g => (product: g.key, lines: g.items.count(), amount: g.items.sum(l => l.amount)))
+    list lines:
+        fields: product, qty, price, amount, allocated, short
+        sum: qty, amount
+        open: "Picking"
+    action cancel:
+        confirm: "Cancel this order? Its picks free the stock."
+
+record "Warehouse" of Order:
+    for: Warehouse
+    top: ship
+    hide: cost, margin
+    section "To ship": number, customer, delivery, state
+
+record "Picking" of OrderLine:
+    section "Line": product, qty, allocated, short
+    list picks:
+        fields: lot, qty, withdrawn
+        sum: qty
+        sort: qty desc
+```
+
+| Line | Meaning |
+|---|---|
+| `description: "…"` | what it is for, shown when it is picked |
+| `for: Warehouse, Admin` | the roles whose users open the entity's records in it |
+| `top: …` · `bottom: …` | the actions shown above and below the record (when allowed now); the others go to its `…` menu |
+| `hide: cost, margin` | fields left out (a role that may not read a field never sees it anyway: `hide` of [Security](/reference/security#hidden-fields)) |
+| `lists: lines, picks` | the tables of lines shown, in this order (every one when not said) |
+| `section "Title" [when cond]: a, b` | fields together under a title; `when`: only while the condition holds. The fields no section names are under **More fields** |
+| `alert info\|warning\|danger when cond: "text {expr}"` | a message while the condition holds; the text is an f-string of the record |
+| `compute name: expr` | a value shown, computed when the record is read |
+| `summary "Title": expr` | a small table: a list of tuples (each tuple a row, its names the columns) or of values |
+| `list field:` + `fields`, `sum`, `sort`, `open`, `row`, `selection` | a table of lines: its columns, the columns with a total, the order of its rows (`sort: delivery desc, number`; without it the lines as entered, the records pointing to it the newest first), the record view its rows open in, actions on each row, actions on the rows selected |
+| `action name:` + `label`, `confirm` | a button's text, and a question asked before it runs |
+
+Which view a record opens in: the one picked in the pane's **View** menu (kept per entity in
+the browser), else the one the list it was opened from names (`open: "Picking"`), else the one
+`for` a role of the user, else the default; without any, every field and every table. The
+conditions, alerts, values and summaries are computed by the server, as the user, when the
+record is read: they may read the clock (`today()`), as a view's `where` may. Every name is
+checked: a field, a table that is not a field of lines, an action, a role, a view named by
+`open` that does not exist are errors at their line, in `typerule check` and in the editor.
 
 ## Code apps and data apps
 

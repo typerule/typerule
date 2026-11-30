@@ -1,0 +1,11 @@
+# Un ordine di vendita nel pannello del record: testata, righe, totali, consegne, il resto.
+record of SalesOrder:
+    top: send, confirm
+    bottom: lock, cancel
+    lists: lines
+    section "Testata": number, customer, date, valid_until, pricelist, currency, state
+    section "Totali": untaxed, tax, total
+    section "Altro": salesperson, payment_term, delivery_address, notes
+    list lines:
+        fields: product, description, qty, uom, price, discount, tax, subtotal
+        sum: subtotal

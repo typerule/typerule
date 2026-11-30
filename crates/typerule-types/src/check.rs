@@ -1,6 +1,6 @@
 //! The checker proper. See lib.rs for what it proves.
 
-use crate::ty::{Fact, Num, Unit, T};
+use crate::ty::{either, Fact, Num, Refine, Unit, T};
 use std::collections::{HashMap, HashSet};
 use typerule_ir::*;
 use typerule_sema::{Diagnostic, Severity};
@@ -26,8 +26,9 @@ pub struct Report {
     pub writes: HashMap<Node, Vec<(String, Span)>>,
     /// type of every field and formula, relative to its own record
     pub field_types: HashMap<Node, T>,
-    /// type of every `sum(…)` of amounts, quantities or prices, by the span of the call:
-    /// the zero of an empty sum (units are paths in the scope of the call)
+    /// type of every `sum(…)` of amounts, quantities or prices, by the span of the call (the
+    /// zero of an empty sum), and of every `0` written for one (`x ?? 0`, `a if c else 0`);
+    /// units are paths in the scope of the call or of the `0`
     pub sum_types: HashMap<Span, T>,
     /// every member of a record named in the code (`o.total`, `o.confirm()`), by the span of
     /// its name: find references and rename in the editor
@@ -134,6 +135,9 @@ struct Checker<'m> {
     diags: Vec<Diagnostic>,
     /// unit code → category
     units: HashMap<String, String>,
+    /// units whose scale does not start at zero (temperatures): converted with `.to()`, never
+    /// added to one another
+    offsets: HashSet<String>,
     currencies: HashSet<String>,
     scopes: Vec<HashMap<String, Local>>,
     /// collection facts for lambda parameters
@@ -142,8 +146,16 @@ struct Checker<'m> {
     /// inside a `per company` member: bare `company` is the company being computed
     company_ctx: bool,
     in_formula: bool,
+    /// how many `for` loops the statement being checked is in (`break`, `continue`)
+    loops: usize,
     in_fstring: usize,
-    narrowed: Vec<String>,
+    /// What the tests around an expression proved of the values at these paths: after
+    /// `if x != none:`, `x` is not none; after `if o.state in [Draft, Open]:`, `o.state` is
+    /// one of those.
+    narrowed: Vec<(Vec<String>, Refine)>,
+    /// The type of a value that is not at a path (`lines.first()`), by the name its units are
+    /// rebased on (`#<offset>`)
+    pseudo: HashMap<String, T>,
     /// The next `match`/`if`/`when` is a statement: its branches give no value, so they
     /// need not be of one type.
     discard_next: bool,
@@ -247,6 +259,24 @@ fn writes(m: &Model, stmts: &[Stmt], out: &mut Vec<Span>) {
     }
 }
 
+/// The types of the language, besides text: no record or enum may take their names.
+const LANGUAGE_TYPES: &[&str] = &[
+    "Int",
+    "Decimal",
+    "Percent",
+    "Bool",
+    "Date",
+    "DateTime",
+    "Duration",
+    "DateRange",
+    "YearMonth",
+    "Role",
+    "Money",
+    "Price",
+    "Qty",
+    "Exact",
+];
+
 const TEXT_TYPES: &[&str] = &[
     "Text",
     "Code",
@@ -256,10 +286,6 @@ const TEXT_TYPES: &[&str] = &[
     "Barcode",
     "File",
 ];
-
-fn path_str(p: &[String]) -> String {
-    p.join(".")
-}
 
 /// `a` or `an` before a word of a message: `an Invoice`, `a Unit`, `an argument`.
 pub(crate) fn article(word: &str) -> &'static str {
@@ -281,14 +307,17 @@ impl<'m> Checker<'m> {
             m,
             diags: Vec::new(),
             units: HashMap::new(),
+            offsets: HashSet::new(),
             currencies: HashSet::new(),
             scopes: vec![Default::default()],
             facts: HashMap::new(),
             entity: None,
             company_ctx: false,
             in_formula: false,
+            loops: 0,
             in_fstring: 0,
             narrowed: Vec::new(),
+            pseudo: HashMap::new(),
             discard_next: false,
             fn_ret: None,
             group_key: None,
@@ -351,7 +380,7 @@ impl<'m> Checker<'m> {
             if self
                 .reads
                 .get(&cur)
-                .map_or(true, |v| !v.iter().any(|(n, _)| *n == node))
+                .is_none_or(|v| !v.iter().any(|(n, _)| *n == node))
             {
                 self.reads.entry(cur).or_default().push((node, span));
             }
@@ -378,14 +407,32 @@ impl<'m> Checker<'m> {
     // ---- seeds: units and currencies ------------------------------------------------------
 
     fn collect_units(&mut self) {
+        // the categories of every seed: a seed adds units to one of another seed by its name
+        // (`category=UomCategory.single(c => c.name == "Weight")`)
+        let mut known: HashSet<String> = HashSet::new();
+        for seed in &self.m.seeds {
+            for s in &seed.body {
+                if let StmtKind::Let { value, .. } = &s.kind {
+                    if let Some(("UomCategory", args)) = call_parts(value) {
+                        known.extend(str_arg(args, "name"));
+                    }
+                }
+            }
+        }
         for seed in &self.m.seeds {
             let mut cats: HashMap<String, String> = HashMap::new();
             for s in &seed.body {
                 match &s.kind {
                     StmtKind::Let { name, value, .. } => {
-                        if let Some((callee, args)) = call_parts(value) {
-                            if callee == "UomCategory" {
+                        match call_parts(value) {
+                            Some(("UomCategory", args)) => {
                                 if let Some(n) = str_arg(args, "name") {
+                                    cats.insert(name.clone(), n);
+                                }
+                            }
+                            // `let weight = UomCategory.single(c => c.name == "Weight")`
+                            _ => {
+                                if let Some(n) = named_category(value, &known) {
                                     cats.insert(name.clone(), n);
                                 }
                             }
@@ -401,9 +448,17 @@ impl<'m> Checker<'m> {
                                         .find(|a| a.name.as_deref() == Some("category"))
                                         .and_then(|a| match &a.value.kind {
                                             ExprKind::Name(v) => cats.get(v).cloned(),
-                                            _ => None,
+                                            _ => named_category(&a.value, &known),
                                         })
                                         .unwrap_or_default();
+                                    // a scale that does not start at zero (`degC`, `degF`)
+                                    let offset = args.iter().any(|a| {
+                                        a.name.as_deref() == Some("offset")
+                                            && !matches!(&a.value.kind, ExprKind::Lit(Lit::Number(n)) if n.trim_start_matches(['0', '.']).is_empty())
+                                    });
+                                    if offset {
+                                        self.offsets.insert(code.clone());
+                                    }
                                     self.units.insert(code, cat);
                                 }
                                 ("Currency", Some(code)) => {
@@ -429,6 +484,22 @@ impl<'m> Checker<'m> {
         let m = self.m;
         for (span, message) in &m.errors {
             self.error(*span, message.clone());
+        }
+        // a record or an enum named as a type of the language would never be read: `Price`
+        // in a type is the price, `Price(…)` builds one
+        let named: Vec<(&str, Span)> = m
+            .entities
+            .iter()
+            .map(|e| (e.name.as_str(), e.span))
+            .chain(m.enums.iter().map(|e| (e.name.as_str(), e.span)))
+            .collect();
+        for (name, span) in named {
+            if TEXT_TYPES.contains(&name) || LANGUAGE_TYPES.contains(&name) {
+                self.error(
+                    span,
+                    format!("`{name}` is a type of the language: give it another name"),
+                );
+            }
         }
         for e in &m.entities {
             self.check_entity(e);
@@ -537,9 +608,10 @@ impl<'m> Checker<'m> {
         while !pending.is_empty() {
             let before = pending.len();
             pending.retain(|fx| {
-                let ready = fx.extends.as_ref().map_or(true, |p| {
-                    done.contains(p) || !m.fixtures.iter().any(|f| &f.name == p)
-                });
+                let ready = fx
+                    .extends
+                    .as_ref()
+                    .is_none_or(|p| done.contains(p) || !m.fixtures.iter().any(|f| &f.name == p));
                 if !ready {
                     return true;
                 }
@@ -571,7 +643,7 @@ impl<'m> Checker<'m> {
             for p in &metric.params {
                 let t =
                     p.ty.as_ref()
-                        .map(|t| self.decl_ty(t, &[p.name.clone()]))
+                        .map(|t| self.decl_ty(t, std::slice::from_ref(&p.name)))
                         .unwrap_or(T::Unknown);
                 self.bind(&p.name, self.param_unit_root(&p.name, t));
             }
@@ -718,9 +790,38 @@ impl<'m> Checker<'m> {
         }
     }
 
+    /// `shown as`: once by default and once per name, on an entity whose records are shown
+    /// apart from one another (not a value record, a trait, a ledger)
+    fn check_shown(&mut self, e: &'m Entity) {
+        let mut seen: Vec<&str> = Vec::new();
+        for f in e.fields.iter().filter(|f| f.label.is_some()) {
+            let v = f.label.as_deref().unwrap_or_default(); // fallback: filtered on Some above
+            if e.kind != EntityKind::Entity || e.is_ledger {
+                self.error(
+                    f.span,
+                    format!(
+                        "`shown as` is for an entity: {} shows its values as they are",
+                        e.name
+                    ),
+                );
+                continue;
+            }
+            if seen.contains(&v) {
+                let what = if v.is_empty() {
+                    "`shown as`".to_string()
+                } else {
+                    format!("`shown as {v}:`")
+                };
+                self.error(f.span, format!("{what} is declared twice in {}", e.name));
+            }
+            seen.push(v);
+        }
+    }
+
     fn check_entity(&mut self, e: &'m Entity) {
         self.check_relations_and_traits(e);
         self.check_record_format(e);
+        self.check_shown(e);
         self.entity = Some(e);
         let self_root = vec!["self".to_string()];
         for f in &e.fields {
@@ -737,7 +838,7 @@ impl<'m> Checker<'m> {
                 }
             }
             if let Some(formula) = &f.formula {
-                self.in_formula = true;
+                self.in_formula = !crate::query_formula(&f.name);
                 self.current = Some((e.name.clone(), f.name.clone()));
                 let t = self.infer(formula);
                 self.current = None;
@@ -809,8 +910,9 @@ impl<'m> Checker<'m> {
                 self.push();
                 if let ExprKind::Lambda { params, body } = &c.cond.kind {
                     if let Some(p) = params.first() {
-                        // rows of a group share its key columns
-                        let facts = c
+                        // rows of a group share its key columns, and what the ledger's row
+                        // rules make equal to them (`check product == lot.product`)
+                        let mut facts: Vec<Fact> = c
                             .per
                             .iter()
                             .map(|k| Fact {
@@ -818,6 +920,8 @@ impl<'m> Checker<'m> {
                                 target: vec![p.clone(), "key".into(), k.clone()],
                             })
                             .collect();
+                        let derived = self.ledger_facts(&e.name, &facts);
+                        facts.extend(derived);
                         self.bind(
                             p,
                             T::Coll {
@@ -871,7 +975,7 @@ impl<'m> Checker<'m> {
                 self.error(*span, format!("`live {n}`: {} is never frozen (it has no `frozen when`, and it is not a line of a document that has one)", e.name));
             } else if !has(n) {
                 self.error(*span, format!("`{n}` is not a field of {}", e.name));
-            } else if m.find_field(e, n).map_or(false, |f| f.formula.is_none()) {
+            } else if m.find_field(e, n).is_some_and(|f| f.formula.is_none()) {
                 self.error(*span, format!("`live {n}`: only formulas can be live (`{n}` is stored; to change it on a frozen record use `except`)"));
             }
         }
@@ -1099,7 +1203,7 @@ impl<'m> Checker<'m> {
         if segments.len() == 1 {
             let is_field = self
                 .entity
-                .map_or(false, |e| self.m.find_field(e, first).is_some());
+                .is_some_and(|e| self.m.find_field(e, first).is_some());
             let is_local = self.local(first).is_some();
             // `Qty<g>` next to a field `g`: grams, or the unit of the field? Neither silently.
             if (is_field || is_local)
@@ -1312,6 +1416,33 @@ impl<'m> Checker<'m> {
                 }
             }
         }
+        // quantities in different units of one kind: either unit
+        if let (T::Qty { unit: p, .. }, T::Qty { unit: q, .. }) = (a.unopt(), b.unopt()) {
+            if p != q {
+                if let (Some(mut us), Some(vs)) = (self.unit_values(p), self.unit_values(q)) {
+                    us.extend(
+                        vs.into_iter()
+                            .filter(|v| !us.contains(v))
+                            .collect::<Vec<_>>(),
+                    );
+                    let unit = if us.len() == 1 {
+                        Unit::Const(us.remove(0))
+                    } else {
+                        Unit::OneOf(us)
+                    };
+                    let opt = matches!(a, T::Opt(_)) || matches!(b, T::Opt(_));
+                    let t = unify(a, b);
+                    let t = match t.unopt() {
+                        T::Qty { exact, .. } => T::Qty {
+                            unit,
+                            exact: *exact,
+                        },
+                        _ => t,
+                    };
+                    return if opt { T::opt(t) } else { t };
+                }
+            }
+        }
         unify(a, b)
     }
 
@@ -1343,9 +1474,10 @@ impl<'m> Checker<'m> {
                 binding: None,
             } = &s.kind
             {
-                if then.last().map_or(false, |l| {
-                    matches!(l.kind, StmtKind::Return(_) | StmtKind::Fail(_))
-                }) {
+                if then
+                    .last()
+                    .is_some_and(|l| matches!(l.kind, StmtKind::Return(_) | StmtKind::Fail(_)))
+                {
                     let f = self.facts_false(cond);
                     self.narrowed.extend(f);
                 }
@@ -1428,8 +1560,20 @@ impl<'m> Checker<'m> {
                         self.bind(n, t);
                     }
                 }
+                self.loops += 1;
                 self.stmts(body);
+                self.loops -= 1;
                 self.pop();
+            }
+            StmtKind::Break | StmtKind::Continue => {
+                if self.loops == 0 {
+                    let kw = if matches!(s.kind, StmtKind::Break) {
+                        "break"
+                    } else {
+                        "continue"
+                    };
+                    self.error(s.span, format!("`{kw}` is only used inside a `for` loop"));
+                }
             }
             StmtKind::Return(e) => {
                 if let Some(e) = e {
@@ -1562,9 +1706,7 @@ impl<'m> Checker<'m> {
                 self.narrowed = saved;
                 // what a test proved about the target holds no more after it is assigned
                 if let Some(p) = self.path(target) {
-                    let p = path_str(&p);
-                    let prefix = format!("{p}.");
-                    self.narrowed.retain(|n| n != &p && !n.starts_with(&prefix));
+                    self.narrowed.retain(|(q, _)| !q.starts_with(&p));
                 }
                 if matches!(vt, T::None) && !matches!(tt, T::Opt(_) | T::Unknown | T::None) {
                     let name = match &target.kind {
@@ -1651,47 +1793,93 @@ impl<'m> Checker<'m> {
 
     // ---- narrowing --------------------------------------------------------------------
 
-    /// Paths known to be non-none when `cond` is true.
-    fn facts_true(&self, cond: &Expr) -> Vec<String> {
+    /// What `cond` proves of the values at paths when it is true: `x != none`,
+    /// `x in [g, kg]`, `x == Draft`, `x is Kit`, and their `and`, `or` and `not`.
+    fn facts_true(&mut self, cond: &Expr) -> Vec<(Vec<String>, Refine)> {
+        self.facts(cond, true)
+    }
+
+    /// What `cond` proves of the values at paths when it is false.
+    fn facts_false(&mut self, cond: &Expr) -> Vec<(Vec<String>, Refine)> {
+        self.facts(cond, false)
+    }
+
+    fn facts(&mut self, cond: &Expr, holds: bool) -> Vec<(Vec<String>, Refine)> {
+        let at = |c: &Self, e: &Expr, r: Refine| -> Vec<(Vec<String>, Refine)> {
+            c.path(e).map(|p| (p, r)).into_iter().collect()
+        };
         match &cond.kind {
-            ExprKind::Binary {
-                op: BinOp::And,
-                lhs,
-                rhs,
-            } => {
-                let mut v = self.facts_true(lhs);
-                v.extend(self.facts_true(rhs));
-                v
+            // `lines.all(i => …)`, `not lines.any(i => …)`, `lines.none(i => …)`: each element
+            ExprKind::Call { callee, args } => {
+                let ExprKind::Field { base, name, .. } = &callee.kind else {
+                    return Vec::new();
+                };
+                let each = match (name.as_str(), holds) {
+                    ("all", true) => true,
+                    ("none", true) | ("any", false) => false,
+                    _ => return Vec::new(),
+                };
+                let facts = self.lambda_facts(args, &T::Unknown, each);
+                if facts.is_empty() {
+                    return Vec::new();
+                }
+                at(self, base, Refine::Each(facts))
             }
-            ExprKind::Binary {
-                op: BinOp::Ne,
-                lhs,
-                rhs,
-            } if is_none(rhs) => self
-                .path(lhs)
-                .map(|p| vec![path_str(&p)])
-                .unwrap_or_default(),
-            ExprKind::Binary {
-                op: BinOp::Is | BinOp::Eq,
-                lhs,
-                rhs,
-            } if !is_none(rhs) => {
-                // `x?.kind is Kit` → x is not none
+            ExprKind::Unary {
+                op: UnOp::Not,
+                expr,
+            } => self.facts(expr, !holds),
+            // both hold, or one of them (`not (a or b)` is `not a and not b`)
+            ExprKind::Binary { op, lhs, rhs } if matches!(op, BinOp::And | BinOp::Or) => {
+                let (l, r) = (self.facts(lhs, holds), self.facts(rhs, holds));
+                if (*op == BinOp::And) == holds {
+                    let mut v = l;
+                    v.extend(r);
+                    v
+                } else {
+                    either(&l, &r)
+                }
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                let positive = match op {
+                    BinOp::Eq | BinOp::Is | BinOp::In => true,
+                    BinOp::Ne | BinOp::IsNot | BinOp::NotIn => false,
+                    _ => return Vec::new(),
+                };
+                // `x == v` held, or `x != v` failed
+                let equal = positive == holds;
+                if is_none(rhs) {
+                    return if equal {
+                        Vec::new()
+                    } else {
+                        at(self, lhs, Refine::Some)
+                    };
+                }
                 let mut out = Vec::new();
-                // `x.state is Shipped`: a fact on the value, for the fields `required when` it
-                if let (Some(p), ExprKind::Name(v)) = (self.path(lhs), &rhs.kind) {
-                    if v.chars().next().is_some_and(char::is_uppercase) {
-                        out.push(format!("{}=={v}", path_str(&p)));
+                if let Some(vs) = self.variant_names(rhs, matches!(op, BinOp::In | BinOp::NotIn)) {
+                    let r = if equal {
+                        Refine::In(vs)
+                    } else {
+                        Refine::NotIn(vs)
+                    };
+                    out.extend(at(self, lhs, r));
+                } else if let (true, true, ExprKind::Name(n)) =
+                    (equal, matches!(op, BinOp::Is), &rhs.kind)
+                {
+                    // `x is Kit`: a record of that entity
+                    if self.local(n).is_none() && self.m.entity(n).is_some() {
+                        out.extend(at(self, lhs, Refine::Is(n.clone())));
                     }
                 }
-                let mut cur = lhs.as_ref();
-                while let ExprKind::Field { base, optional, .. } = &cur.kind {
-                    if *optional {
-                        if let Some(p) = self.path(base) {
-                            out.push(path_str(&p));
+                // `x?.kind is Kit` → x is not none
+                if equal {
+                    let mut cur = lhs.as_ref();
+                    while let ExprKind::Field { base, optional, .. } = &cur.kind {
+                        if *optional {
+                            out.extend(at(self, base, Refine::Some));
                         }
+                        cur = base;
                     }
-                    cur = base;
                 }
                 out
             }
@@ -1699,32 +1887,199 @@ impl<'m> Checker<'m> {
         }
     }
 
-    /// Paths known to be non-none when `cond` is false.
-    fn facts_false(&self, cond: &Expr) -> Vec<String> {
-        match &cond.kind {
-            ExprKind::Binary {
-                op: BinOp::Or,
-                lhs,
-                rhs,
-            } => {
-                let mut v = self.facts_false(lhs);
-                v.extend(self.facts_false(rhs));
-                v
+    /// The values of an enum an expression names: `Draft`, `g`; with `list`, also `[g, kg]`
+    /// and `{Draft, Open}`. `None` when it names something else (a field, a variable).
+    fn variant_names(&self, e: &Expr, list: bool) -> Option<Vec<String>> {
+        let one = |x: &Expr| match &x.kind {
+            ExprKind::Name(n)
+                if self.local(n).is_none()
+                    && !self
+                        .entity
+                        .is_some_and(|en| self.m.find_field(en, n).is_some())
+                    && self.m.variant(n).is_some() =>
+            {
+                Some(n.clone())
             }
-            ExprKind::Binary {
-                op: BinOp::Eq,
-                lhs,
-                rhs,
-            } if is_none(rhs) => self
-                .path(lhs)
-                .map(|p| vec![path_str(&p)])
-                .unwrap_or_default(),
-            ExprKind::Unary {
-                op: UnOp::Not,
-                expr,
-            } => self.facts_true(expr),
-            _ => Vec::new(),
+            _ => None,
+        };
+        match &e.kind {
+            ExprKind::List(items) if list => items
+                .iter()
+                .map(|a| if a.spread { None } else { one(&a.value) })
+                .collect(),
+            ExprKind::Set(items) if list => items.iter().map(one).collect(),
+            _ if !list => one(e).map(|v| vec![v]),
+            _ => None,
         }
+    }
+
+    /// Whether the tests around prove the value at `p` is not none.
+    fn is_some_at(&self, p: &[String]) -> bool {
+        self.narrowed
+            .iter()
+            .any(|(q, r)| q == p && matches!(r, Refine::Some | Refine::In(_) | Refine::Is(_)))
+    }
+
+    /// The type `t` of the value at `p`, with what the tests around prove of it and of its
+    /// fields.
+    fn refine_path(&self, mut t: T, p: &[String]) -> T {
+        for (q, r) in &self.narrowed {
+            if q.len() >= p.len() && q[..p.len()] == p[..] {
+                t = t.refine_at(&q[p.len()..], r);
+            }
+        }
+        t
+    }
+
+    /// The values an enum at a path may have here, the declared ones less those the tests
+    /// rule out: `i.ingredient.uom` in `ingredients.where(i => i.ingredient.uom in [g, kg])`.
+    /// `None` when the path does not end on an enum.
+    fn values_at(&self, p: &[String]) -> Option<Vec<String>> {
+        self.values_at_with(p, true)
+    }
+
+    /// The values an enum at a path may have, with what the tests prove (`tests`) or as
+    /// declared.
+    fn values_at_with(&self, p: &[String], tests: bool) -> Option<Vec<String>> {
+        let (root, rest) = p.split_first()?;
+        let root_ty = match root.as_str() {
+            "self" => T::Ent(self.entity?.name.clone()),
+            r if r.starts_with('#') => self.pseudo.get(r)?.clone(),
+            r => self.local(r)?.ty.clone(),
+        };
+        let root_ty = if tests {
+            self.refine_path(root_ty, &p[..1])
+        } else {
+            root_ty.bare().clone()
+        };
+        if rest.is_empty() {
+            return match root_ty.unopt() {
+                T::Enum { variants, .. } => Some(variants.clone()),
+                _ => None,
+            };
+        }
+        let T::Ent(mut en) = root_ty.unopt().clone() else {
+            return None;
+        };
+        let mut ent = self.m.entity(&en)?;
+        let (last, mid) = rest.split_last()?;
+        for seg in mid {
+            let f = self.m.find_field(ent, seg)?;
+            match bare_ty(f.ty.as_ref()?) {
+                Ty::Path { segments, .. } if segments.len() == 1 => {
+                    en = segments[0].clone();
+                    ent = self.m.entity(&en)?;
+                }
+                _ => return None,
+            }
+        }
+        let f = self.m.find_field(ent, last)?;
+        let declared: Vec<String> = match bare_ty(f.ty.as_ref()?) {
+            Ty::Enum(vs) => vs.iter().map(|v| v.name.clone()).collect(),
+            Ty::Path { segments, .. } if segments.len() == 1 => self
+                .m
+                .enum_def(&segments[0])?
+                .variants
+                .iter()
+                .map(|v| v.name.clone())
+                .collect(),
+            _ => return None,
+        };
+        let mut t = T::Enum {
+            name: String::new(),
+            variants: declared,
+        };
+        // what the value at the root carries of its fields, and what the tests say of the path
+        if tests {
+            for (rel, r) in root_ty.known() {
+                if rel[..] == rest[..] {
+                    t = t.refine(r);
+                }
+            }
+            t = self.refine_path(t, p);
+        }
+        match t {
+            T::Enum { variants, .. } => Some(variants),
+            _ => None,
+        }
+    }
+
+    /// The type `t` as it is where the tests around stop holding: a unit read at a path the
+    /// tests narrowed becomes the unit, or the units, it is there (`Qty<uom>` in
+    /// `match uom: kg => weight` is `Qty<kg>`; in `where(l => l.uom in [g, kg])`, `Qty<g | kg>`).
+    fn settle(&self, t: T) -> T {
+        map_units(t, &|u| match u {
+            Unit::Path(p) => match (self.values_at(&p), self.values_at_with(&p, false)) {
+                (Some(now), Some(all)) if now != all && !now.is_empty() => {
+                    if now.len() == 1 {
+                        Unit::Const(now[0].clone())
+                    } else {
+                        Unit::OneOf(now)
+                    }
+                }
+                _ => Unit::Path(p),
+            },
+            u => u,
+        })
+    }
+
+    /// The units a unit may be, when they are known: `kg`, `g | kg`, the values of the enum it
+    /// is read from.
+    fn unit_values(&self, u: &Unit) -> Option<Vec<String>> {
+        match u {
+            Unit::Const(c) => Some(vec![c.clone()]),
+            Unit::OneOf(us) => Some(us.clone()),
+            Unit::Path(p) => self.values_at(p).filter(|v| !v.is_empty()),
+            Unit::Unknown => None,
+        }
+    }
+
+    /// All the values of an enum type, whatever the tests say: those of its declaration.
+    fn enum_values(&self, name: &str) -> Vec<String> {
+        match name.strip_prefix("enum(").and_then(|r| r.strip_suffix(')')) {
+            Some(inner) => inner.split(", ").map(str::to_string).collect(),
+            None => self
+                .m
+                .enum_def(name)
+                .map(|e| e.variants.iter().map(|v| v.name.clone()).collect())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The values the tests proved of a lambda's parameter when its body holds (or fails,
+    /// with `holds` false), below the parameter: the elements that pass `where(i => i.ingredient.uom in [g, kg])`.
+    fn lambda_facts(&mut self, args: &[Arg], elem: &T, holds: bool) -> Vec<(Vec<String>, Refine)> {
+        let Some(Arg {
+            value:
+                Expr {
+                    kind: ExprKind::Lambda { params, body },
+                    ..
+                },
+            ..
+        }) = args.iter().find(|a| a.name.is_none())
+        else {
+            return Vec::new();
+        };
+        let Some(p) = params.first() else {
+            return Vec::new();
+        };
+        self.push();
+        self.bind(p, elem.clone());
+        let facts = self.facts(body, holds);
+        self.pop();
+        facts
+            .into_iter()
+            .filter(|(q, _)| q.first() == Some(p))
+            .map(|(q, r)| (q[1..].to_vec(), r))
+            .collect()
+    }
+
+    /// The element of a collection that passed the lambda of `where`, `find`, `first`…
+    fn passed(&mut self, args: &[Arg], elem: &T) -> T {
+        let facts = self.lambda_facts(args, elem, true);
+        facts
+            .iter()
+            .fold(elem.clone(), |t, (rel, r)| t.refine_at(rel, r))
     }
 
     // ---- paths ------------------------------------------------------------------------
@@ -1738,7 +2093,7 @@ impl<'m> Checker<'m> {
                     Some(vec![n.clone()])
                 } else if self
                     .entity
-                    .map_or(false, |en| self.m.find_field(en, n).is_some())
+                    .is_some_and(|en| self.m.find_field(en, n).is_some())
                 {
                     Some(vec!["self".to_string(), n.clone()])
                 } else {
@@ -1762,7 +2117,7 @@ impl<'m> Checker<'m> {
         let Some(root) = q.first().cloned() else {
             return q;
         };
-        let entity = match self.local(&root).map(|l| &l.ty) {
+        let entity = match self.local(&root).map(|l| l.ty.bare()) {
             Some(T::Ent(e)) => self.m.entity(e),
             _ if root == "self" => self.entity,
             _ => None,
@@ -1881,20 +2236,18 @@ impl<'m> Checker<'m> {
                 }
             }
         }
-        if let T::Opt(inner) = &t {
-            if matches!(
-                e.kind,
-                ExprKind::Name(_)
-                    | ExprKind::Field {
-                        optional: false,
-                        ..
-                    }
-                    | ExprKind::SelfRef
-            ) && self
-                .path(e)
-                .is_some_and(|p| self.narrowed.contains(&path_str(&p)))
-            {
-                return (**inner).clone();
+        // what the tests around proved of the value and of its fields
+        if matches!(
+            e.kind,
+            ExprKind::Name(_)
+                | ExprKind::Field {
+                    optional: false,
+                    ..
+                }
+                | ExprKind::SelfRef
+        ) {
+            if let Some(p) = self.path(e) {
+                return self.refine_path(t, &p);
             }
         }
         t
@@ -1921,6 +2274,18 @@ impl<'m> Checker<'m> {
                         let t = self.infer(x);
                         if let Some(spec) = spec {
                             self.check_format(&t, spec, x.span);
+                        }
+                        // a record in the text is written as it is shown
+                        let shown = match t.unopt() {
+                            T::Ent(e) => self
+                                .m
+                                .entity(e)
+                                .and_then(|en| self.m.shown_by(en))
+                                .map(|f| (e.clone(), f)),
+                            _ => None,
+                        };
+                        if let Some((e, f)) = shown {
+                            self.record_read(&e, &f, x.span);
                         }
                     }
                 }
@@ -1996,25 +2361,7 @@ impl<'m> Checker<'m> {
                 cond,
                 then,
                 otherwise,
-            } => {
-                let discarded = std::mem::take(&mut self.discard_next);
-                let ct = self.infer(cond);
-                self.condition(&ct, cond.span, "`if`");
-                let n = self.narrowed.len();
-                let ft = self.facts_true(cond);
-                self.narrowed.extend(ft);
-                let a = self.infer(then);
-                self.narrowed.truncate(n);
-                let ff = self.facts_false(cond);
-                self.narrowed.extend(ff);
-                let b = self.infer(otherwise);
-                self.narrowed.truncate(n);
-                if discarded {
-                    unify(a, b)
-                } else {
-                    self.unify_at(a, b, e.span)
-                }
-            }
+            } => self.if_expr(cond, then, otherwise, e.span),
             ExprKind::Lambda { params, body } => {
                 self.push();
                 for p in params {
@@ -2045,7 +2392,8 @@ impl<'m> Checker<'m> {
                     } else {
                         t
                     };
-                    elem = if elem.is_unknown() { t } else { elem };
+                    // the elements may be of each item: their values together
+                    elem = unify(elem, t);
                 }
                 T::list(elem)
             }
@@ -2065,22 +2413,7 @@ impl<'m> Checker<'m> {
                     facts: Vec::new(),
                 }
             }
-            ExprKind::When(arms) => {
-                let discarded = std::mem::take(&mut self.discard_next);
-                let mut out = T::Unknown;
-                for (c, v) in arms {
-                    if let Some(c) = c {
-                        self.infer(c);
-                    }
-                    let t = self.infer(v);
-                    out = if discarded {
-                        unify(out, t)
-                    } else {
-                        self.unify_at(out, t, v.span)
-                    };
-                }
-                out
-            }
+            ExprKind::When(arms) => self.when_expr(arms),
             ExprKind::Match { subject, arms } => self.match_expr(subject, arms, e.span),
             ExprKind::Block(stmts) => {
                 self.push();
@@ -2215,7 +2548,12 @@ impl<'m> Checker<'m> {
             self.const_types.insert(n.to_string(), t.clone());
             return t;
         }
-        if self.m.function(n).is_some() || self.m.event(n).is_some() || BUILTIN_FNS.contains(&n) {
+        // a function is called, never read as a value: `on=today` is no date
+        if self.m.function(n).is_some() || BUILTIN_FNS.contains(&n) {
+            self.error(span, format!("`{n}` is a function: call it, `{n}()`"));
+            return T::Unknown;
+        }
+        if self.m.event(n).is_some() {
             return T::Unknown;
         }
         if self.currencies.contains(n) {
@@ -2255,7 +2593,7 @@ impl<'m> Checker<'m> {
         span: Span,
     ) -> T {
         self.record_read(entity, field, span);
-        if self.m.entity(entity).map_or(false, |e| e.is_ledger) {
+        if self.m.entity(entity).is_some_and(|e| e.is_ledger) {
             self.record_read(entity, "*", span);
         }
         let Some(e) = self.m.entity(entity) else {
@@ -2344,7 +2682,7 @@ impl<'m> Checker<'m> {
         );
         self.entity = Some(e);
         self.company_ctx = f.per_company;
-        self.in_formula = true;
+        self.in_formula = !crate::query_formula(&f.name);
         let saved_current = self.current.replace((e.name.clone(), f.name.clone()));
         let n = self.diags.len();
         let t = self.infer(f.formula.as_ref().unwrap());
@@ -3361,9 +3699,7 @@ impl<'m> Checker<'m> {
             other => (other.clone(), false),
         };
         if was_opt && !optional && self.in_fstring == 0 {
-            let narrowed = bpath
-                .as_ref()
-                .map_or(false, |p| self.narrowed.contains(&path_str(p)));
+            let narrowed = bpath.as_ref().is_some_and(|p| self.is_some_at(p));
             if !narrowed {
                 self.error(
                     span,
@@ -3374,10 +3710,21 @@ impl<'m> Checker<'m> {
                 );
             }
         }
+        // a value that is not at a path: its units are rebased on a name of its own
+        if let Some(p) = bpath
+            .as_ref()
+            .filter(|p| p.len() == 1 && p[0].starts_with('#'))
+        {
+            self.pseudo.insert(p[0].clone(), inner.clone());
+        }
+        let known = inner.clone();
+        let inner = inner.bare().clone();
         self.record_access(&inner, name, span);
         self.retention_access(&inner, name, span);
-        let required = self.required_by_facts(&inner, bpath.as_deref(), name);
+        let required = self.required_by_facts(&known, bpath.as_deref(), name);
         let t = self.member(&inner, bpath, name, span);
+        // what the value carries of the field
+        let t = known.field_known(name, t);
         let t = if required && !optional {
             t.unopt().clone()
         } else {
@@ -3394,7 +3741,7 @@ impl<'m> Checker<'m> {
     /// `o.state is Shipped`, `o.shipped_at` (`required when state in {Shipped, Completed}`)
     /// is there.
     fn required_by_facts(&self, base: &T, bpath: Option<&[String]>, name: &str) -> bool {
-        let (T::Ent(en), Some(bp)) = (base, bpath) else {
+        let (T::Ent(en), Some(bp)) = (base.bare(), bpath) else {
             return false;
         };
         let Some(f) = self.m.entity(en).and_then(|e| self.m.find_field(e, name)) else {
@@ -3403,15 +3750,24 @@ impl<'m> Checker<'m> {
         let Some(cond) = &f.required_when else {
             return false;
         };
-        let prefix = path_str(bp);
-        let value_of = |field: &str| -> Option<String> {
-            let key = format!("{prefix}.{field}==");
-            self.narrowed
-                .iter()
-                .rev()
-                .find_map(|n| n.strip_prefix(key.as_str()).map(str::to_string))
+        // the values a field of the record may have here
+        let value_of = |field: &str| -> Option<Vec<String>> {
+            let mut p = bp.to_vec();
+            p.push(field.to_string());
+            let mut vs = self.values_at(&p)?;
+            for (rel, r) in base.known() {
+                if rel.len() == 1 && rel[0] == field {
+                    vs = T::Enum {
+                        name: String::new(),
+                        variants: vs,
+                    }
+                    .refine(r)
+                    .enum_variants()?;
+                }
+            }
+            Some(vs)
         };
-        fn holds(e: &Expr, value_of: &dyn Fn(&str) -> Option<String>) -> bool {
+        fn holds(e: &Expr, value_of: &dyn Fn(&str) -> Option<Vec<String>>) -> bool {
             let field = |x: &Expr| match &x.kind {
                 ExprKind::Name(n) => Some(n.clone()),
                 ExprKind::Field { base, name, .. } if matches!(base.kind, ExprKind::SelfRef) => {
@@ -3436,13 +3792,17 @@ impl<'m> Checker<'m> {
                 ExprKind::Binary { op, lhs, rhs } => match op {
                     BinOp::And => holds(lhs, value_of) && holds(rhs, value_of),
                     BinOp::Or => holds(lhs, value_of) || holds(rhs, value_of),
-                    BinOp::Is | BinOp::Eq | BinOp::In => field(lhs)
-                        .and_then(|f| value_of(&f))
-                        .is_some_and(|v| variants(rhs).contains(&v)),
+                    // every value it may have passes the test
+                    BinOp::Is | BinOp::Eq | BinOp::In => {
+                        field(lhs).and_then(|f| value_of(&f)).is_some_and(|vs| {
+                            let ok = variants(rhs);
+                            !vs.is_empty() && vs.iter().all(|v| ok.contains(v))
+                        })
+                    }
                     BinOp::IsNot | BinOp::Ne | BinOp::NotIn => {
-                        field(lhs).and_then(|f| value_of(&f)).is_some_and(|v| {
-                            let vs = variants(rhs);
-                            !vs.is_empty() && !vs.contains(&v)
+                        field(lhs).and_then(|f| value_of(&f)).is_some_and(|vs| {
+                            let no = variants(rhs);
+                            !no.is_empty() && !vs.is_empty() && vs.iter().all(|v| !no.contains(v))
                         })
                     }
                     _ => false,
@@ -3562,8 +3922,23 @@ impl<'m> Checker<'m> {
         }
         let rt = self.infer(rhs);
         self.narrowed.truncate(n);
+        if matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Is | BinOp::IsNot | BinOp::In | BinOp::NotIn
+        ) {
+            self.ruled_out(lhs, &lt, rhs, &rt, op);
+        }
         match op {
-            BinOp::Coalesce => self.unify_at(lt.unopt().clone(), rt, span),
+            BinOp::Coalesce => {
+                let t = self.unify_at(lt.unopt().clone(), rt, span);
+                self.typed_zero_at(rhs, &t);
+                // a value that is never none: the default is never taken
+                if matches!(lt, T::Opt(_) | T::None | T::Unknown) || t.is_unknown() {
+                    t
+                } else {
+                    lt
+                }
+            }
             BinOp::And | BinOp::Or | BinOp::Implies => {
                 let what = match op {
                     BinOp::And => "`and`",
@@ -3574,10 +3949,32 @@ impl<'m> Checker<'m> {
                 self.condition(&rt, rhs.span, what);
                 T::Bool
             }
-            BinOp::In | BinOp::NotIn => T::Bool,
+            BinOp::In | BinOp::NotIn => {
+                // `uom in [g, pcs]`: each name a value of the enum
+                if let T::Enum { name, .. } = lt.unopt() {
+                    let all = self.enum_values(name);
+                    let items: Vec<&Expr> = match &rhs.kind {
+                        ExprKind::List(items) => items.iter().map(|a| &a.value).collect(),
+                        ExprKind::Set(items) => items.iter().collect(),
+                        _ => Vec::new(),
+                    };
+                    for x in items {
+                        let ExprKind::Name(v) = &x.kind else { continue };
+                        let named = self.local(v).is_none()
+                            && !self
+                                .entity
+                                .is_some_and(|en| self.m.find_field(en, v).is_some())
+                            && (self.m.variant(v).is_some() || self.units.contains_key(v));
+                        if named && !all.contains(v) {
+                            self.error(x.span, format!("`{v}` is not a value of {name}"));
+                        }
+                    }
+                }
+                T::Bool
+            }
             BinOp::Is | BinOp::IsNot => {
                 if let (T::Enum { name, variants }, T::Variant(v)) = (lt.unopt(), &rt) {
-                    if !variants.contains(v) {
+                    if !variants.contains(v) && !self.enum_values(name).contains(v) {
                         self.error(rhs.span, format!("`{v}` is not a value of {name}"));
                     }
                 }
@@ -3588,20 +3985,127 @@ impl<'m> Checker<'m> {
         }
     }
 
+    /// A `0` written where an amount, a quantity or a price is (`x ?? 0`, `a if c else 0`,
+    /// an arm of `when:` or `match`): the engine makes it the zero of that type, not a number.
+    fn typed_zero_at(&mut self, e: &Expr, t: &T) {
+        let zero = matches!(&e.kind, ExprKind::Lit(Lit::Number(n)) if n == "0");
+        if zero && matches!(t.unopt(), T::Money { .. } | T::Qty { .. } | T::Price { .. }) {
+            self.sum_types.insert(e.span, t.unopt().clone());
+        }
+    }
+
+    /// A test of an enum against a value the tests around have already ruled out: inside
+    /// `where(i => i.uom in [g, kg])`, `i.uom == l` is always false.
+    fn ruled_out(&mut self, lhs: &Expr, lt: &T, rhs: &Expr, rt: &T, op: BinOp) {
+        let T::Enum { name, variants } = lt.unopt() else {
+            return;
+        };
+        let tested = match rt {
+            T::Variant(v) => vec![v.clone()],
+            _ if matches!(op, BinOp::In | BinOp::NotIn) => {
+                self.variant_names(rhs, true).unwrap_or_default()
+            }
+            _ => return,
+        };
+        let all = self.enum_values(name);
+        let gone: Vec<String> = tested
+            .into_iter()
+            .filter(|v| all.contains(v) && !variants.contains(v))
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let x = print::expr(lhs);
+        self.error(
+            rhs.span,
+            format!(
+                "`{x}` cannot be {} here: it is {}",
+                one_of(&gone),
+                one_of(variants)
+            ),
+        );
+    }
+
     fn same_unit(&self, a: &Unit, b: &Unit, money: bool) -> bool {
         match (a, b) {
             (Unit::Const(x), Unit::Const(y)) => {
                 if money {
                     x == y
                 } else {
-                    x == y || self.units.get(x).is_some() && self.units.get(x) == self.units.get(y)
+                    x == y || self.units.contains_key(x) && self.units.get(x) == self.units.get(y)
                 }
             }
             // currencies never convert by themselves: one read from the data may be another
             _ if money => !currencies_may_differ(a, b),
-            // units of the data convert when they are of the same kind, at run time
-            _ => true,
+            // the same unit, whichever it is
+            _ if a == b && !matches!(a, Unit::OneOf(_)) => true,
+            // units read from the data convert at run time when they are of the same kind: the
+            // kinds they may be of are known when they are values of an enum of units
+            _ => match (self.unit_kinds(a), self.unit_kinds(b)) {
+                (Some(ka), Some(kb)) => {
+                    let first = &ka[0].1;
+                    ka.iter().chain(&kb).all(|(_, k)| k == first)
+                }
+                _ => true,
+            },
         }
+    }
+
+    /// Whether one of two units is on a scale that does not start at zero (`degC`): `10 degC +
+    /// 50 degF` has no meaning until one is converted.
+    fn on_another_scale(&self, a: &Unit, b: &Unit) -> bool {
+        [a, b].iter().any(|u| {
+            self.unit_kinds(u)
+                .is_some_and(|ks| ks.iter().any(|(c, _)| self.offsets.contains(c)))
+        })
+    }
+
+    /// The units a unit may be, each with its kind (weight, volume, …): the unit itself when it
+    /// is fixed, the values of the enum a unit path ends on (`ingredient.uom`, with
+    /// `uom: enum(g, kg, l, ml)`); `None` when the data decides (a reference to a `Uom`).
+    fn unit_kinds(&self, u: &Unit) -> Option<Vec<(String, String)>> {
+        let kind = |c: &str| self.units.get(c).map(|k| (c.to_string(), k.clone()));
+        match u {
+            Unit::Const(c) => kind(c).map(|k| vec![k]),
+            Unit::OneOf(us) => us.iter().map(|c| kind(c)).collect(),
+            // the values the enum may have here, after the tests around
+            Unit::Path(p) => self
+                .values_at(p)
+                .filter(|vs| !vs.is_empty())?
+                .iter()
+                .map(|v| kind(v))
+                .collect(),
+            Unit::Unknown => None,
+        }
+    }
+
+    /// Why two units may not go together: the kinds a unit read from an enum may be of
+    /// (`: ingredient.uom may be g, kg (weight) or l, ml (volume)`); empty when it is not that.
+    fn kinds_note(&self, a: &Unit, b: &Unit) -> String {
+        let mut out = String::new();
+        for u in [a, b] {
+            let Some(ks) = self.unit_kinds(u).filter(|_| matches!(u, Unit::Path(_))) else {
+                continue;
+            };
+            let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+            for (c, k) in ks {
+                match groups.iter_mut().find(|(g, _)| *g == k) {
+                    Some((_, cs)) => cs.push(c),
+                    None => groups.push((k, vec![c])),
+                }
+            }
+            let kinds: Vec<String> = groups
+                .iter()
+                .map(|(k, cs)| format!("{} ({})", cs.join(", "), k.to_lowercase()))
+                .collect();
+            out.push_str(&format!(
+                "{} `{}` may be {}",
+                if out.is_empty() { ":" } else { ";" },
+                u.show(),
+                kinds.join(" or ")
+            ));
+        }
+        out
     }
 
     /// The error for two amounts whose currencies may differ.
@@ -3668,7 +4172,10 @@ impl<'m> Checker<'m> {
                     }
                     (T::Qty { unit: a, exact: ea }, T::Qty { unit: b, exact: eb }) => {
                         if !self.same_unit(a, b, false) {
-                            self.error(span, format!("cannot {verb} {l} and {r}"));
+                            let note = self.kinds_note(a, b);
+                            self.error(span, format!("cannot {verb} {l} and {r}{note}"));
+                        } else if !cmp && a != b && self.on_another_scale(a, b) {
+                            self.error(span, format!("cannot {verb} {l} and {r}: temperatures on different scales; convert one with .to() first"));
                         }
                         T::Qty {
                             unit: a.clone(),
@@ -3687,7 +4194,8 @@ impl<'m> Checker<'m> {
                             let (a, b) = (a.clone(), b.clone());
                             self.currency_error(span, verb, &l, &r, &a, &b);
                         } else if !self.same_unit(pa, pb, false) {
-                            self.error(span, format!("cannot {verb} {l} and {r}"));
+                            let note = self.kinds_note(pa, pb);
+                            self.error(span, format!("cannot {verb} {l} and {r}{note}"));
                         }
                         l.clone()
                     }
@@ -3731,7 +4239,7 @@ impl<'m> Checker<'m> {
                     | (T::Variant(v), T::Enum { name, variants })
                         if matches!(op, Eq | Ne) =>
                     {
-                        if !variants.contains(v) {
+                        if !variants.contains(v) && !self.enum_values(name).contains(v) {
                             self.error(span, format!("`{v}` is not a value of {name}"));
                         }
                         T::Bool
@@ -3779,7 +4287,8 @@ impl<'m> Checker<'m> {
                         } else {
                             (&r, &l)
                         };
-                        self.error(span, format!("cannot multiply {a} by {b}"));
+                        let note = self.kinds_note(unit, per);
+                        self.error(span, format!("cannot multiply {a} by {b}{note}"));
                     }
                     T::Money {
                         cur: cur.clone(),
@@ -3863,7 +4372,8 @@ impl<'m> Checker<'m> {
                 }
                 (T::Qty { unit: a, .. }, T::Qty { unit: b, .. }) => {
                     if !self.same_unit(a, b, false) {
-                        self.error(span, format!("cannot divide {l} by {r}"));
+                        let note = self.kinds_note(a, b);
+                        self.error(span, format!("cannot divide {l} by {r}{note}"));
                     }
                     T::Num(Num::Decimal)
                 }
@@ -3901,41 +4411,164 @@ impl<'m> Checker<'m> {
 
     // ---- match ------------------------------------------------------------------------
 
+    /// `a if cond else b`: each branch where the test holds, or fails. Kept out of
+    /// `infer_raw`, whose frame every nested expression pays for.
+    #[inline(never)]
+    fn if_expr(&mut self, cond: &Expr, then: &Expr, otherwise: &Expr, span: Span) -> T {
+        let discarded = std::mem::take(&mut self.discard_next);
+        let ct = self.infer(cond);
+        self.condition(&ct, cond.span, "`if`");
+        let n = self.narrowed.len();
+        let ft = self.facts_true(cond);
+        self.narrowed.extend(ft);
+        let a = self.infer(then);
+        let a = self.settle(a);
+        self.narrowed.truncate(n);
+        let ff = self.facts_false(cond);
+        self.narrowed.extend(ff);
+        let b = self.infer(otherwise);
+        let b = self.settle(b);
+        self.narrowed.truncate(n);
+        let t = if discarded {
+            unify(a, b)
+        } else {
+            self.unify_at(a, b, span)
+        };
+        self.typed_zero_at(then, &t);
+        self.typed_zero_at(otherwise, &t);
+        t
+    }
+
+    /// `when:`: each arm where its condition holds and those before it failed.
+    #[inline(never)]
+    fn when_expr(&mut self, arms: &[(Option<Expr>, Expr)]) -> T {
+        let discarded = std::mem::take(&mut self.discard_next);
+        let mut out = T::Unknown;
+        let n = self.narrowed.len();
+        for (c, v) in arms {
+            let m = self.narrowed.len();
+            if let Some(c) = c {
+                self.infer(c);
+                let f = self.facts_true(c);
+                self.narrowed.extend(f);
+            }
+            let t = self.infer(v);
+            let t = self.settle(t);
+            // the next branches run when this condition failed
+            self.narrowed.truncate(m);
+            if let Some(c) = c {
+                let f = self.facts_false(c);
+                self.narrowed.extend(f);
+            }
+            out = if discarded {
+                unify(out, t)
+            } else {
+                self.unify_at(out, t, v.span)
+            };
+        }
+        self.narrowed.truncate(n);
+        for (_, v) in arms {
+            self.typed_zero_at(v, &out);
+        }
+        out
+    }
+
     fn match_expr(&mut self, subject: &Expr, arms: &[Arm], span: Span) -> T {
         let discarded = std::mem::take(&mut self.discard_next);
         let st = self.infer(subject);
+        let sp = self.path(subject);
+        // the values the subject may have here, and all those of its enum
+        let (here, all) = match st.unopt() {
+            T::Enum { name, variants } => (variants.clone(), self.enum_values(name)),
+            _ => (Vec::new(), Vec::new()),
+        };
         let mut covered: HashSet<String> = HashSet::new();
         let mut catch_all = false;
         let mut has_none = false;
         let mut out = T::Unknown;
         for arm in arms {
             self.push();
+            // the values of the subject this arm takes, and the entity it is a record of
+            let mut takes: Vec<String> = Vec::new();
+            let mut is: Option<String> = None;
+            let mut rest = false;
+            let before: Vec<String> = covered.iter().cloned().collect();
             for p in &arm.patterns {
                 match p {
-                    Pattern::Wildcard => catch_all = true,
+                    Pattern::Wildcard => {
+                        catch_all = true;
+                        rest = true;
+                    }
                     Pattern::Lit(Lit::None) => has_none = true,
-                    Pattern::Lit(_) => {}
-                    Pattern::Name(n) => {
-                        if n.chars().next().map_or(false, char::is_uppercase) {
-                            covered.insert(n.clone());
-                        } else {
-                            catch_all = true;
-                            self.bind(n, st.unopt().clone());
+                    Pattern::Lit(_) => rest = true,
+                    // a value of the subject's enum, lower case too (`g`, `kg`): otherwise a name
+                    // that takes the value
+                    Pattern::Name(n)
+                        if n.chars().next().is_some_and(char::is_uppercase)
+                            || !all.is_empty() && self.m.variant(n).is_some() =>
+                    {
+                        if all.contains(n) && !here.contains(n) {
+                            let what = sp
+                                .as_ref()
+                                .map(|_| format!("`{}`", print::expr(subject)))
+                                .unwrap_or_else(|| "the value".into());
+                            self.error(
+                                arm.body.span,
+                                format!(
+                                    "this arm never runs: {what} cannot be {n} here (it is {})",
+                                    one_of(&here)
+                                ),
+                            );
+                        } else if !all.is_empty() && !all.contains(n) && self.m.variant(n).is_some()
+                        {
+                            self.error(
+                                arm.body.span,
+                                format!("`{n}` is not a value of {}", st.unopt()),
+                            );
                         }
+                        covered.insert(n.clone());
+                        takes.push(n.clone());
+                    }
+                    Pattern::Name(n) => {
+                        catch_all = true;
+                        rest = true;
+                        let rest_t = st.unopt().clone().refine(&Refine::NotIn(before.clone()));
+                        self.bind(n, rest_t);
                     }
                     Pattern::Ctor { name, args } => {
                         covered.insert(name.clone());
+                        if self.m.entity(name).is_some() {
+                            is = Some(name.clone());
+                        }
                         self.bind_ctor(name, args, &st);
                     }
                 }
             }
+            // in the arm, the subject is what the arm takes
+            let n = self.narrowed.len();
+            if let Some(p) = &sp {
+                if rest {
+                    if !before.is_empty() {
+                        self.narrowed.push((p.clone(), Refine::NotIn(before)));
+                    }
+                } else if !takes.is_empty() {
+                    self.narrowed.push((p.clone(), Refine::In(takes)));
+                } else if let Some(e) = is {
+                    self.narrowed.push((p.clone(), Refine::Is(e)));
+                }
+            }
             let t = self.infer(&arm.body);
+            let t = self.settle(t);
+            self.narrowed.truncate(n);
             self.pop();
             out = if discarded {
                 unify(out, t)
             } else {
                 self.unify_at(out, t, arm.body.span)
             };
+        }
+        for arm in arms {
+            self.typed_zero_at(&arm.body, &out);
         }
         if !catch_all {
             let mut missing: Vec<String> = Vec::new();
@@ -4001,9 +4634,7 @@ impl<'m> Checker<'m> {
                 let bt = self.infer(base);
                 let bpath = self.path(base);
                 if matches!(bt, T::Opt(_)) && !optional && self.in_fstring == 0 {
-                    let narrowed = bpath
-                        .as_ref()
-                        .map_or(false, |p| self.narrowed.contains(&path_str(p)));
+                    let narrowed = bpath.as_ref().is_some_and(|p| self.is_some_at(p));
                     if !narrowed {
                         self.error(
                             span,
@@ -4279,6 +4910,34 @@ impl<'m> Checker<'m> {
                 }
                 return T::Bool;
             }
+            // the smallest or the greatest of two values or more (of one collection: `xs.min()`)
+            "min" | "max" if !self.m.fns.iter().any(|f| f.name == n) => {
+                let ts: Vec<T> = args.iter().map(|a| self.infer(&a.value)).collect();
+                if args.len() < 2 || args.iter().any(|a| a.name.is_some()) {
+                    self.error(span, format!("`{n}` takes two values or more: `{n}(a, b)` (of a collection: `xs.{n}()`)"));
+                    return T::Unknown;
+                }
+                for (a, t) in args.iter().zip(&ts) {
+                    if matches!(t, T::Opt(_)) {
+                        self.error(a.value.span, format!("`{n}` compares values: this one may be none (give it a default: `x ?? …`)"));
+                        return T::Unknown;
+                    }
+                }
+                // compared as `<=` compares them (units of one kind, one currency…)
+                let first = ts[0].clone();
+                let errors = self.diags.len();
+                for (a, t) in args.iter().zip(&ts).skip(1) {
+                    self.binary_types(BinOp::Le, first.clone(), t.clone(), a.value.span);
+                }
+                if self.diags.len() > errors {
+                    return T::Unknown;
+                }
+                let mut r = first;
+                for (a, t) in args.iter().zip(ts).skip(1) {
+                    r = self.unify_at(r, t, a.value.span);
+                }
+                return r;
+            }
             "now" | "today" => {
                 if self.in_formula {
                     self.error(span, format!("{n}() is not allowed in a formula: formulas must give the same result every time (use `default` or an action)"));
@@ -4334,15 +4993,39 @@ impl<'m> Checker<'m> {
             }
             "convert" => {
                 let ts = self.args(args);
-                if self.in_formula
-                    && Self::kwarg(args, "on").is_none()
-                    && Self::kwarg(args, "rate").is_none()
-                {
-                    self.error(span, "convert() in a formula needs `on=` or `rate=`: the exchange rate of today is not deterministic");
-                }
                 let to = Self::kwarg(args, "to")
                     .map(|e| self.unit_expr(e))
                     .unwrap_or(Unit::Unknown);
+                // without `rate=`, the rate is read from the exchange rates: a formula that
+                // converts changes when they do
+                if Self::kwarg(args, "rate").is_none() && self.m.entity("ExchangeRate").is_some() {
+                    for f in ["base", "quote", "date", "rate"] {
+                        self.record_read("ExchangeRate", f, span);
+                    }
+                }
+                // an amount or a price, on a date
+                if let Some((t, a)) = ts.first().zip(args.iter().find(|a| a.name.is_none())) {
+                    if !matches!(
+                        t.unopt(),
+                        T::Money { .. } | T::Price { .. } | T::Unknown | T::Zero
+                    ) {
+                        self.error(
+                            a.value.span,
+                            format!("convert() converts an amount or a price, not {t}"),
+                        );
+                    }
+                }
+                if let Some(on) = Self::kwarg(args, "on") {
+                    let t = self.type_only(on);
+                    if !matches!(t.unopt(), T::Date | T::DateTime | T::Unknown) {
+                        self.error(
+                            on.span,
+                            format!(
+                                "convert(…, on=…) takes the date of the exchange rate, not {t}"
+                            ),
+                        );
+                    }
+                }
                 return match ts.first().map(|t| t.unopt().clone()) {
                     Some(T::Money { .. }) => T::Money {
                         cur: to,
@@ -4631,7 +5314,7 @@ impl<'m> Checker<'m> {
                         format!("`{name}` is a formula: it cannot be set"),
                     );
                 }
-                Some(_) if matches!(&a.value.kind, ExprKind::Name(n) if self.m.initial_state(e, name).map_or(false, |i| &i != n) && e.flows.iter().any(|fl| fl.field == *name && fl.transitions.iter().any(|t| t.to == *n || t.from.contains(n)))) =>
+                Some(_) if matches!(&a.value.kind, ExprKind::Name(n) if self.m.initial_state(e, name).is_some_and(|i| &i != n) && e.flows.iter().any(|fl| fl.field == *name && fl.transitions.iter().any(|t| t.to == *n || t.from.contains(n)))) =>
                 {
                     let initial = self.m.initial_state(e, name).unwrap_or_default();
                     self.error(a.value.span, format!("`{}.{name}` changes only through its flow: a new {} starts in {initial}", e.name, e.name));
@@ -4749,6 +5432,11 @@ impl<'m> Checker<'m> {
         match &arg.value.kind {
             ExprKind::Lambda { params: ps, body } => {
                 self.push();
+                // a parameter is a value of its own: what tests said of an outer one of its name
+                // does not hold of it
+                let outer = self.narrowed.clone();
+                self.narrowed
+                    .retain(|(q, _)| !q.first().is_some_and(|r| ps.contains(r)));
                 for (i, p) in ps.iter().enumerate() {
                     self.bind(p, params.get(i).cloned().unwrap_or(T::Unknown));
                     if i == 0 && !facts.is_empty() {
@@ -4756,9 +5444,11 @@ impl<'m> Checker<'m> {
                     }
                 }
                 let t = self.infer(body);
+                let t = self.settle(t);
                 for p in ps {
                     self.facts.remove(p);
                 }
+                self.narrowed = outer;
                 self.pop();
                 t
             }
@@ -4767,6 +5457,72 @@ impl<'m> Checker<'m> {
     }
 
     /// Facts `x.rel == target` from the conjuncts of a `where` lambda.
+    /// What a ledger's row rules tell of rows whose columns are known: with
+    /// `check product == lot.product`, the rows of one lot are of one product (the lot's), so
+    /// their `Qty<product.uom>` is in one unit. The rule holds on every row the ledger takes.
+    fn ledger_facts(&self, ent: &str, facts: &[Fact]) -> Vec<Fact> {
+        fn names(e: &Expr) -> Option<Vec<String>> {
+            match &e.kind {
+                ExprKind::Name(n) => Some(vec![n.clone()]),
+                ExprKind::Field {
+                    base,
+                    name,
+                    optional: false,
+                } => {
+                    let mut p = names(base)?;
+                    p.push(name.clone());
+                    Some(p)
+                }
+                _ => None,
+            }
+        }
+        let Some(e) = self.m.entity(ent).filter(|e| e.is_ledger) else {
+            return Vec::new();
+        };
+        let mut out: Vec<Fact> = Vec::new();
+        for c in e.checks.iter().filter(|c| c.per.is_empty() && !c.warn) {
+            let mut stack = vec![&c.cond];
+            while let Some(x) = stack.pop() {
+                match &x.kind {
+                    ExprKind::Binary {
+                        op: BinOp::And,
+                        lhs,
+                        rhs,
+                    } => {
+                        stack.push(lhs);
+                        stack.push(rhs);
+                    }
+                    ExprKind::Binary {
+                        op: BinOp::Eq,
+                        lhs,
+                        rhs,
+                    } => {
+                        let (Some(a), Some(b)) = (names(lhs), names(rhs)) else {
+                            continue;
+                        };
+                        for (a, b) in [(&a, &b), (&b, &a)] {
+                            // `a == b.rest`: known when the rows' `b` is
+                            let known = facts.iter().chain(out.iter()).any(|f| &f.rel == a);
+                            if known {
+                                continue;
+                            }
+                            if let Some(f) = facts.iter().find(|f| f.rel[..] == b[..1]) {
+                                let mut target = f.target.clone();
+                                target.extend(b[1..].iter().cloned());
+                                out.push(Fact {
+                                    rel: a.clone(),
+                                    target,
+                                });
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
     fn where_facts(&self, args: &[Arg]) -> Vec<Fact> {
         let Some(Arg {
             value:
@@ -4885,7 +5641,7 @@ impl<'m> Checker<'m> {
                     }
                     "closure" => {
                         let elem = T::Ent(en.clone());
-                        let r = self.lambda(args, 0, None, &[elem.clone()], &[]);
+                        let r = self.lambda(args, 0, None, std::slice::from_ref(&elem), &[]);
                         let inner = match r.unopt() {
                             T::Coll { elem, .. } => (**elem).clone(),
                             other => other.clone(),
@@ -4947,6 +5703,16 @@ impl<'m> Checker<'m> {
                         .first()
                         .map(|a| self.unit_expr(&a.value))
                         .unwrap_or(Unit::Unknown);
+                    if !self.same_unit(per, &u, false) {
+                        let note = self.kinds_note(per, &u);
+                        self.error(
+                            span,
+                            format!(
+                                "cannot convert {base} to a price per {}: different kinds of unit{note}",
+                                u.show()
+                            ),
+                        );
+                    }
                     T::Price {
                         cur: cur.clone(),
                         per: u,
@@ -4963,13 +5729,15 @@ impl<'m> Checker<'m> {
                         .first()
                         .map(|a| self.unit_expr(&a.value))
                         .unwrap_or(Unit::Unknown);
-                    if let (Unit::Const(a), Unit::Const(b)) = (unit, &u) {
-                        if self.units.get(a) != self.units.get(b) {
-                            self.error(
-                                span,
-                                format!("cannot convert {base} to {b}: different kinds of unit"),
-                            );
-                        }
+                    if !self.same_unit(unit, &u, false) {
+                        let note = self.kinds_note(unit, &u);
+                        self.error(
+                            span,
+                            format!(
+                                "cannot convert {base} to {}: different kinds of unit{note}",
+                                u.show()
+                            ),
+                        );
                     }
                     T::Qty {
                         unit: u,
@@ -5107,22 +5875,31 @@ impl<'m> Checker<'m> {
         };
         match name {
             "where" => {
-                self.predicate(args, &[elem.clone()], &facts, "`where`");
+                self.predicate(args, std::slice::from_ref(&elem), &facts, "`where`");
                 let mut f = facts.clone();
                 f.extend(self.where_facts(args));
-                same(f)
+                if let T::Ent(n) = elem.unopt() {
+                    let derived = self.ledger_facts(n, &f);
+                    f.extend(derived);
+                }
+                // the elements that pass: what the test proved of them
+                T::Coll {
+                    elem: Box::new(self.passed(args, &elem)),
+                    set,
+                    facts: f,
+                }
             }
             "all" if is_table && args.is_empty() => same(facts),
             "all" | "any" | "none" => {
                 if !args.is_empty() {
                     let what = format!("`{name}`");
-                    self.predicate(args, &[elem.clone()], &facts, &what);
+                    self.predicate(args, std::slice::from_ref(&elem), &facts, &what);
                 }
                 T::Bool
             }
             "count" => {
                 if !args.is_empty() {
-                    self.predicate(args, &[elem.clone()], &facts, "`count`");
+                    self.predicate(args, std::slice::from_ref(&elem), &facts, "`count`");
                 }
                 T::Num(Num::Int)
             }
@@ -5132,6 +5909,27 @@ impl<'m> Checker<'m> {
             }
             "is_contiguous" => T::Bool,
             "distinct" => same(facts),
+            // the texts one after the other, with a separator between them
+            "join" => {
+                let sep = args.first().map(|a| self.infer(&a.value));
+                if args.len() != 1 || args[0].name.is_some() {
+                    self.error(span, "`join` takes the separator: `names.join(\", \")`");
+                } else if !matches!(
+                    sep.as_ref().map(|t| t.unopt()),
+                    Some(T::Text(_) | T::Unknown)
+                ) {
+                    self.error(
+                        args[0].value.span,
+                        format!("the separator of `join` is text, not {}", sep.unwrap()),
+                    );
+                }
+                if !matches!(elem.unopt(), T::Text(_) | T::Unknown) {
+                    self.error(span, format!("`join` joins texts, not {elem}: turn them into text first (`.map(x => f\"{{x}}\")`)"));
+                } else if matches!(elem, T::Opt(_)) {
+                    self.error(span, "`join` joins texts: some of these may be none (leave them out with `where`, or give a default)");
+                }
+                T::Text("Text")
+            }
             "first" | "last" => {
                 // `first(n)` / `last(n)`: the first or last n elements
                 let counted = matches!(args, [Arg { name: None, value, .. }] if !matches!(value.kind, ExprKind::Lambda { .. }));
@@ -5147,30 +5945,56 @@ impl<'m> Checker<'m> {
                     };
                 }
                 if !args.is_empty() {
-                    self.lambda(args, 0, None, &[elem.clone()], &facts);
+                    self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts);
+                    return T::opt(self.passed(args, &elem));
                 }
                 T::opt(elem)
             }
             "single" => {
                 if !args.is_empty() {
-                    self.lambda(args, 0, None, &[elem.clone()], &facts);
+                    self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts);
+                    return self.passed(args, &elem);
                 }
                 elem
             }
-            "find" | "last_by" => {
-                self.lambda(args, 0, None, &[elem.clone()], &facts);
+            "find" => {
+                self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts);
+                T::opt(self.passed(args, &elem))
+            }
+            "last_by" => {
+                self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts);
                 T::opt(elem)
             }
             "sort_by" => {
-                self.lambda(args, 0, None, &[elem.clone()], &facts);
+                self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts);
                 T::list(elem)
             }
             "max" | "min" => {
                 let r = if args.is_empty() {
                     elem.clone()
                 } else {
-                    self.lambda(args, 0, None, &[elem.clone()], &facts)
+                    self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts)
                 };
+                // amounts in a currency of each element, quantities in a unit of each: no order
+                let param = match args.first().map(|a| &a.value.kind) {
+                    Some(ExprKind::Lambda { params, .. }) => params.first().cloned(),
+                    _ => None,
+                };
+                if let Some(p) = param {
+                    let depends = |u: &Unit| {
+                        u.root() == Some(p.as_str()) || matches!(u, Unit::OneOf(us) if us.len() > 1)
+                    };
+                    let what = if name == "min" {
+                        "the smallest"
+                    } else {
+                        "the largest"
+                    };
+                    match r.unopt() {
+                        T::Money { cur, .. } | T::Price { cur, .. } if depends(cur) => self.error(span, format!("cannot take {what} of {r}: amounts in different currencies (each `{p}` has its own); convert them first")),
+                        T::Qty { unit, .. } | T::Price { per: unit, .. } if depends(unit) => self.error(span, format!("cannot take {what} of {r}: quantities in different units (each `{p}` has its own); convert them with .to() first")),
+                        _ => {}
+                    }
+                }
                 T::opt(r.unopt().clone())
             }
             "avg" => {
@@ -5178,14 +6002,17 @@ impl<'m> Checker<'m> {
                 let r = if args.is_empty() {
                     elem.clone()
                 } else {
-                    self.lambda(args, 0, None, &[elem.clone()], &facts)
+                    self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts)
                 };
                 let param = match args.first().map(|a| &a.value.kind) {
                     Some(ExprKind::Lambda { params, .. }) => params.first().cloned(),
                     _ => None,
                 };
                 if let Some(p) = param {
-                    let depends = |u: &Unit| u.root() == Some(p.as_str());
+                    // a unit of each element: read from it, or one of several
+                    let depends = |u: &Unit| {
+                        u.root() == Some(p.as_str()) || matches!(u, Unit::OneOf(us) if us.len() > 1)
+                    };
                     match &r {
                         T::Money { cur, .. } if depends(cur) => self.error(span, format!("cannot average {r}: amounts in different currencies (each `{p}` has its own); convert them first")),
                         T::Qty { unit, .. } if depends(unit) => self.error(span, format!("cannot average {r}: quantities in different units (each `{p}` has its own); convert them with .to() first")),
@@ -5218,11 +6045,11 @@ impl<'m> Checker<'m> {
                 }
             }
             "map" => {
-                let r = self.lambda(args, 0, None, &[elem.clone()], &facts);
+                let r = self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts);
                 T::list(r)
             }
             "flat_map" => {
-                let r = self.lambda(args, 0, None, &[elem.clone()], &facts);
+                let r = self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts);
                 let inner = match r {
                     T::Coll { elem, .. } => *elem,
                     T::Opt(i) => *i,
@@ -5234,7 +6061,7 @@ impl<'m> Checker<'m> {
                 let r = if args.is_empty() {
                     elem.clone()
                 } else {
-                    self.lambda(args, 0, None, &[elem.clone()], &facts)
+                    self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts)
                 };
                 // the result's unit must not depend on the element
                 let param = match args.first().map(|a| &a.value.kind) {
@@ -5242,13 +6069,26 @@ impl<'m> Checker<'m> {
                     _ => None,
                 };
                 if let Some(p) = param {
-                    let depends = |u: &Unit| u.root() == Some(p.as_str());
+                    // a unit of each element: read from it, or one of several
+                    let depends = |u: &Unit| {
+                        u.root() == Some(p.as_str()) || matches!(u, Unit::OneOf(us) if us.len() > 1)
+                    };
                     match &r {
                         T::Money { cur, .. } if depends(cur) => {
                             self.error(span, format!("cannot sum {r}: amounts in different currencies (each `{p}` has its own); convert them first"));
                         }
                         T::Qty { unit, .. } if depends(unit) => {
-                            self.error(span, format!("cannot sum {r}: quantities in different units (each `{p}` has its own); convert them with .to() first"));
+                            // rows of a ledger: a key may fix the unit, which a row rule says
+                            let hint = match (elem.unopt(), unit) {
+                                (T::Ent(n), Unit::Path(path))
+                                    if self.m.entity(n).is_some_and(|e| e.is_ledger)
+                                        && path.len() >= 3 =>
+                                {
+                                    format!(", or say which key fixes `{}` with a rule of the ledger's rows (`check {} == <key>.{}`)", path[1], path[1], path[1])
+                                }
+                                _ => String::new(),
+                            };
+                            self.error(span, format!("cannot sum {r}: quantities in different units (each `{p}` has its own); convert them with .to() first{hint}"));
                         }
                         _ => {}
                     }
@@ -5267,7 +6107,7 @@ impl<'m> Checker<'m> {
                 if positional == 0 || positional > 2 || args.iter().any(|a| a.name.is_some()) {
                     self.error(span, "group_by takes one or two keys: group_by(x => key) or group_by(x => key, x => key2)");
                 }
-                let k = self.lambda(args, 0, None, &[elem.clone()], &facts);
+                let k = self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts);
                 let items = T::Coll {
                     elem: Box::new(elem.clone()),
                     set: false,
@@ -5275,7 +6115,7 @@ impl<'m> Checker<'m> {
                 };
                 let mut fields = vec![(Some("key".into()), k)];
                 if positional == 2 {
-                    let k2 = self.lambda(args, 1, None, &[elem.clone()], &facts);
+                    let k2 = self.lambda(args, 1, None, std::slice::from_ref(&elem), &facts);
                     fields.push((Some("key2".into()), k2));
                 }
                 fields.push((Some("items".into()), items));
@@ -5286,7 +6126,7 @@ impl<'m> Checker<'m> {
                     .first()
                     .map(|a| self.infer(&a.value))
                     .unwrap_or(T::Unknown);
-                self.lambda(args, 0, Some("by"), &[elem.clone()], &facts);
+                self.lambda(args, 0, Some("by"), std::slice::from_ref(&elem), &facts);
                 let share = total.unopt().clone().with_exact(false);
                 T::list(T::Tuple(vec![
                     (Some("item".into()), elem.clone()),
@@ -5357,6 +6197,15 @@ fn always_returns(stmts: &[Stmt]) -> bool {
         StmtKind::Block { body, .. } | StmtKind::As { body, .. } => always_returns(body),
         _ => false,
     })
+}
+
+/// `g`, `g or kg`, `g, kg or l`.
+fn one_of(vs: &[String]) -> String {
+    match vs {
+        [] => "none of its values".into(),
+        [v] => v.clone(),
+        [init @ .., last] => format!("{} or {last}", init.join(", ")),
+    }
 }
 
 fn is_none(e: &Expr) -> bool {
@@ -5445,7 +6294,39 @@ fn unify(a: T, b: T) -> T {
         (a, T::None) => T::opt(a),
         (T::Zero, b) => b,
         (a, T::Zero) => a,
-        (T::Variant(_), b @ T::Enum { .. }) => b,
+        // a value of either branch: those either may have
+        (T::Refined { of: a, at: x }, T::Refined { of: b, at: y }) if a == b => {
+            let at = either(&x, &y);
+            if at.is_empty() {
+                *a
+            } else {
+                T::Refined { of: a, at }
+            }
+        }
+        (T::Refined { of, .. }, b) => unify(*of, b),
+        (a, T::Refined { of, .. }) => unify(a, *of),
+        (
+            T::Enum { name, variants: va },
+            T::Enum {
+                name: n2,
+                variants: vb,
+            },
+        ) if name == n2 => {
+            let mut variants = va;
+            variants.extend(
+                vb.into_iter()
+                    .filter(|v| !variants.contains(v))
+                    .collect::<Vec<_>>(),
+            );
+            T::Enum { name, variants }
+        }
+        (T::Variant(v), T::Enum { name, mut variants })
+        | (T::Enum { name, mut variants }, T::Variant(v)) => {
+            if !variants.contains(&v) {
+                variants.push(v);
+            }
+            T::Enum { name, variants }
+        }
         (T::Num(a), T::Num(b)) => T::Num(if a == b { a } else { Num::Decimal }),
         (T::Opt(a), b) => T::opt(unify(*a, b)),
         (a, T::Opt(b)) => T::opt(unify(a, *b)),
@@ -5479,7 +6360,7 @@ fn operand_kind(t: &T) -> Option<&'static str> {
 }
 
 fn kind_of(t: &T) -> Option<&'static str> {
-    Some(match t {
+    Some(match t.bare() {
         T::Money { .. } => "money",
         T::Price { .. } => "price",
         T::Qty { .. } => "quantity",
@@ -5503,6 +6384,34 @@ fn kind_of(t: &T) -> Option<&'static str> {
 /// Two currencies known to differ: both written out (`Money<EUR>` and `Money<USD>`). A
 /// currency read from the data (`Money<company.currency>`) is known when the program runs,
 /// and the engine refuses there any operation, comparison or field that mixes two currencies.
+/// The category a lookup names (`UomCategory.single(c => c.name == "Weight")`): the one
+/// category among the known ones whose name it compares with.
+fn named_category(e: &Expr, known: &HashSet<String>) -> Option<String> {
+    fn walk(e: &Expr, on_category: &mut bool, names: &mut Vec<String>) {
+        match &e.kind {
+            ExprKind::Name(n) if n == "UomCategory" => *on_category = true,
+            ExprKind::Lit(Lit::Str(s)) => names.push(s.clone()),
+            _ => {}
+        }
+        e.for_each_child(&mut |c| walk(c, on_category, names));
+    }
+    let (mut on_category, mut names) = (false, Vec::new());
+    walk(e, &mut on_category, &mut names);
+    names.retain(|n| known.contains(n));
+    match (on_category, names.as_slice()) {
+        (true, [one]) => Some(one.clone()),
+        _ => None,
+    }
+}
+
+/// A declared type without its `?`.
+fn bare_ty(t: &Ty) -> &Ty {
+    match t {
+        Ty::Optional(i) => bare_ty(i),
+        t => t,
+    }
+}
+
 fn currencies_may_differ(a: &Unit, b: &Unit) -> bool {
     matches!((a, b), (Unit::Const(x), Unit::Const(y)) if x != y)
 }

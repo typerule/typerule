@@ -443,7 +443,7 @@ impl<'a> Walker<'a> {
             }
             _ => msg,
         };
-        self.out.push((e.span.clone(), msg));
+        self.out.push((e.span, msg));
     }
 }
 

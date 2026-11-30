@@ -13,7 +13,7 @@
 //!
 //! The sequencer never runs the interpreter: it compares sets of keys, numbers and writes.
 
-use crate::conn::{Conn, Dialect, Sql};
+use crate::conn::{Conn, Dialect, Sql, Statement};
 use crate::db::CommitHasher;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
@@ -278,31 +278,35 @@ impl Default for Options {
     }
 }
 
+/// What runs with the result of a commit.
+type Then = Box<dyn FnOnce(Result<u64, CommitError>) + Send>;
+
 /// Where the result of a commit goes: a waiting engine, or whatever answers its client.
 pub enum Responder {
     Chan(mpsc::Sender<Result<u64, CommitError>>),
-    Call(Box<dyn FnOnce(Result<u64, CommitError>) + Send>),
+    Call(Then),
 }
 
 impl Responder {
-    pub fn send(self, r: Result<u64, CommitError>) -> Result<(), ()> {
+    /// Whether the result reached someone (a waiting engine may have gone).
+    pub fn send(self, r: Result<u64, CommitError>) -> bool {
         match self {
-            Responder::Chan(c) => c.send(r).map_err(|_| ()),
+            Responder::Chan(c) => c.send(r).is_ok(),
             Responder::Call(f) => {
                 f(r);
-                Ok(())
+                true
             }
         }
     }
 }
 
+/// The result of a commit once it came, and what runs with it once it comes.
+type Waiting = (Option<Result<u64, CommitError>>, Option<Then>);
+
 /// A commit handed over without waiting for it: its result arrives later (`then`).
 #[derive(Default)]
 pub struct Ticket {
-    state: std::sync::Mutex<(
-        Option<Result<u64, CommitError>>,
-        Option<Box<dyn FnOnce(Result<u64, CommitError>) + Send>>,
-    )>,
+    state: std::sync::Mutex<Waiting>,
 }
 
 impl Ticket {
@@ -331,7 +335,7 @@ impl Ticket {
 }
 
 enum Msg {
-    Reserve(Request, mpsc::Sender<Result<Reservation, CommitError>>),
+    Reserve(Box<Request>, mpsc::Sender<Result<Reservation, CommitError>>),
     Submit(u64, Prepared, Responder),
     Reload(mpsc::Sender<()>),
     Cancel(u64),
@@ -387,7 +391,7 @@ impl Sequencer {
     pub fn reserve(&self, r: Request) -> Result<Reservation, CommitError> {
         let (tx, rx) = mpsc::channel();
         self.tx
-            .send(Msg::Reserve(r, tx))
+            .send(Msg::Reserve(Box::new(r), tx))
             .map_err(|_| CommitError::Failed(gone()))?;
         rx.recv().map_err(|_| CommitError::Failed(gone()))?
     }
@@ -1164,7 +1168,7 @@ impl State {
     fn handle(&mut self, msg: Msg) -> Option<mpsc::Sender<()>> {
         match msg {
             Msg::Reserve(r, reply) => {
-                let res = self.reserve(r);
+                let res = self.reserve(*r);
                 let _ = reply.send(res);
             }
             Msg::Submit(tx, p, reply) => match self.pending.get_mut(&tx) {
@@ -1278,7 +1282,9 @@ impl State {
             conflicts.extend(found.map_err(f)?);
         }
         if self.window.touches(r.base, r.whole, &r.reads, &self.void) {
-            let described: Vec<(u64, Vec<String>, String, Option<u64>, String)> = self
+            // (transaction, what it wrote that was read, at, user, cause)
+            type Described = (u64, Vec<String>, String, Option<u64>, String);
+            let described: Vec<Described> = self
                 .window
                 .describe(r.base, r.whole, &r.reads, &self.void)
                 .into_iter()
@@ -1846,7 +1852,7 @@ impl State {
         let prev = self.prev_hash.clone();
         let next_id = self.next_id;
         let durable = self.durable;
-        let r = (|| -> Result<(Vec<(String, Vec<Sql>)>, String, u64), Failure> {
+        let r = (|| -> Result<(Vec<Statement>, String, u64), Failure> {
             if !sqlite {
                 // a second writer (a process that should not be one) waits here instead of
                 // interleaving

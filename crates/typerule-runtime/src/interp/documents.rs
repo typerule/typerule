@@ -47,7 +47,7 @@ impl<'m> Interp<'m> {
         let name = d.name.as_str();
         let mut doc = Doc::default();
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-        let body = self.blocks(&d.items, ctx, &mut doc, &mut files, true)?;
+        let body = self.blocks(&d.items, ctx, &mut doc, &mut files)?;
         doc.body = body;
         let pdf = typerule_print::render(&doc, &files, ident)
             .or_else(|e| fail(format!("`{name}` could not be laid out: {e}")))?;
@@ -301,7 +301,6 @@ impl<'m> Interp<'m> {
         ctx: &mut Ctx,
         doc: &mut Doc,
         files: &mut Vec<(String, Vec<u8>)>,
-        top: bool,
     ) -> R<Vec<Block>> {
         let mut out = Vec::new();
         for it in items {
@@ -326,7 +325,7 @@ impl<'m> Interp<'m> {
                     if let (Some(b), true) = (bind, yes) {
                         ctx.bind(b, c.clone());
                     }
-                    let r = self.blocks(branch, ctx, doc, files, top);
+                    let r = self.blocks(branch, ctx, doc, files);
                     ctx.scopes.pop();
                     out.extend(r?);
                 }
@@ -336,7 +335,7 @@ impl<'m> Interp<'m> {
                     for x in items {
                         ctx.scopes.push(Default::default());
                         ctx.bind(name, x);
-                        let r = self.blocks(body, ctx, doc, files, top);
+                        let r = self.blocks(body, ctx, doc, files);
                         ctx.scopes.pop();
                         out.extend(r?);
                     }
@@ -378,7 +377,7 @@ impl<'m> Interp<'m> {
                             }
                         }
                         "header" | "footer" => {
-                            let bs = self.blocks(children, ctx, doc, files, false)?;
+                            let bs = self.blocks(children, ctx, doc, files)?;
                             if element == "header" {
                                 doc.header = bs;
                             } else {
@@ -426,8 +425,7 @@ impl<'m> Interp<'m> {
                             let mut cells = Vec::new();
                             for c in children {
                                 ctx.scopes.push(Default::default());
-                                let r =
-                                    self.blocks(std::slice::from_ref(c), ctx, doc, files, false);
+                                let r = self.blocks(std::slice::from_ref(c), ctx, doc, files);
                                 ctx.scopes.pop();
                                 let r = r?;
                                 if !r.is_empty() {
@@ -446,7 +444,7 @@ impl<'m> Interp<'m> {
                             let fill = self.word_opt(opts, "fill", ctx)?;
                             let style = self.style(opts, ctx)?;
                             ctx.scopes.push(Default::default());
-                            let r = self.blocks(children, ctx, doc, files, false);
+                            let r = self.blocks(children, ctx, doc, files);
                             ctx.scopes.pop();
                             out.push(Block::Group {
                                 width,

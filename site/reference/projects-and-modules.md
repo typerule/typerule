@@ -46,6 +46,7 @@ url = "sqlite:data/shop.db"
 |---|---|
 | `[project] name` | The name of the project. The tools do not read it yet: the file's presence is what marks the root. |
 | `[project] edition` | The edition of the language the project is written in. Today there is one, `2026`, also the default when the key is missing. An edition this version of TypeRule does not know stops every command with an error, rather than reading the code differently. |
+| `[project] units` | The families of units of measure the project uses beside the metric ones: `units = ["us", "engineering"]` (`customary`, `us`, `imperial`, `engineering`); see [Types](/reference/types#families-of-units). A name that is not a family stops every command with an error. |
 | `[database] url` | The database of the `typerule db`, `typerule change`, `typerule token` and `typerule serve` commands, when `--url` is not given. A relative `sqlite:` path is resolved from the project root. |
 | `[vars]` | The variables whose values depend on where the app runs, some of them secret: [Variables and connections](/reference/connections#variables). |
 | `[connections.<name>]` | The systems the app sends to (HTTP, SMTP): [Variables and connections](/reference/connections#connections). |
@@ -170,7 +171,7 @@ Their names are reserved: declaring an entity, enum or function with one of them
 | Module | Declares |
 |---|---|
 | `std.money` | `enum Rounding: HalfEven, HalfUp, Up, Down` · `entity Currency` (`code`, `name`, `symbol`, `decimals` default 2, `rounding` default `HalfEven`: how `.round()` rounds its amounts, `active`) · `entity ExchangeRate` (`base`, `quote`, `date`, `rate`) · `fn exchange_rate(src: Currency, dst: Currency, on: Date) -> Decimal` · seeds for EUR, USD, GBP, CHF, JPY (0 decimals) and CNY |
-| `std.uom` | `entity UomCategory` (`name`, `uoms`, `reference`) · `entity Uom` (`code`, `name`, `category`, `factor`, `precision` default 0.001) · seeds for `pcs`, `kg`, `g`, `t`, `l`, `ml`, `m`, `cm`, `h`, `min` |
+| `std.uom` | `entity UomCategory` (`name`, `uoms`, `reference`) · `entity Uom` (`code`, `name`, `category`, `factor`, `divisor` default 1, `offset` default 0, `precision` default 0.001) · seeds for the metric units (`kg`, `l`, `m`, `m2`, `s`, `degC`, `km_h`, …); more with `[project] units = [...]`, see [Types](/reference/types#families-of-units) |
 | `std.org` | `entity Company` (`name`, `currency`) · `entity User` (`login`, `name`, `roles`) · `entity Sequence` (`company`, `code`, `pattern` default `"{code}/{year}/{n:05}"`, `gapless`) · `builtin fn next_number(company: Company, code: Code, on: Date = today()) -> Code` |
 
 `next_number` gives the next number of a sequence, per company, code and year, filling the

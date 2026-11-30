@@ -79,6 +79,17 @@ pub(crate) fn stmt(p: &mut Parser) {
         item(p);
         return;
     }
+    // `break`, `continue`: alone on their line (a name used as a value is followed by more)
+    if p.at(IDENT)
+        && matches!(p.nth_text(0), "break" | "continue")
+        && matches!(p.nth(1), NEWLINE | DEDENT)
+    {
+        let m = p.start();
+        p.bump_ctx();
+        end_line(p);
+        m.complete(p, KEYWORD_STMT);
+        return;
+    }
     if p.at(IDENT) {
         let kw = p.nth_text(0);
         if kw_position(p) {

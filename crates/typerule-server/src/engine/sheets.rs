@@ -116,7 +116,7 @@ pub fn parse_a1(a: &str) -> Option<(u32, u32)> {
         return None;
     }
     let r: u32 = d.parse().ok()?;
-    (r >= 1 && r <= MAX_ROWS).then_some((r, c))
+    (1..=MAX_ROWS).contains(&r).then_some((r, c))
 }
 
 pub fn a1(r: u32, c: u32) -> String {
@@ -910,11 +910,9 @@ impl Engine {
                             demoted.insert(*a);
                             again = true;
                         }
-                        Some(Line::Formula(k)) => {
-                            if !bad_types.contains_key(k) {
-                                bad_types.insert(*k, (msg.clone(), "#TYPE"));
-                                again = true;
-                            }
+                        Some(Line::Formula(k)) if !bad_types.contains_key(k) => {
+                            bad_types.insert(*k, (msg.clone(), "#TYPE"));
+                            again = true;
                         }
                         _ => {}
                     }

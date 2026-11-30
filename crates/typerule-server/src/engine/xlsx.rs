@@ -203,7 +203,9 @@ pub fn workbook(
         let empty = BTreeMap::new();
         let results = grid.get(k).unwrap_or(&empty);
         // every cell with an input or a result
-        let mut cells: BTreeMap<(u32, u32), (Option<&J>, Option<&Out>)> = BTreeMap::new();
+        // (its input, its result)
+        type Cell<'a> = (Option<&'a J>, Option<&'a Out>);
+        let mut cells: BTreeMap<(u32, u32), Cell<'_>> = BTreeMap::new();
         for (a, c) in &inputs {
             if let Some(rc) = parse_a1(a) {
                 cells.entry(rc).or_default().0 = Some(c);

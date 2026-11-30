@@ -40,7 +40,7 @@ impl<'m> Interp<'m> {
         if self
             .m
             .entity(&ent)
-            .map_or(true, |e| e.kind != EntityKind::Entity)
+            .is_none_or(|e| e.kind != EntityKind::Entity)
         {
             return Ok(());
         }

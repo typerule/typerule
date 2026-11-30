@@ -61,6 +61,10 @@ fn file_items(root: &Path, project: &Project) -> (Vec<FileItem>, Vec<String>) {
             .map(|(_, d)| d.iter().map(|s| s.to_string()).collect())
             .unwrap_or_default();
         for d in defs {
+            // record views are the files': the client gets them with the model
+            if d["kind"] == json!("record") {
+                continue;
+            }
             let app = d["kind"] == json!("app");
             let path = if app {
                 rel.clone()

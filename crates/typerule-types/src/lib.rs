@@ -18,6 +18,16 @@ pub use ty::{Num, Unit, T};
 
 /// The words that make a `Duration` instead of a quantity (`30 days`, `8 hours`), with the
 /// seconds of one. `h` and `min` stay units of measure (`Qty<h>`), converted with `.to(h)`.
+/// The formulas the tools add to an entity for an expression someone writes in a view or a
+/// query (its `where`, a personal column, a colour rule; the `.tri` checker's `__tri_…`): they
+/// are computed when the rows are asked for, as a KPI or a cell is, and never kept, so they may
+/// read the clock (`where: expiry <= today() + 3 days`). The formulas of the code may not.
+pub fn query_formula(name: &str) -> bool {
+    ["__where", "__col_", "__fmt_", "__tri_"]
+        .iter()
+        .any(|p| name.starts_with(p))
+}
+
 pub fn duration_unit(unit: &str) -> Option<i64> {
     match unit {
         "second" | "seconds" => Some(1),

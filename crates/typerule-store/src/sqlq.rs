@@ -459,7 +459,7 @@ impl<'a> Tr<'a> {
             || self
                 .m
                 .entity(ent)
-                .map_or(false, |e| self.m.find_field(e, n).is_some())
+                .is_some_and(|e| self.m.find_field(e, n).is_some())
     }
 
     fn name(&mut self, n: &str, reach: &B) -> T<Val> {
@@ -545,7 +545,7 @@ impl<'a> Tr<'a> {
         // the query's row is excluded when written here; any other record of a written entity
         // would be read as committed
         let own_row = at.alias.as_deref() == Some("t0");
-        if !own_row && self.dirty.iter().any(|d| *d == ent) {
+        if !own_row && self.dirty.contains(&ent) {
             return no(format!("`{ent}` has records written in this transaction"));
         }
         // the record's id (a group's first row)
@@ -631,7 +631,7 @@ impl<'a> Tr<'a> {
                         .find(|x| {
                             let n = ty_entity(x.ty.as_ref());
                             n.as_deref() == Some(ent.as_str())
-                                || n.map_or(false, |n| e.traits.contains(&n))
+                                || n.is_some_and(|n| e.traits.contains(&n))
                         })
                         .map(|x| x.name.clone())
                 });
@@ -1067,7 +1067,7 @@ impl<'a> Tr<'a> {
         if ce.kind != EntityKind::Entity || ce.is_ledger {
             return no(format!("a collection of `{ent}`"));
         }
-        if self.dirty.iter().any(|d| *d == ent) {
+        if self.dirty.contains(&ent) {
             return no(format!("`{ent}` has records written in this transaction"));
         }
         self.entities.insert(ent.clone());
@@ -1919,15 +1919,12 @@ impl<'a> Tr<'a> {
             )))),
             (_, Val::Const(V::None)) => self.eq(l, r),
             (Val::Ref { ent, .. }, Val::Const(V::Table(t))) => {
-                let hit = **t == **ent
-                    || self
-                        .m
-                        .entity(ent)
-                        .map_or(false, |e| self.m.implements(e, t));
+                let hit =
+                    **t == **ent || self.m.entity(ent).is_some_and(|e| self.m.implements(e, t));
                 if self
                     .m
                     .entity(ent)
-                    .map_or(true, |e| e.kind == EntityKind::Trait)
+                    .is_none_or(|e| e.kind == EntityKind::Trait)
                 {
                     return no("`is` on a trait value");
                 }
@@ -2382,7 +2379,7 @@ pub fn rules_sql(i: &mut typerule_runtime::Interp, s: &Schema, d: Dialect) -> Ve
                 role: role.clone(),
                 rule: text.clone(),
                 entity: ent,
-                span: rule.span.clone(),
+                span: rule.span,
                 sql: r,
             });
         }
@@ -2428,11 +2425,11 @@ pub fn fts_cond(
     let indexed = sc.search_columns(&t.name);
     let mut cols: Vec<String> = Vec::new();
     for f in &s.fields {
-        let Some(fm) = t
-            .fields
-            .iter()
-            .find(|m| m.field == *f && !m.formula && m.columns.len() == 1)
-        else {
+        let Some(fm) = t.fields.iter().find(|m| {
+            m.field == *f
+                && (!m.formula || typerule_ir::is_shown_field(&m.field))
+                && m.columns.len() == 1
+        }) else {
             return no(format!("`{ent}.{f}` has no column"));
         };
         let c = fm.columns[0].name.clone();
@@ -2534,7 +2531,11 @@ pub fn search_index_problems(
             .filter_map(|f| {
                 t.fields
                     .iter()
-                    .find(|x| x.field == f && !x.formula && x.columns.len() == 1)
+                    .find(|x| {
+                        x.field == f
+                            && (!x.formula || typerule_ir::is_shown_field(&x.field))
+                            && x.columns.len() == 1
+                    })
                     .map(|x| (f.clone(), x.columns[0].name.clone()))
             })
             .collect();
@@ -2753,10 +2754,8 @@ impl<'a> Tr<'a> {
         let mut cur = self.row(0);
         for (i, seg) in path.iter().enumerate() {
             let v = self.member(cur, seg, true, &B::True)?;
-            if i + 1 < path.len() {
-                if !matches!(v, Val::Ref { .. }) {
-                    return no("a path through something that is not a record");
-                }
+            if i + 1 < path.len() && !matches!(v, Val::Ref { .. }) {
+                return no("a path through something that is not a record");
             }
             cur = v;
         }
@@ -2857,8 +2856,12 @@ impl<'a> Tr<'a> {
         }
         let t = self.s.entity_table(ent).ok_or("no table")?.clone();
         let mut cols: Vec<(String, ColType)> = Vec::new();
-        for key in ["number", "code", "name", "login"] {
-            let Some(fm) = t.fields.iter().find(|m| m.field == key && !m.formula) else {
+        for key in crate::schema::DISPLAY_FIELDS.iter().copied() {
+            let Some(fm) = t
+                .fields
+                .iter()
+                .find(|m| m.field == key && (!m.formula || typerule_ir::is_shown_field(&m.field)))
+            else {
                 continue;
             };
             if fm.columns.len() != 1
@@ -4061,6 +4064,8 @@ fn prefix_end(p: &str) -> Option<String> {
 /// `GET /v1/search`: records whose `fields` (stored text) start with `q` (ASCII lower case),
 /// then those containing it, each group ordered by the record's display text in lower case
 /// and its id. Columns: id, phase (`1` prefix, `2` contains), display key.
+// (each argument is a part of the request, named at the one call site)
+#[allow(clippy::too_many_arguments)]
 pub fn search_sql(
     d: Dialect,
     s: &Schema,
@@ -4112,7 +4117,7 @@ pub fn search_sql(
             .iter()
             .find(|m| {
                 m.field == f
-                    && !m.formula
+                    && (!m.formula || typerule_ir::is_shown_field(&m.field))
                     && m.columns.len() == 1
                     && m.columns[0].ty == ColType::Text
             })
@@ -4132,7 +4137,7 @@ pub fn search_sql(
     for key in crate::schema::DISPLAY_FIELDS {
         if let Some(fm) = t.fields.iter().find(|m| {
             m.field == *key
-                && !m.formula
+                && (!m.formula || typerule_ir::is_shown_field(&m.field))
                 && m.columns.len() == 1
                 && matches!(m.columns[0].ty, ColType::Text | ColType::BigInt)
         }) {

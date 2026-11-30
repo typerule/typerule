@@ -451,10 +451,7 @@ pub fn thaw_for_deploy(
 /// The volumes in use whose file is not beside the database (a copy rebuilt from the log, a new
 /// machine): each fetched with `get` (from the store of files, `cold/<name>.db`) and checked
 /// against its SHA-256. Returns how many came.
-pub fn fetch(
-    url: &str,
-    get: &mut dyn FnMut(&str) -> Result<Option<Vec<u8>>, String>,
-) -> Result<usize, String> {
+pub fn fetch(url: &str, get: &mut crate::archive::Get<'_>) -> Result<usize, String> {
     use sha2::Digest;
     let mut c = Conn::open(url)?;
     let Some(dir) = folder(&mut c)? else {

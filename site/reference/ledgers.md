@@ -165,3 +165,29 @@ fails, the transaction is undone. The automatic reversals are not checked again:
 rows that were checked when they were posted (a rule on the sign of a measure, which a
 reversal flips, belongs in `check per`). A ledger cannot have `warn` rules: rows are never
 edited, so a warning could never be resolved.
+
+A row check that makes a column equal to a path of another one also tells the checker what the
+rows have in common. With `check product == lot.product`, the rows of a lot are of the lot's
+product, so a quantity in the product's unit sums by lot, in a group and in a query:
+
+```typerule
+entity Product:
+    code: Code
+    uom: Uom
+
+entity Lot:
+    product: Product
+    code: Code
+    # the rows of this lot: of one product, in its unit
+    on_hand: Qty<product.uom> = Stock.where(s => s.lot == self).sum(s => s.qty)
+
+ledger Stock:
+    key product: Product
+    key lot: Lot
+    measure qty: Qty<product.uom>
+    check product == lot.product, "A row of a lot is of the lot's product"
+    check per (lot): g => g.sum(r => r.qty) >= 0, "Negative stock"
+```
+
+Without the row check, `g.sum(r => r.qty)` is refused: each row could be of another product,
+in another unit.

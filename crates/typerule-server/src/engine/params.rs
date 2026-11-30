@@ -218,7 +218,7 @@ pub fn params_of(i: &mut Interp, model: &Model, body: &J) -> Result<Params, Fail
         let entity = p["entity"].as_str().unwrap_or("");
         if model
             .entity(entity)
-            .map_or(true, |e| e.kind != EntityKind::Entity)
+            .is_none_or(|e| e.kind != EntityKind::Entity)
         {
             return Err(at(format!("`{entity}` is not an entity")));
         }
@@ -395,7 +395,7 @@ pub fn params_of(i: &mut Interp, model: &Model, body: &J) -> Result<Params, Fail
         for (entity, map) in b.iter().take(50) {
             if model
                 .entity(entity)
-                .map_or(true, |e| e.kind != EntityKind::Entity)
+                .is_none_or(|e| e.kind != EntityKind::Entity)
             {
                 return Err(bad(format!("`bind`: `{entity}` is not an entity")));
             }

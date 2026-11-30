@@ -1,0 +1,44 @@
+# The catalog: what is sold, who supplies it, who buys it, the rooms it is kept in.
+
+enum Storage: Ambient, Chilled, Frozen
+
+
+# the warmest a product may arrive at, and be kept at
+fn max_temp(s: Storage) -> Qty<degC>:
+    return match s:
+        Ambient => 25 degC
+        Chilled => 4 degC
+        Frozen  => -18 degC
+
+
+entity Product:
+    sku: Code unique
+    name: Text
+    uom: Uom                                            # kg for most, pcs for what is sold by the piece
+    storage: Storage default Chilled
+    shelf_life: Duration                                # from receipt to expiry, as the supplier usually ships it
+    price: Price<EUR, uom> where > 0                    # the list price
+    active: Bool default true
+
+
+entity Supplier:
+    code: Code unique
+    name: Text
+    email: Email?
+
+
+entity Customer:
+    code: Code unique
+    name: Text
+    kind: enum(Retail, Restaurant, Outlet) default Retail
+    # the shelf life the customer wants left at delivery: a supermarket wants days, an outlet takes
+    # what expires tomorrow
+    min_shelf: Duration default 3 days
+    email: Email?
+    active: Bool default true
+
+
+entity Room:
+    code: Code unique
+    name: Text
+    storage: Storage
