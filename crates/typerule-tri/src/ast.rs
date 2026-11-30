@@ -76,6 +76,9 @@ pub struct RecordView {
     pub name: Option<String>,
     pub entity: Name,
     pub description: Option<String>,
+    /// `icon: receipt`: the entity's icon (a name of lucide.dev) in the menu, the tabs, ⌘K and
+    /// the record's header; said in the view without a name
+    pub icon: Option<Name>,
     /// `for: Warehouse`: the roles whose users open the entity's records in it
     pub roles: Vec<Name>,
     /// `top: ship, allocate` / `bottom: cancel`: the actions above and below the record

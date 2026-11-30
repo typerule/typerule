@@ -1150,8 +1150,38 @@ fn lines_entity(ctx: &mut Ctx, entity: &str, field: &Name) -> Option<String> {
 /// A record view: the names it uses (fields, lines, actions, roles) and its expressions, checked
 /// as formulas of its entity's records (computed when the record is read: they may read the
 /// clock).
+/// The names of the icons (those of lucide.dev, with their other names), one a line.
+const ICONS: &str = include_str!("icons.txt");
+
+/// Whether `name` is an icon of lucide.dev, else the closest one.
+pub fn icon_known(name: &str) -> Result<(), Option<String>> {
+    if ICONS.lines().any(|l| l == name) {
+        Ok(())
+    } else {
+        Err(closest(name, ICONS.lines()))
+    }
+}
+
 fn record_view(ctx: &mut Ctx, r: &RecordView, g: &mut Gen) {
     let entity = r.entity.text.clone();
+    if let Some(icon) = &r.icon {
+        if r.name.is_some() {
+            ctx.err(
+                format!("the icon of {entity} is said in its record view without a name (`record of {entity}:`)"),
+                icon.span,
+            );
+        } else if let Err(hint) = icon_known(&icon.text) {
+            ctx.err(
+                format!(
+                    "`{}` is not an icon (the names are those of lucide.dev/icons){}",
+                    icon.text,
+                    hint.map(|h| format!(": did you mean `{h}`?"))
+                        .unwrap_or_default() // fallback: no suggestion
+                ),
+                icon.span,
+            );
+        }
+    }
     for role in &r.roles {
         if !ctx.model.roles.iter().any(|x| x.name == role.text) {
             let hint = closest(&role.text, ctx.model.roles.iter().map(|x| x.name.as_str()));
@@ -1709,6 +1739,34 @@ pub fn check(project: &Project, model: Option<&Model>) -> Interfaces {
             }
         }
         trees.insert(f.id, tree);
+    }
+    // an entity has one icon, whichever of its record views says it
+    let mut icons: HashMap<String, String> = HashMap::new();
+    for f in project.interface_files() {
+        let Some(t) = trees.get(&f.id) else { continue };
+        for it in &t.items {
+            let Item::Record(r) = it else { continue };
+            let Some(icon) = r.icon.as_ref().filter(|_| r.name.is_none()) else {
+                continue;
+            };
+            match icons.get(&r.entity.text) {
+                Some(other) if *other != icon.text => diagnostics.push(diagnostic(
+                    f.id,
+                    &f.text,
+                    &Diag::new(
+                        format!(
+                            "{} has two icons, `{other}` and `{}`: an entity has one",
+                            r.entity.text, icon.text
+                        ),
+                        icon.span,
+                    ),
+                    Severity::Error,
+                )),
+                _ => {
+                    icons.insert(r.entity.text.clone(), icon.text.clone());
+                }
+            }
+        }
     }
     // `open: "Picking"` names a record view of the lines' entity, in any interface file
     if let Some(model) = model {

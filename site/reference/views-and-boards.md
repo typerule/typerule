@@ -5,6 +5,15 @@ metrics — is versioned in git, tested and deployed. **Data** is what people cr
 work. Saved views and boards are data: people make them in the web client, keep them private
 or share them, and change them every day, without a deploy.
 
+## The menu
+
+The sidebar of the web client lists **Apps** (in their folders), then the entities grouped by
+module, each with its icon (`icon:` in its [record view](/reference/interfaces#record-views))
+and its starred views under it, then the **Inbox** (with the number unread) and the **Trash**.
+At its foot is who is signed in: a click opens what is not used every day, the workspace's
+(**Code** for those who may edit it, **Teams**, **Integrations** for admins) and the account's
+(the language of the names, **Sign out**). **Find…** filters the menu; ⌘K searches everything.
+
 ## Saved views
 
 Every sheet of the web client can be saved as a view: its columns (and their widths and

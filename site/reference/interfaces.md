@@ -142,6 +142,7 @@ Order:`, checked with the code; there is no copy of it in the database.
 
 ```python
 record of Order:
+    icon: shopping-cart
     top: confirm, ship
     bottom: cancel
     lists: lines
@@ -175,6 +176,7 @@ record "Picking" of OrderLine:
 | Line | Meaning |
 |---|---|
 | `description: "…"` | what it is for, shown when it is picked |
+| `icon: shopping-cart` | the entity's icon, in the menu, in ⌘K and above its records: a name of [lucide.dev/icons](https://lucide.dev/icons), as written there (`building-2`). Only in the view without a name, once per entity; without it, a table (a book for a ledger) |
 | `for: Warehouse, Admin` | the roles whose users open the entity's records in it |
 | `top: …` · `bottom: …` | the actions shown above and below the record (when allowed now); the others go to its `…` menu |
 | `hide: cost, margin` | fields left out (a role that may not read a field never sees it anyway: `hide` of [Security](/reference/security#hidden-fields)) |
@@ -192,7 +194,12 @@ the browser), else the one the list it was opened from names (`open: "Picking"`)
 conditions, alerts, values and summaries are computed by the server, as the user, when the
 record is read: they may read the clock (`today()`), as a view's `where` may. Every name is
 checked: a field, a table that is not a field of lines, an action, a role, a view named by
-`open` that does not exist are errors at their line, in `typerule check` and in the editor.
+`open` that does not exist, an icon that is not one of Lucide (`shoping-cart`: did you mean
+`shopping-cart`?) or two icons for one entity are errors at their line, in `typerule check` and
+in the editor.
+
+A record view can say only the icon: `record of Product:` and `icon: apple` under it change
+nothing else of how a product is shown.
 
 ## Code apps and data apps
 

@@ -157,7 +157,8 @@ without the forms of its language (`Plural-Forms`, written by `update`), a file 
 language or that does not read; it warns of an entry that names nothing of the project (shown
 nowhere), and says how many entries are left to translate or to look at again.
 
-The web client shows the user's language: the one chosen in the menu (**Language**), else the
+The web client shows the user's language: the one chosen in the account menu (at the foot of the
+sidebar, **Language of the names**), else the
 browser's (`it-IT` reads `it.po`), else the names as the code writes them; an entry not
 translated, or fuzzy, is shown as written. The server sends the translations with the model
 (`GET /v1/model`, `locales`).

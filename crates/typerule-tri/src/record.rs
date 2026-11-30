@@ -31,6 +31,9 @@ pub fn lower(r: &RecordView) -> J {
     if let Some(c) = &r.comment {
         cfg.insert("comment".into(), json!(c));
     }
+    if let Some(i) = &r.icon {
+        cfg.insert("icon".into(), json!(i.text));
+    }
     for (k, v) in [
         ("for", &r.roles),
         ("top", &r.top),
@@ -239,6 +242,7 @@ pub fn lift(d: &J) -> Result<RecordView, String> {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_string),
+        icon: text_of(&c["icon"], "icon")?.map(Name::new),
         roles: names_of(&c["for"], "for")?,
         top: names_of(&c["top"], "top")?,
         bottom: names_of(&c["bottom"], "bottom")?,
@@ -284,6 +288,7 @@ pub fn print(r: &RecordView, out: &mut String) {
         None => format!("record of {}", r.entity.text),
     };
     let empty = r.description.is_none()
+        && r.icon.is_none()
         && [&r.roles, &r.top, &r.bottom, &r.hide, &r.lists]
             .iter()
             .all(|v| v.is_empty())
@@ -297,6 +302,9 @@ pub fn print(r: &RecordView, out: &mut String) {
     line(out, 0, &format!("{head}:"));
     if let Some(d) = &r.description {
         line(out, 4, &format!("description: {}", quote(d)));
+    }
+    if let Some(i) = &r.icon {
+        line(out, 4, &format!("icon: {}", i.text));
     }
     for (k, v) in [
         ("for", &r.roles),

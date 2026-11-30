@@ -1,5 +1,6 @@
 # How the records of the wholesaler are shown in the record pane, beside the grid: an order.
 record of Order:
+    icon: shopping-cart
     top: confirm, ship
     bottom: cancel
     lists: lines
@@ -35,6 +36,7 @@ record "Picking" of OrderLine:
         sum: qty
 
 record of Lot:
+    icon: boxes
     alert danger when state is Recalled: "Recalled: take it off the shelves"
     alert warning when state is Available and expiry <= today() + 2 days: "Expires on {expiry}: offer it to the outlet first"
     section "Lot": code, product, supplier, receipt, expiry, room, state
@@ -43,3 +45,31 @@ record of Lot:
     list picks:
         fields: line, qty, withdrawn
         sort: qty desc
+
+# The icons of the other entities, in the menu, the tabs and ⌘K (the names of lucide.dev/icons).
+record of Product:
+    icon: apple
+
+record of Supplier:
+    icon: tractor
+
+record of Customer:
+    icon: store
+
+record of Room:
+    icon: refrigerator
+
+record of Receipt:
+    icon: truck
+
+record of Stock:
+    icon: warehouse
+
+record of WriteOff:
+    icon: package-x
+
+record of Recall:
+    icon: siren
+
+record of RecallNotice:
+    icon: mail-warning

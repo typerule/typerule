@@ -620,6 +620,33 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `shopping-cart`, `building-2`: a name of an icon, written without spaces.
+    fn icon_name(&mut self) -> Option<Name> {
+        let first = self.peek().filter(|_| !self.end_of_line());
+        let Some(first) = first else {
+            let s = self.here();
+            let w = self.what();
+            self.err(
+                format!("expected an icon (`receipt`, `shopping-cart`), found {w}"),
+                s,
+            );
+            return None;
+        };
+        let mut end = first.end;
+        self.pos += 1;
+        while let Some(t) = self
+            .peek()
+            .filter(|t| t.start == end && !self.end_of_line())
+        {
+            end = t.end;
+            self.pos += 1;
+        }
+        Some(Name {
+            text: self.src[first.start as usize..end as usize].to_string(),
+            span: Span::new(first.start, end),
+        })
+    }
+
     /// `a.b.c`
     fn path(&mut self, what: &str) -> Option<Name> {
         let first = self.word(what)?;
@@ -2500,6 +2527,7 @@ impl<'a> Parser<'a> {
             name,
             entity,
             description: None,
+            icon: None,
             roles: Vec::new(),
             top: Vec::new(),
             bottom: Vec::new(),
@@ -2542,6 +2570,13 @@ impl<'a> Parser<'a> {
                 self.pos += 1;
                 if self.colon() {
                     r.description = self.string("the description");
+                }
+                self.end_line();
+            }
+            "icon" => {
+                self.pos += 1;
+                if self.colon() {
+                    r.icon = self.icon_name();
                 }
                 self.end_line();
             }
@@ -2692,7 +2727,7 @@ impl<'a> Parser<'a> {
                 r.actions.push(ao);
             }
             _ => self.fail_line(format!(
-                "expected a line of a record view (description, for, top, bottom, hide, lists, section, alert, compute, summary, list, action), found {}",
+                "expected a line of a record view (description, icon, for, top, bottom, hide, lists, section, alert, compute, summary, list, action), found {}",
                 self.what()
             )),
         }
