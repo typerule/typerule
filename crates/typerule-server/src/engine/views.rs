@@ -2081,7 +2081,11 @@ impl Engine {
             }
         }
         if changed > 0 {
-            crate::ops!("info", "views", "views: {changed} saved view(s) updated for the new model");
+            crate::ops!(
+                "info",
+                "views",
+                "views: {changed} saved view(s) updated for the new model"
+            );
         }
         changed
     }

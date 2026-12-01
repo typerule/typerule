@@ -5765,7 +5765,10 @@ impl<'m> Interp<'m> {
         }
         for (i, r) in m.reactions.iter().enumerate() {
             if let Trigger::Becomes(cond) = &r.trigger {
-                if self.deps(&format!("becomes:{i}"), &r.entity, &[cond], &[]).time {
+                if self
+                    .deps(&format!("becomes:{i}"), &r.entity, &[cond], &[])
+                    .time
+                {
                     ents.push(r.entity.to_string());
                 }
             }
@@ -5986,7 +5989,9 @@ impl<'m> Interp<'m> {
                     let before = match self.store.becomes.insert((i, id), now) {
                         Some(b) => b,
                         // a parked record tried again: its wait never fired
-                        None if self.sweep && deps.time && self.sweep_unfired.contains(&id) => false,
+                        None if self.sweep && deps.time && self.sweep_unfired.contains(&id) => {
+                            false
+                        }
                         // first time seen in this working set: the value before this transaction
                         None if self.store.lazy()
                             && self

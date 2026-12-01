@@ -17,9 +17,9 @@ mod files;
 pub mod agent;
 pub mod agents;
 pub mod deliver;
-pub mod ops_log;
 pub mod inbound;
 pub mod oauth;
+pub mod ops_log;
 pub mod transport;
 pub use engine::{
     app_params, bind_for, open_requests, unhex, AppRequest, Config, Engines, Limits, Local,
@@ -2371,7 +2371,9 @@ async fn adopt(State(app): State<Shared>, Ten(t): Ten, Json(body): Json<J>) -> R
             let mut r = json_response(status, body);
             if let Some(s) = session {
                 let secure = if app.secure_cookies { "; Secure" } else { "" };
-                let c = format!("{COOKIE}={s}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600{secure}");
+                let c = format!(
+                    "{COOKIE}={s}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600{secure}"
+                );
                 r.headers_mut()
                     .insert(header::SET_COOKIE, HeaderValue::from_str(&c).unwrap());
             }
@@ -3671,18 +3673,30 @@ impl Host {
 
     /// A session of an hour as the user `login`, for the host's support `staff`: its secret,
     /// for a link to the app (`#support=<secret>`, adopted by `/v1/auth/adopt`).
-    pub async fn support_session(&self, host: &str, login: &str, staff: &str) -> Result<J, (u16, String)> {
+    pub async fn support_session(
+        &self,
+        host: &str,
+        login: &str,
+        staff: &str,
+    ) -> Result<J, (u16, String)> {
         let t = self
             .app
             .tenant(host)
             .map_err(|_| (404, format!("no project is served at `{host}`")))?;
         let (login, staff) = (login.to_string(), staff.to_string());
         let r = t
-            .ask(|reply| Job::SupportSession { login, staff, reply })
+            .ask(|reply| Job::SupportSession {
+                login,
+                staff,
+                reply,
+            })
             .await
             .ok_or((503, "the engine is not available".to_string()))?;
         if r.status != 200 {
-            return Err((r.status, r.body["error"].as_str().unwrap_or("failed").to_string()));
+            return Err((
+                r.status,
+                r.body["error"].as_str().unwrap_or("failed").to_string(),
+            ));
         }
         Ok(r.body)
     }

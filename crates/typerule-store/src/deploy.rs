@@ -336,7 +336,8 @@ impl Catalog {
                 c.ever.insert(e.name.clone(), fields);
                 for f in m.all_fields(e).iter().filter(|f| f.formula.is_none()) {
                     if let Some(t) = &f.ty {
-                        c.types.insert(format!("{}.{}", e.name, f.name), ty_sig(m, t));
+                        c.types
+                            .insert(format!("{}.{}", e.name, f.name), ty_sig(m, t));
                     }
                 }
             }

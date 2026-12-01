@@ -35,7 +35,10 @@ pub fn ty_sig(m: &Model, t: &Ty) -> String {
             }
             format!(
                 "{name}<{}>",
-                args.iter().map(|a| ty_sig(m, a)).collect::<Vec<_>>().join(", ")
+                args.iter()
+                    .map(|a| ty_sig(m, a))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )
         }
         Ty::Union(_) | Ty::Error => "?".into(),
@@ -59,7 +62,12 @@ pub fn reads_as(old: &str, new: &str) -> bool {
 
 /// The fields whose values would no longer be what the model says, with no `convert` of a
 /// pending migration for them: refused before anything is written, saying what to write.
-pub fn type_changes(old: &Catalog, new: &Catalog, pending: &[&Block], renames: &[(String, String, String)]) -> Vec<String> {
+pub fn type_changes(
+    old: &Catalog,
+    new: &Catalog,
+    pending: &[&Block],
+    renames: &[(String, String, String)],
+) -> Vec<String> {
     if old.types.is_empty() {
         return Vec::new();
     }
@@ -83,7 +91,9 @@ pub fn type_changes(old: &Catalog, new: &Catalog, pending: &[&Block], renames: &
             .find(|(e, o, _)| *key == format!("{e}.{o}"))
             .map(|(e, _, n)| format!("{e}.{n}"))
             .unwrap_or_else(|| key.clone());
-        let Some(now) = new.types.get(&key) else { continue };
+        let Some(now) = new.types.get(&key) else {
+            continue;
+        };
         if reads_as(was, now) || converted.contains(&key) {
             continue;
         }
@@ -93,4 +103,3 @@ pub fn type_changes(old: &Catalog, new: &Catalog, pending: &[&Block], renames: &
     }
     out
 }
-

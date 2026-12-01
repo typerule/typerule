@@ -1132,7 +1132,11 @@ impl Engine {
                 .format("%Y-%m-%dT%H:%M:%S")
                 .to_string();
             if let Err(e) = self.side(move |c| typerule_store::deliveries::prune_log(c, &before)) {
-                crate::ops!("warning", "inbox", "integrations: the old log was not pruned: {e}");
+                crate::ops!(
+                    "warning",
+                    "inbox",
+                    "integrations: the old log was not pruned: {e}"
+                );
             }
             self.prune_messages(model);
         }
@@ -2446,7 +2450,11 @@ impl Engine {
             Ok(new)
         });
         r.unwrap_or_else(|e| {
-            crate::ops!("error", "pull", "pull {inbound}: the messages were not kept: {e}");
+            crate::ops!(
+                "error",
+                "pull",
+                "pull {inbound}: the messages were not kept: {e}"
+            );
             0
         })
     }
@@ -2707,7 +2715,11 @@ impl Engine {
             value,
             format!("inbound:{inbound}#{id} rejected"),
         ) {
-            crate::ops!("error", "inbox", "inbound {inbound}#{id}: the reaction failed: {e}");
+            crate::ops!(
+                "error",
+                "inbox",
+                "inbound {inbound}#{id}: the reaction failed: {e}"
+            );
         }
     }
 
@@ -2773,7 +2785,11 @@ impl Engine {
             format!("outbound:{event}#{id} {word}"),
         );
         if let Err(e) = r {
-            crate::ops!("error", "delivery", "outbound {event}#{id}: the reaction failed: {e}");
+            crate::ops!(
+                "error",
+                "delivery",
+                "outbound {event}#{id}: the reaction failed: {e}"
+            );
             let (ev, stamp) = (
                 event.to_string(),
                 at.format("%Y-%m-%dT%H:%M:%S").to_string(),
@@ -2884,7 +2900,11 @@ impl Engine {
             ),
         );
         if let Err(e) = r {
-            crate::ops!("error", "delivery", "outbound {event}#{id}: the reaction failed: {e}");
+            crate::ops!(
+                "error",
+                "delivery",
+                "outbound {event}#{id}: the reaction failed: {e}"
+            );
             let (ev, stamp) = (
                 event.to_string(),
                 at.format("%Y-%m-%dT%H:%M:%S").to_string(),
@@ -3927,8 +3947,13 @@ impl Engine {
         if let Ok(pulls) = typerule_store::deliveries::pulls(&mut self.conn) {
             for p in pulls {
                 if let Some(e) = p.error {
-                    let since = p.ok_at.map_or("it never worked".to_string(), |t| format!("nothing since {t}Z"));
-                    out.insert(format!("pull:{}", p.inbound), json!(format!("the pull {} fails ({since}): {e}", p.inbound)));
+                    let since = p.ok_at.map_or("it never worked".to_string(), |t| {
+                        format!("nothing since {t}Z")
+                    });
+                    out.insert(
+                        format!("pull:{}", p.inbound),
+                        json!(format!("the pull {} fails ({since}): {e}", p.inbound)),
+                    );
                 }
             }
         }
@@ -3941,13 +3966,29 @@ impl Engine {
                 .and_then(|v| v.parse().ok()) // fallback: a count that cannot be read counts none
                 .unwrap_or(0)
         };
-        let failed = count(self, "SELECT CAST(COUNT(*) AS TEXT) FROM \"_typerule_outbox\" WHERE \"state\" = 'failed'");
+        let failed = count(
+            self,
+            "SELECT CAST(COUNT(*) AS TEXT) FROM \"_typerule_outbox\" WHERE \"state\" = 'failed'",
+        );
         if failed > 0 {
-            out.insert("deliveries".into(), json!(format!("{failed} events could not be delivered and wait to be retried or skipped")));
+            out.insert(
+                "deliveries".into(),
+                json!(format!(
+                    "{failed} events could not be delivered and wait to be retried or skipped"
+                )),
+            );
         }
-        let rejected = count(self, "SELECT CAST(COUNT(*) AS TEXT) FROM \"_typerule_inbox\" WHERE \"state\" = 'rejected'");
+        let rejected = count(
+            self,
+            "SELECT CAST(COUNT(*) AS TEXT) FROM \"_typerule_inbox\" WHERE \"state\" = 'rejected'",
+        );
         if rejected > 0 {
-            out.insert("inbox".into(), json!(format!("{rejected} messages received were rejected and wait to be retried or skipped")));
+            out.insert(
+                "inbox".into(),
+                json!(format!(
+                    "{rejected} messages received were rejected and wait to be retried or skipped"
+                )),
+            );
         }
         let parked: Vec<J> = self
             .conn
@@ -3958,7 +3999,13 @@ impl Engine {
             .and_then(|v| serde_json::from_str(&v).ok()) // fallback: none parked
             .unwrap_or_default();
         if !parked.is_empty() {
-            out.insert("sweep".into(), json!(format!("{} records cannot be moved by the clock (a wait or a rule fails on them)", parked.len())));
+            out.insert(
+                "sweep".into(),
+                json!(format!(
+                    "{} records cannot be moved by the clock (a wait or a rule fails on them)",
+                    parked.len()
+                )),
+            );
         }
         J::Object(out)
     }
@@ -3973,7 +4020,8 @@ impl Engine {
         };
         let name = format!("support:{staff}");
         let until = now() + chrono::Duration::hours(1);
-        match self.side(move |c| auth::create(c, "session", user, &name, false, now(), Some(until))) {
+        match self.side(move |c| auth::create(c, "session", user, &name, false, now(), Some(until)))
+        {
             Ok((secret, _)) => Reply {
                 status: 200,
                 body: json!({ "secret": secret, "user_id": user, "login": login, "expires_at": format!("{}Z", until.format("%Y-%m-%dT%H:%M:%S")) }),
@@ -4261,7 +4309,11 @@ impl Engine {
             &mut put,
             &mut |key: &str| files.blobs.delete(key).map_err(|e| e.to_string()),
         ) {
-            Ok(Some((v, n))) => crate::ops!("info", "cold", "cold: {n} closed records moved to the volume {v}"),
+            Ok(Some((v, n))) => crate::ops!(
+                "info",
+                "cold",
+                "cold: {n} closed records moved to the volume {v}"
+            ),
             Ok(None) => {}
             Err(e) => crate::ops!("error", "cold", "cold: {e}"),
         }
@@ -4334,7 +4386,9 @@ impl Engine {
                 "info",
                 "archive",
                 "archive: commit {}: {} values moved to {}",
-                c.tx, c.rows, c.archive
+                c.tx,
+                c.rows,
+                c.archive
             ),
             Ok(None) => {}
             Err(e) => crate::ops!("error", "archive", "archive: {e}"),

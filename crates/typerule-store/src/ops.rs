@@ -400,7 +400,11 @@ pub struct MigrateReport {
 /// deploy, a rollback; or the newer code again after one): the rename given back, as a
 /// migration of its own, so that its values are read under the name the code has (the history
 /// keeps every rename, in order).
-fn reverse_renames(url: &str, model: &Model, report: &Report) -> Result<Option<(Model, Vec<String>)>, String> {
+fn reverse_renames(
+    url: &str,
+    model: &Model,
+    report: &Report,
+) -> Result<Option<(Model, Vec<String>)>, String> {
     let mut db = Database::open(url, model, report)?;
     if !db.conn.table_exists("_typerule_renames")? {
         return Ok(None);
@@ -415,9 +419,12 @@ fn reverse_renames(url: &str, model: &Model, report: &Report) -> Result<Option<(
         })
     };
     let in_model = |ent: &str, f: &str| -> bool {
-        model
-            .entity(ent)
-            .is_some_and(|e| model.all_fields(e).iter().any(|x| x.name == f && x.formula.is_none()))
+        model.entity(ent).is_some_and(|e| {
+            model
+                .all_fields(e)
+                .iter()
+                .any(|x| x.name == f && x.formula.is_none())
+        })
     };
     let mut steps = Vec::new();
     let mut said = Vec::new();
@@ -426,12 +433,19 @@ fn reverse_renames(url: &str, model: &Model, report: &Report) -> Result<Option<(
     // rollback are each a migration of their own, applied once)
     let count = all.len();
     for (ent, old, new, _) in all {
-        if in_model(&ent, &old) && !in_model(&ent, &new) && stored(&ent, &new) && !stored(&ent, &old) {
+        if in_model(&ent, &old)
+            && !in_model(&ent, &new)
+            && stored(&ent, &new)
+            && !stored(&ent, &old)
+        {
             said.push(format!("{ent}.{new} -> {ent}.{old}"));
             steps.push(typerule_ir::Stmt {
                 kind: typerule_ir::StmtKind::Migration {
                     keyword: "rename".into(),
-                    paths: vec![vec![ent.clone(), new.clone()], vec![ent.clone(), old.clone()]],
+                    paths: vec![
+                        vec![ent.clone(), new.clone()],
+                        vec![ent.clone(), old.clone()],
+                    ],
                     body: Vec::new(),
                     arms: Vec::new(),
                 },
@@ -474,7 +488,9 @@ fn explain_refusal(url: &str, model: &Model, report: &Report, e: String) -> Stri
     };
     let mut found = Vec::new();
     for t in db.schema.tables.clone() {
-        let crate::schema::Source::Entity(ent) = &t.source else { continue };
+        let crate::schema::Source::Entity(ent) = &t.source else {
+            continue;
+        };
         for f in &t.fields {
             for c in f.columns.iter().filter(|c| c.name == col) {
                 let Some(check) = &c.check else { continue };
@@ -482,7 +498,8 @@ fn explain_refusal(url: &str, model: &Model, report: &Report, e: String) -> Stri
                     "SELECT CAST(\"{col}\" AS TEXT), CAST(COUNT(*) AS TEXT) FROM \"{}\" WHERE NOT ({check}) GROUP BY 1",
                     t.name
                 );
-                for r in db.conn.query(&q, &[]).unwrap_or_default() { // fallback: the explanation is a help; the refusal stands without it
+                for r in db.conn.query(&q, &[]).unwrap_or_default() {
+                    // fallback: the explanation is a help; the refusal stands without it
                     found.push(format!(
                         "{} records of {ent} have {} = {}, which the new code does not have",
                         r[1].clone().unwrap_or_default(), // fallback: COUNT(*) is never NULL
@@ -583,7 +600,11 @@ fn migrate_with(
 fn irreversible(model: &Model, r: &MigrateReport) -> Vec<String> {
     let ran: std::collections::BTreeSet<&str> = r.scripts.iter().map(|(n, _)| n.as_str()).collect();
     let mut out = Vec::new();
-    for b in model.migrations.iter().filter(|b| ran.contains(b.name.as_str())) {
+    for b in model
+        .migrations
+        .iter()
+        .filter(|b| ran.contains(b.name.as_str()))
+    {
         for s in &b.body {
             if let typerule_ir::StmtKind::Migration { keyword, paths, .. } = &s.kind {
                 if keyword == "convert" {

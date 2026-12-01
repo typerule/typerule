@@ -569,7 +569,11 @@ impl Engine {
             Ok(o) if !o.is_empty() => o,
             Ok(_) => return,
             Err(e) => {
-                crate::ops!("warning", "files", "uploads: the old ones were not read: {e}");
+                crate::ops!(
+                    "warning",
+                    "files",
+                    "uploads: the old ones were not read: {e}"
+                );
                 return;
             }
         };
@@ -584,11 +588,20 @@ impl Engine {
         for u in old {
             match files.blobs.delete(&typerule_blobs::upload_key(&u.id)) {
                 Ok(()) => gone.push(u.id),
-                Err(e) => crate::ops!("warning", "files", "uploads: upload:{} not removed: {e}", u.id),
+                Err(e) => crate::ops!(
+                    "warning",
+                    "files",
+                    "uploads: upload:{} not removed: {e}",
+                    u.id
+                ),
             }
         }
         if let Err(e) = self.side(move |c| kept::remove_uploads(c, &gone)) {
-            crate::ops!("warning", "files", "uploads: the old ones were not removed: {e}");
+            crate::ops!(
+                "warning",
+                "files",
+                "uploads: the old ones were not removed: {e}"
+            );
         }
     }
 
@@ -603,7 +616,11 @@ impl Engine {
         {
             Ok(p) => p,
             Err(e) => {
-                crate::ops!("warning", "files", "files: not pruned, the references were not all read: {e}");
+                crate::ops!(
+                    "warning",
+                    "files",
+                    "files: not pruned, the references were not all read: {e}"
+                );
                 return;
             }
         };
@@ -617,7 +634,11 @@ impl Engine {
                     for h in &plan.remove {
                         match files.blobs.delete(&typerule_blobs::file_key(h)) {
                             Ok(()) => gone.push(h.clone()),
-                            Err(e) => crate::ops!("warning", "files", "files: sha256:{h} not removed: {e}"),
+                            Err(e) => crate::ops!(
+                                "warning",
+                                "files",
+                                "files: sha256:{h} not removed: {e}"
+                            ),
                         }
                     }
                 }
