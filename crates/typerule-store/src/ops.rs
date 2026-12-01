@@ -498,8 +498,8 @@ fn explain_refusal(url: &str, model: &Model, report: &Report, e: String) -> Stri
                     "SELECT CAST(\"{col}\" AS TEXT), CAST(COUNT(*) AS TEXT) FROM \"{}\" WHERE NOT ({check}) GROUP BY 1",
                     t.name
                 );
-                for r in db.conn.query(&q, &[]).unwrap_or_default() {
-                    // fallback: the explanation is a help; the refusal stands without it
+                let rows = db.conn.query(&q, &[]).unwrap_or_default(); // fallback: the explanation is a help; the refusal stands without it
+                for r in rows {
                     found.push(format!(
                         "{} records of {ent} have {} = {}, which the new code does not have",
                         r[1].clone().unwrap_or_default(), // fallback: COUNT(*) is never NULL
