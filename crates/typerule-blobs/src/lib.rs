@@ -63,6 +63,18 @@ pub trait Blobs: Send + Sync {
     fn delete(&self, key: &str) -> Result<()>;
     /// Copies an object to another key.
     fn copy(&self, from: &str, to: &str) -> Result<()>;
+    /// What the check of an upload needs of the object under `key`, read once as it streams:
+    /// its size, its SHA-256, its first and last bytes. Never the whole in memory (a store
+    /// may hold many uploads checked at once, each up to the limit of its field).
+    fn sample(&self, key: &str) -> Result<Option<Sample>> {
+        Ok(self.get(key)?.map(|b| Sample::of(&b)))
+    }
+    /// Copies an object to another key with the type and disposition its downloads are
+    /// answered with (a CDN serves them as they are kept).
+    fn copy_as(&self, from: &str, to: &str, ctype: &str, disposition: &str) -> Result<()> {
+        let bytes = self.get(from)?.ok_or(format!("copy {from}: not found"))?;
+        self.put(to, &bytes, ctype, disposition)
+    }
     /// A URL to write the object, of exactly `size` bytes, for `valid` from now.
     fn put_url(&self, key: &str, size: u64, valid: Duration) -> Result<Signed>;
     /// A URL to read the object for `valid` from now, answered with this type and
@@ -150,6 +162,21 @@ impl Files {
     }
 
     /// Keeps a file's bytes under its hash (once: the same bytes are already there).
+    /// Keeps an upload under its hash, from the store to the store (its bytes never pass
+    /// through here). Without a CDN a copy in the bucket is enough: every download is signed
+    /// with its type and disposition. Through a CDN the object must have them itself.
+    pub fn keep_upload(&self, from: &str, hash: &str, ctype: &str, name: &str) -> Result<()> {
+        let key = file_key(hash);
+        if self.blobs.head(&key)?.is_some() {
+            return Ok(());
+        }
+        if self.cdn.is_none() {
+            return self.blobs.copy(from, &key);
+        }
+        self.blobs
+            .copy_as(from, &key, ctype, &disposition(detect::inline(ctype), name))
+    }
+
     pub fn keep(&self, hash: &str, bytes: &[u8], ctype: &str, name: &str) -> Result<()> {
         let key = file_key(hash);
         if self.blobs.head(&key)?.is_some() {
@@ -191,6 +218,74 @@ pub fn disposition(inline: bool, name: &str) -> String {
         if inline { "inline" } else { "attachment" },
         if ascii.is_empty() { "file" } else { &ascii }
     )
+}
+
+/// Of an object: its size, its SHA-256 and a sample of its bytes, what tells its type
+/// (`detect::detect_sample`): the first `Sample::HEAD` bytes and the last `Sample::TAIL`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sample {
+    pub size: u64,
+    pub sha256: String,
+    pub head: Vec<u8>,
+    pub tail: Vec<u8>,
+}
+
+impl Sample {
+    /// The start of a file its magic numbers and text are told by.
+    pub const HEAD: usize = 64 << 10;
+    /// The end of a file where a zip keeps the directory of its entries.
+    pub const TAIL: usize = 1 << 20;
+
+    pub fn of(bytes: &[u8]) -> Sample {
+        let mut s = Sampler::default();
+        s.feed(bytes);
+        s.done()
+    }
+}
+
+/// A `Sample` taken as the bytes arrive, in chunks of any size.
+#[derive(Default)]
+pub struct Sampler {
+    size: u64,
+    hash: sha2::Sha256,
+    head: Vec<u8>,
+    tail: Vec<u8>,
+}
+
+impl Sampler {
+    pub fn feed(&mut self, chunk: &[u8]) {
+        use sha2::Digest;
+        self.size += chunk.len() as u64;
+        self.hash.update(chunk);
+        if self.head.len() < Sample::HEAD {
+            let n = (Sample::HEAD - self.head.len()).min(chunk.len());
+            self.head.extend_from_slice(&chunk[..n]);
+        }
+        self.tail.extend_from_slice(chunk);
+        // at most twice the tail kept between two cuts
+        if self.tail.len() > 2 * Sample::TAIL {
+            let cut = self.tail.len() - Sample::TAIL;
+            self.tail.drain(..cut);
+        }
+    }
+
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    pub fn done(mut self) -> Sample {
+        use sha2::Digest;
+        if self.tail.len() > Sample::TAIL {
+            let cut = self.tail.len() - Sample::TAIL;
+            self.tail.drain(..cut);
+        }
+        Sample {
+            size: self.size,
+            sha256: hex::encode(self.hash.finalize()),
+            head: self.head,
+            tail: self.tail,
+        }
+    }
 }
 
 /// The hex of the SHA-256 of bytes.

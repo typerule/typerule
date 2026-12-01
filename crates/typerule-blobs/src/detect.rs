@@ -4,7 +4,56 @@
 
 /// The type of a file with these bytes (and this name, for text only).
 pub fn detect(bytes: &[u8], name: &str) -> &'static str {
-    let b = bytes;
+    detect_in(
+        &View {
+            head: bytes,
+            tail: &[],
+            size: bytes.len(),
+        },
+        name,
+    )
+}
+
+/// The type of a file from a sample of it (`Sample`: its first and last bytes and its size),
+/// the same as `detect` of the whole when the sample holds what the type is told by: the
+/// magic numbers at the start, the directory of a zip at its end.
+pub fn detect_sample(s: &crate::Sample, name: &str) -> &'static str {
+    detect_in(
+        &View {
+            head: &s.head,
+            tail: &s.tail,
+            size: s.size as usize,
+        },
+        name,
+    )
+}
+
+/// The bytes of a file as far as they are known: its start, its end, and its size.
+struct View<'a> {
+    head: &'a [u8],
+    tail: &'a [u8],
+    size: usize,
+}
+
+impl View<'_> {
+    /// The bytes at these offsets of the file, when the sample has them.
+    fn get(&self, r: std::ops::Range<usize>) -> Option<&[u8]> {
+        if r.start > r.end || r.end > self.size {
+            return None;
+        }
+        if r.end <= self.head.len() {
+            return self.head.get(r);
+        }
+        let from = self.size - self.tail.len();
+        if r.start >= from {
+            return self.tail.get(r.start - from..r.end - from);
+        }
+        None
+    }
+}
+
+fn detect_in(v: &View, name: &str) -> &'static str {
+    let b = v.head;
     let at = |i: usize, s: &[u8]| b.len() >= i + s.len() && &b[i..i + s.len()] == s;
     if b.len() >= 5 && b[..b.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
         return "application/pdf";
@@ -86,13 +135,13 @@ pub fn detect(bytes: &[u8], name: &str) -> &'static str {
         return "application/x-mach-binary";
     }
     if at(0, &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
-        return compound(b);
+        return compound(v);
     }
     if at(0, b"{\\rtf") {
         return "application/rtf";
     }
     if at(0, b"PK\x03\x04") || at(0, b"PK\x05\x06") || at(0, b"PK\x07\x08") {
-        return zip(b);
+        return zip(v);
     }
     if at(0, &[0x1F, 0x8B]) {
         return "application/gzip";
@@ -117,11 +166,13 @@ pub fn detect(bytes: &[u8], name: &str) -> &'static str {
 
 /// A file of the old Office formats (a compound file): a document of Word, a workbook of
 /// Excel, a presentation, by the name of its main stream (in UTF-16 in its directory).
-fn compound(b: &[u8]) -> &'static str {
+fn compound(v: &View) -> &'static str {
     let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect() };
     let has = |s: &str| {
         let n = utf16(s);
-        b.windows(n.len()).any(|w| w == n.as_slice())
+        [v.head, v.tail]
+            .iter()
+            .any(|b| b.windows(n.len()).any(|w| w == n.as_slice()))
     };
     if has("WordDocument") {
         "application/msword"
@@ -136,7 +187,8 @@ fn compound(b: &[u8]) -> &'static str {
 
 /// A zip: a document of Office (`word/`, `xl/`, `ppt/`) or of OpenDocument (its `mimetype`
 /// entry), a Java or Android package, or just a zip.
-fn zip(b: &[u8]) -> &'static str {
+fn zip(v: &View) -> &'static str {
+    let b = v.head;
     // OpenDocument and EPUB: the first entry is `mimetype`, stored, with the type as its content
     if b.len() > 30 && &b[..4] == b"PK\x03\x04" {
         let n = u16::from_le_bytes([b[26], b[27]]) as usize;
@@ -157,7 +209,7 @@ fn zip(b: &[u8]) -> &'static str {
             }
         }
     }
-    let names = zip_names(b);
+    let names = zip_names(v);
     let any = |p: &str| names.iter().any(|n| n.starts_with(p));
     let types = names.iter().any(|n| n == "[Content_Types].xml");
     if types && any("word/") {
@@ -177,7 +229,7 @@ fn zip(b: &[u8]) -> &'static str {
 
 /// The names of a zip's entries: from its central directory (at the end), else from the
 /// headers of its entries one after the other.
-fn zip_names(b: &[u8]) -> Vec<String> {
+fn zip_names(b: &View) -> Vec<String> {
     let u16_at = |i: usize| {
         b.get(i..i + 2)
             .map(|s| u16::from_le_bytes([s[0], s[1]]) as usize)
@@ -188,10 +240,10 @@ fn zip_names(b: &[u8]) -> Vec<String> {
     };
     let mut out = Vec::new();
     // the end of the central directory: in the last 64 KB (its comment is at most that long)
-    let from = b.len().saturating_sub(65_557);
-    let eocd = (from..b.len().saturating_sub(21))
+    let from = b.size.saturating_sub(65_557);
+    let eocd = (from..b.size.saturating_sub(21))
         .rev()
-        .find(|&i| &b[i..i + 4] == b"PK\x05\x06");
+        .find(|&i| b.get(i..i + 4) == Some(b"PK\x05\x06"));
     if let Some(e) = eocd {
         if let (Some(count), Some(mut p)) = (u16_at(e + 10), u32_at(e + 16)) {
             for _ in 0..count.min(10_000) {

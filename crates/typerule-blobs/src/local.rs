@@ -193,8 +193,43 @@ impl Blobs for Local {
     }
 
     fn copy(&self, from: &str, to: &str) -> Result<()> {
-        let bytes = self.get(from)?.ok_or(format!("copy {from}: not found"))?;
-        self.put(to, &bytes, "", "")
+        let (a, b) = (self.path(from)?, self.path(to)?);
+        if let Some(dir) = b.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        // whole or not at all: copied beside it, then renamed
+        let tmp = b.with_extension(format!("part{}", std::process::id()));
+        std::fs::copy(&a, &tmp)
+            .and_then(|_| std::fs::rename(&tmp, &b))
+            .map(|_| ())
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&tmp); // fallback: the copy's error is what is told
+                format!("copy {from}: {e}")
+            })
+    }
+
+    // the server answers the downloads of a folder with their type: a copy is enough
+    fn copy_as(&self, from: &str, to: &str, _ctype: &str, _disposition: &str) -> Result<()> {
+        self.copy(from, to)
+    }
+
+    fn sample(&self, key: &str) -> Result<Option<crate::Sample>> {
+        use std::io::Read;
+        let mut f = match std::fs::File::open(self.path(key)?) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("get {key}: {e}")),
+        };
+        let mut s = crate::Sampler::default();
+        let mut buf = vec![0u8; 64 << 10];
+        loop {
+            let n = f.read(&mut buf).map_err(|e| format!("get {key}: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            s.feed(&buf[..n]);
+        }
+        Ok(Some(s.done()))
     }
 
     fn put_url(&self, key: &str, size: u64, valid: Duration) -> Result<Signed> {

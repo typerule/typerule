@@ -93,9 +93,11 @@ fn pending(u: &kept::Upload, spec: &FileSpec) -> J {
     })
 }
 
-/// Reads the bytes of an upload from the store and checks them against what its field takes:
-/// their type recognized from them, their size; then keeps them under their hash and removes
-/// the upload. What the file is, or why it is refused (the upload removed too).
+/// Reads the bytes of an upload from the store, as they stream (never the whole in memory:
+/// many uploads are checked at once), and checks them against what its field takes: their
+/// type recognized from them, their size; then keeps them under their hash, copied in the
+/// store, and removes the upload. What the file is, or why it is refused (the upload removed
+/// too).
 pub(crate) fn check(files: &Files, p: &J) -> Result<kept::File, String> {
     let id = p["id"].as_str().unwrap_or("");
     let name = p["name"].as_str().unwrap_or("file");
@@ -111,14 +113,23 @@ pub(crate) fn check(files: &Files, p: &J) -> Result<kept::File, String> {
         })
         .unwrap_or_default();
     let key = typerule_blobs::upload_key(id);
-    let bytes = files.blobs.get(&key)?.ok_or(format!(
+    // a size already beyond the field's: refused before a byte is read
+    if let Some(n) = files.blobs.head(&key)?.filter(|n| *n > max) {
+        let _ = files.blobs.delete(&key); // fallback: the refusal is what is told
+        return Err(format!(
+            "{name}: the file is {}, but {field} takes files up to {}",
+            show_size(n),
+            show_size(max)
+        ));
+    }
+    let sample = files.blobs.sample(&key)?.ok_or(format!(
         "{name}: the file was not uploaded (upload:{id}): put its bytes to the upload's URL first"
     ))?;
     let refuse = |why: String| {
         let _ = files.blobs.delete(&key);
         Err(why)
     };
-    let size = bytes.len() as u64;
+    let size = sample.size;
     if size > max {
         return refuse(format!(
             "{name}: the file is {}, but {field} takes files up to {}",
@@ -131,7 +142,7 @@ pub(crate) fn check(files: &Files, p: &J) -> Result<kept::File, String> {
             "{name}: the file uploaded is {size} bytes, not the {declared} its upload said"
         ));
     }
-    let mime = detect::detect(&bytes, name);
+    let mime = detect::detect_sample(&sample, name);
     if !accepts(accept.iter().map(String::as_str), mime) {
         return refuse(format!(
             "{name}: the file is {} {mime}, but {field} accepts {}",
@@ -139,8 +150,8 @@ pub(crate) fn check(files: &Files, p: &J) -> Result<kept::File, String> {
             takes(&accept)
         ));
     }
-    let hash = typerule_blobs::sha256_hex(&bytes);
-    files.keep(&hash, &bytes, mime, name)?;
+    let hash = sample.sha256;
+    files.keep_upload(&key, &hash, mime, name)?;
     files.blobs.delete(&key)?;
     Ok(kept::File {
         hash,

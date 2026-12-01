@@ -2,11 +2,15 @@
 //! runtime of their own, so that they can be made from the engine's thread and from blocking
 //! tasks alike.
 
-use crate::{Blobs, Result, Signed};
+use crate::{Blobs, Result, Sample, Sampler, Signed};
+use futures_util::StreamExt;
 use object_store::aws::{AmazonS3, AmazonS3Builder};
 use object_store::path::Path;
 use object_store::signer::{SignedUrlOptions, Signer};
-use object_store::{Attribute, Attributes, ObjectStore, ObjectStoreExt, PutOptions, PutPayload};
+use object_store::{
+    Attribute, Attributes, ObjectStore, ObjectStoreExt, PutMultipartOptions, PutOptions,
+    PutPayload, WriteMultipart,
+};
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -86,24 +90,107 @@ impl S3 {
     }
 }
 
+/// A part of a copy made through this process (the type and disposition cannot be set on a
+/// copy in the bucket): the copies of large files go in parts of this size.
+const PART: usize = 8 << 20;
+/// The bytes the copies made through this process hold at once, over all of them, in MiB:
+/// more copies wait for their turn rather than taking the memory of the machine.
+static COPY_BUDGET: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(256);
+
+/// The type and disposition of an object, as its downloads get them.
+fn attributes(ctype: &str, disposition: &str) -> Attributes {
+    let mut attributes = Attributes::new();
+    if !ctype.is_empty() {
+        attributes.insert(Attribute::ContentType, ctype.to_string().into());
+    }
+    if !disposition.is_empty() {
+        attributes.insert(
+            Attribute::ContentDisposition,
+            disposition.to_string().into(),
+        );
+        // the key is its hash: what is there never changes
+        attributes.insert(
+            Attribute::CacheControl,
+            "private, max-age=31536000, immutable".into(),
+        );
+    }
+    attributes
+}
+
 impl Blobs for S3 {
+    fn sample(&self, key: &str) -> Result<Option<Sample>> {
+        let (store, at) = (self.store.clone(), self.location(key));
+        run(async move {
+            let r = match store.get(&at).await {
+                Ok(r) => r,
+                Err(object_store::Error::NotFound { .. }) => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            let mut s = Sampler::default();
+            let mut stream = r.into_stream();
+            while let Some(chunk) = stream.next().await {
+                s.feed(&chunk?);
+            }
+            Ok(Some(s.done()))
+        })
+        .map_err(|e| self.err("get", key, e))
+    }
+
+    fn copy_as(&self, from: &str, to: &str, ctype: &str, disposition: &str) -> Result<()> {
+        let (store, a, b) = (self.store.clone(), self.location(from), self.location(to));
+        let attributes = attributes(ctype, disposition);
+        run(async move {
+            let r = store.get(&a).await?;
+            let size = r.meta.size as usize;
+            // its share of the budget: the whole of a small file, two parts of a large one
+            let mib = if size <= PART {
+                size.div_ceil(1 << 20).max(1)
+            } else {
+                (2 * PART) >> 20
+            };
+            let _held = COPY_BUDGET.acquire_many(mib as u32).await.map_err(|e| {
+                object_store::Error::Generic {
+                    store: "copy",
+                    source: Box::new(e),
+                }
+            })?;
+            if size <= PART {
+                let bytes = r.bytes().await?;
+                let opts = PutOptions {
+                    attributes,
+                    ..Default::default()
+                };
+                return store.put_opts(&b, bytes.into(), opts).await.map(|_| ());
+            }
+            let opts = PutMultipartOptions {
+                attributes,
+                ..Default::default()
+            };
+            let mut w = WriteMultipart::new_with_chunk_size(
+                store.put_multipart_opts(&b, opts).await?,
+                PART,
+            );
+            let mut stream = r.into_stream();
+            while let Some(chunk) = stream.next().await {
+                match chunk {
+                    Ok(c) => {
+                        w.wait_for_capacity(1).await?;
+                        w.put(c);
+                    }
+                    Err(e) => {
+                        let _ = w.abort().await; // fallback: the read's error is what is told
+                        return Err(e);
+                    }
+                }
+            }
+            w.finish().await.map(|_| ())
+        })
+        .map_err(|e| self.err("copy", from, e))
+    }
+
     fn put(&self, key: &str, bytes: &[u8], ctype: &str, disposition: &str) -> Result<()> {
         let (store, at) = (self.store.clone(), self.location(key));
-        let mut attributes = Attributes::new();
-        if !ctype.is_empty() {
-            attributes.insert(Attribute::ContentType, ctype.to_string().into());
-        }
-        if !disposition.is_empty() {
-            attributes.insert(
-                Attribute::ContentDisposition,
-                disposition.to_string().into(),
-            );
-            // the key is its hash: what is there never changes
-            attributes.insert(
-                Attribute::CacheControl,
-                "private, max-age=31536000, immutable".into(),
-            );
-        }
+        let attributes = attributes(ctype, disposition);
         let opts = PutOptions {
             attributes,
             ..Default::default()
