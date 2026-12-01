@@ -1,6 +1,6 @@
 // The layout of TypeRule: which line breaks end a statement, and where blocks open and
 // close. The same rules as the compiler's lexer (crates/typerule-syntax/src/lexer.rs, and
-// "Lines and indentation" in site/reference/syntax.md):
+// "Lines and indentation" in docs/reference/syntax.md):
 //
 // - a line break inside ( ), [ ] or { } is whitespace (the grammar expects no NEWLINE there);
 // - a line that ends with `,` or with a binary operator continues on the next one (the

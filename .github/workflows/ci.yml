@@ -35,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      # 24: scripts/sync-editors.mjs reads the website's colours from a .ts file
+      # 24: scripts/sync-editors.mjs reads the colours of the code from a .ts file (editors/code-themes.ts)
       - uses: actions/setup-node@v4
         with:
           node-version: 24

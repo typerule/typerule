@@ -11,7 +11,7 @@
   `.tri`
 - Indentation after `:` and folding by indentation
 - The colours of typerule.com: the themes **TypeRule Dark** and **TypeRule Light**
-  (`themes/`, made from `site/.vitepress/code-themes.ts` by
+  (`themes/`, made from `editors/code-themes.ts` by
   `editors/tree-sitter-typerule/scripts/sync-editors.mjs`)
 
 ## Build and install

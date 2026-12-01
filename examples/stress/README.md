@@ -34,7 +34,7 @@ examples/stress/apps/sales-cockpit.json examples/stress --url …` (owner `admin
 everyone): filters on region, period and state, KPIs, the monthly revenue, the top customers,
 the board of orders with buttons confirming or cancelling the selected one, a form creating an
 order, a region × state pivot. The benchmark's `app_*` scenarios open it
-(`site/reference/apps-and-dashboards.md`).
+(`docs/reference/apps-and-dashboards.md`).
 
 Scales: `tiny` (~2 000 rows), `small` (~100 000), `medium` (~1 000 000), `large` (~5 000 000).
 The data is deterministic (`--seed`) and satisfies every rule: one region is locked, a few

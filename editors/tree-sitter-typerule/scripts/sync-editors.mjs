@@ -5,7 +5,7 @@
 //   number, keyword.control.conditional for `if`);
 // - ../zed/languages/typerule/: the highlights and the outline, as they are;
 // - ../sublime/: the TextMate grammars of ../vscode/syntaxes as property lists;
-// - ../vscode/themes/: the colours of the website's code (site/.vitepress/code-themes.ts) as
+// - ../vscode/themes/: the colours of the code on typerule.com (../code-themes.ts) as
 //   colour themes of VS Code and Cursor, with the language server's semantic tokens.
 //
 // node scripts/sync-editors.mjs      writes them
@@ -15,7 +15,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 const here = resolve(import.meta.dirname, '..');
-const site = await import(resolve(here, '../../site/.vitepress/code-themes.ts'));
+const site = await import(resolve(here, '../code-themes.ts'));
 const editors = resolve(here, '..');
 const read = (p) => readFileSync(resolve(here, p), 'utf8');
 

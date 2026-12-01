@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://typerule.com"><img src="site/public/logo.svg" alt="TypeRule" width="112"></a>
+  <a href="https://typerule.com"><img src="https://typerule.com/logo.svg" alt="TypeRule" width="112"></a>
 </p>
 
 <h1 align="center">TypeRule</h1>
@@ -240,7 +240,7 @@ scripts/pg.sh stop
 - [examples/extended](examples/extended/README.md): a complete ERP
 - [std/](std): the standard library (currencies, units, companies, users, numbering, time zones)
 - [editors/vscode](editors/vscode/README.md): the extension for VS Code and Cursor
-- [site/](site/README.md): typerule.com, the documentation and the sandbox (the engine in WebAssembly)
+- [docs/](docs/README.md): the documentation of typerule.com: guide, tutorial, reference, and the projects of the tutorial
 - [CONTRIBUTING.md](CONTRIBUTING.md): how the language is kept safe, and how to change it
 
 ## License

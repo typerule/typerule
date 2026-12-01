@@ -22,7 +22,7 @@ say it.
 Two kinds, in two places:
 
 - **Here**: the tests written in the language, the `test` blocks of `examples/` and of the
-  projects of the website (`site/projects/`), run with `typerule test` (`scripts/pg.sh test`
+  projects of the documentation (`docs/projects/`), run with `typerule test` (`scripts/pg.sh test`
   runs those of the examples on SQLite and PostgreSQL), and the tests of the editors' grammar.
   The CI runs them on every pull request.
 - **In a private repository**: the tests of the crates, unit and integration tests, the

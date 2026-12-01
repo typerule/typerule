@@ -14,7 +14,7 @@
 /// <reference types="tree-sitter-cli/dsl" />
 // @ts-check
 
-// reserved everywhere (site/reference/syntax.md, "Keywords"); `true`, `false`, `none` and
+// reserved everywhere (docs/reference/syntax.md, "Keywords"); `true`, `false`, `none` and
 // `self` are values of their own
 const KEYWORDS = [
   'as', 'const', 'else', 'entity', 'enum', 'extend', 'fn', 'for', 'from', 'if', 'import',

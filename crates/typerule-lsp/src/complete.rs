@@ -220,7 +220,7 @@ fn members(
     }
 }
 
-/// What every record has, besides its own members (site/reference/expressions.md).
+/// What every record has, besides its own members (docs/reference/expressions.md).
 const RECORD_MEMBERS: &[(&str, &str, &str)] = &[
     ("id", "id", "the record's number, given by the database"),
     ("created_at", "created_at", "when the record was created"),
@@ -281,7 +281,7 @@ struct ValueMember {
 
 use Kind::*;
 
-/// The methods and fields of values ("Methods of values" in site/reference/expressions.md);
+/// The methods and fields of values ("Methods of values" in docs/reference/expressions.md);
 /// each one is checked on each kind it lists (`value_members_check` below).
 const VALUE_MEMBERS: &[ValueMember] = &[
     ValueMember { name: "len", sig: "len()", doc: "the number of characters", kinds: &[Text] },
