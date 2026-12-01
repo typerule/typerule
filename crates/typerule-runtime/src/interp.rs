@@ -453,6 +453,9 @@ pub struct Interp<'m> {
     /// the rows they may read, hidden fields and records they may not read fail, the
     /// interpreter reads at most `viewer::ENGINE_ROWS` rows of an entity (viewer.rs).
     pub viewer: bool,
+    /// with `viewer`: the user's statements may also write (a custom form of an app), with the
+    /// user's own rights; reads stay checked as the user's
+    pub viewer_writes: bool,
     /// > 0 while the model's own code runs for the viewer (a formula of a record, a permission
     /// > rule): it reads what the code reads
     viewer_pause: usize,
@@ -615,6 +618,7 @@ impl<'m> Interp<'m> {
             materializing: None,
             in_delta: 0,
             viewer: false,
+            viewer_writes: false,
             viewer_pause: 0,
             viewer_seen: HashMap::new(),
             viewer_in_query: 0,
@@ -1912,7 +1916,7 @@ impl<'m> Interp<'m> {
         if let (Some(why), false) = (self.read_only, e.kind == EntityKind::Record) {
             return fail(format!("{ent}(…): a record cannot be created here ({why})"));
         }
-        if self.viewing() && e.kind != EntityKind::Record {
+        if self.viewing() && !self.viewer_writes && e.kind != EntityKind::Record {
             return fail(format!(
                 "{ent}(…): a record cannot be created in a formula of an app (it only reads)"
             ));
@@ -2755,13 +2759,14 @@ impl<'m> Interp<'m> {
                         FPart::Text(t) => s.push_str(t),
                         FPart::Expr(x, spec) => {
                             let v = self.eval(x, ctx)?;
-                            match spec {
-                                Some(spec) => {
-                                    let shown = self.format_value(&v, spec);
-                                    s.push_str(&shown);
-                                }
-                                None => s.push_str(&self.display(&v)),
+                            let shown = match spec {
+                                Some(spec) => self.format_value(&v, spec),
+                                None => self.display(&v),
+                            };
+                            if s.len() + shown.len() > MAX_TEXT {
+                                return fail(format!("a text longer than {} MB", MAX_TEXT >> 20));
                             }
+                            s.push_str(&shown);
                         }
                     }
                 }
@@ -2989,6 +2994,7 @@ impl<'m> Interp<'m> {
     /// A value formatted by an f-string spec (`{n:05}`, `{x:.2}`, `{name:<10}`).
     pub fn format_value(&mut self, v: &V, spec: &FormatSpec) -> String {
         let fixed = |d: Decimal, p: u32| {
+            let p = p.min(FormatSpec::MAX_PRECISION);
             let r = d.round_dp_with_strategy(p, RoundingStrategy::MidpointNearestEven);
             format!("{:.*}", p as usize, r)
         };
@@ -4971,8 +4977,41 @@ impl<'m> Interp<'m> {
                 Ok(V::Bool(false))
             }
             "distinct" => {
+                // texts, numbers, records, dates of one kind: by a hash, in one pass
+                #[derive(PartialEq, Eq, Hash)]
+                enum Key {
+                    Text(Rc<str>),
+                    Int(i64),
+                    Ref(Id),
+                    Bool(bool),
+                    Date(NaiveDate),
+                }
+                let key = |v: &V| match v {
+                    V::Text(s) => Some(Key::Text(s.clone())),
+                    V::Int(i) => Some(Key::Int(*i)),
+                    V::Ref { id, .. } => Some(Key::Ref(*id)),
+                    V::Bool(b) => Some(Key::Bool(*b)),
+                    V::Date(d) => Some(Key::Date(*d)),
+                    _ => None,
+                };
+                let one_kind = items.first().is_some_and(|f| {
+                    let k = std::mem::discriminant(f);
+                    key(f).is_some() && items.iter().all(|x| std::mem::discriminant(x) == k)
+                });
                 let mut out: Vec<V> = Vec::new();
-                for x in items {
+                if one_kind {
+                    let mut seen = std::collections::HashSet::new();
+                    for x in items {
+                        if seen.insert(key(&x).unwrap()) {
+                            out.push(x);
+                        }
+                    }
+                    return Ok(list(out));
+                }
+                for (n, x) in items.into_iter().enumerate() {
+                    if n % 1024 == 0 && self.timed_out() {
+                        return fail("timeout: the evaluation took too long (simplify the formula or filter the rows first)");
+                    }
                     if !out.contains(&x) {
                         out.push(x);
                     }
@@ -4991,6 +5030,11 @@ impl<'m> Interp<'m> {
                         V::None => return fail("join: an element is none"),
                         v => return fail(format!("join: {v} is not text")),
                     }
+                }
+                let len = parts.iter().map(|p| p.len()).sum::<usize>()
+                    + sep.len() * parts.len().saturating_sub(1);
+                if len > MAX_TEXT {
+                    return fail(format!("join: a text longer than {} MB", MAX_TEXT >> 20));
                 }
                 Ok(V::Text(Rc::from(parts.join(&*sep).as_str())))
             }
@@ -5446,7 +5490,7 @@ impl<'m> Interp<'m> {
         pos: Vec<V>,
         named: Vec<(String, V)>,
     ) -> R<V> {
-        if self.viewing() {
+        if self.viewing() && !self.viewer_writes {
             return fail(format!(
                 "{ent}.{name}: an action cannot run in a formula of an app (it only reads)"
             ));
@@ -5456,7 +5500,10 @@ impl<'m> Interp<'m> {
         }
         self.check_permission("run", ent, Some(name), Some(rec))?;
         self.enter(&format!("action `{ent}.{name}`"))?;
+        // the action's body is the model's code: it reads what it reads (the user may run it)
+        self.viewer_pause += 1;
         let r = self.run_action_inner(rec, ent, name, action, pos, named);
+        self.viewer_pause -= 1;
         self.depth -= 1;
         r
     }
@@ -7085,11 +7132,18 @@ impl<'m> Interp<'m> {
         self.store.checkpoint = None;
         self.store.cold_move = None;
         let r = f(self).and_then(|v| {
-            self.sweep_in_steps()?;
-            self.settle()?;
-            self.thaw_records()?;
-            self.check_all()?;
-            self.freeze()?;
+            // the model's own code (reactions, checks, freezing): it reads what it reads,
+            // whoever wrote (a custom form runs as its user)
+            self.viewer_pause += 1;
+            let done = (|| {
+                self.sweep_in_steps()?;
+                self.settle()?;
+                self.thaw_records()?;
+                self.check_all()?;
+                self.freeze()
+            })();
+            self.viewer_pause -= 1;
+            done?;
             if let Some(e) = self.store.source_error() {
                 return fail(format!("database: {e}"));
             }

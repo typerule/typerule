@@ -704,6 +704,8 @@ pub(crate) mod http {
             redirect_uri(&app, &headers, &name),
         );
         let req = Req::Outbox {
+            // it connects the app to an account: a write, never for a read-only token
+            method: "POST".to_string(),
             path: format!("/v1/connections/{name}/authorize"),
             query,
             body: J::Null,

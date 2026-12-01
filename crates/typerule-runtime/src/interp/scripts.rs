@@ -366,34 +366,11 @@ impl<'m> Interp<'m> {
         for (ent, file) in temps {
             // a file of the project only: a relative path inside its folder, not a link (a deploy
             // must not read the files of the machine it runs on)
-            let rel = std::path::Path::new(&file);
-            if rel.is_absolute()
-                || rel.components().any(|c| {
-                    !matches!(
-                        c,
-                        std::path::Component::Normal(_) | std::path::Component::CurDir
-                    )
-                })
-            {
-                return Err(Flow::Fail(format!("{ent}: `load from \"{file}\"`: a file of the project, by a path inside its folder")));
-            }
-            let path = root
-                .map(|r| r.join(&file))
-                .unwrap_or_else(|| file.clone().into());
-            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-                return Err(Flow::Fail(format!(
-                    "{ent}: `load from \"{file}\"` is a link: give the file itself"
-                )));
-            }
-            if let (Some(r), Ok(real)) = (root, path.canonicalize()) {
-                if r.canonicalize().is_ok_and(|r| !real.starts_with(r)) {
-                    return Err(Flow::Fail(format!(
-                        "{ent}: `load from \"{file}\"` is outside the project"
-                    )));
-                }
-            }
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| Flow::Fail(format!("{ent}: cannot read {}: {e}", path.display())))?;
+            let bytes = crate::limits::project_file(root, &file)
+                .map_err(|e| Flow::Fail(format!("{ent}: `load from`: {e}")))?;
+            let text = String::from_utf8(bytes).map_err(|_| {
+                Flow::Fail(format!("{ent}: `load from \"{file}\"`: not UTF-8 text"))
+            })?;
             let rows = parse_csv(&text);
             let Some((header, data)) = rows.split_first() else {
                 continue;
@@ -402,9 +379,7 @@ impl<'m> Interp<'m> {
                 let mut args = Vec::new();
                 for (col, cell) in header.iter().zip(row.iter()) {
                     let v = self.csv_value(&ent, col, cell).map_err(|e| match e {
-                        Flow::Fail(m) => {
-                            Flow::Fail(format!("{} line {}: {m}", path.display(), i + 2))
-                        }
+                        Flow::Fail(m) => Flow::Fail(format!("{file} line {}: {m}", i + 2)),
                         other => other,
                     })?;
                     args.push((col.clone(), v));

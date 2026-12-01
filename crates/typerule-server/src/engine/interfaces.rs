@@ -401,6 +401,10 @@ impl Engine {
             return Ok(reply(200, r));
         }
         let mut i = self.interp(omodel, Some(p), None)?;
+        // as the caller: the rows they may read, their hidden fields refused; its writes with
+        // the caller's rights
+        i.viewer = true;
+        i.viewer_writes = true;
         let mut ctx = Ctx::default();
         ctx.scopes.push(Default::default());
         for prm in &params.list {

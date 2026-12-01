@@ -616,6 +616,62 @@ fn is_formula(model: &Model, node: &Node) -> bool {
         .is_some_and(|f| f.kind == FieldKind::Formula)
 }
 
+/// The strongly connected component of each node of a graph (Kosaraju, without recursion).
+fn components<'a>(graph: &HashMap<&'a Node, Vec<&'a Node>>) -> HashMap<&'a Node, usize> {
+    let mut nodes: Vec<&Node> = graph
+        .keys()
+        .copied()
+        .chain(graph.values().flatten().copied())
+        .collect();
+    nodes.sort();
+    nodes.dedup();
+    let empty: Vec<&Node> = Vec::new();
+    // 1. the order in which the nodes finish
+    let mut order = Vec::with_capacity(nodes.len());
+    let mut done: HashSet<&Node> = HashSet::new();
+    for &root in &nodes {
+        if !done.insert(root) {
+            continue;
+        }
+        let mut stack = vec![(root, 0usize)];
+        while let Some((n, i)) = stack.pop() {
+            let next = graph.get(n).unwrap_or(&empty);
+            if let Some(&m) = next.get(i) {
+                stack.push((n, i + 1));
+                if done.insert(m) {
+                    stack.push((m, 0));
+                }
+            } else {
+                order.push(n);
+            }
+        }
+    }
+    // 2. on the reversed graph, in reverse finishing order
+    let mut back: HashMap<&Node, Vec<&Node>> = HashMap::new();
+    for (&from, tos) in graph {
+        for &to in tos {
+            back.entry(to).or_default().push(from);
+        }
+    }
+    let mut component: HashMap<&Node, usize> = HashMap::new();
+    for (c, &root) in order.iter().rev().enumerate() {
+        if component.contains_key(root) {
+            continue;
+        }
+        component.insert(root, c);
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            for &m in back.get(n).unwrap_or(&empty) {
+                if !component.contains_key(m) {
+                    component.insert(m, c);
+                    stack.push(m);
+                }
+            }
+        }
+    }
+    component
+}
+
 /// Cycles among formulas, ledgers and metrics. `default` values do not take part: a
 /// snapshot breaks the cycle. A cycle is accepted when one of its entities has a `check`
 /// using `closure(...)`, which guarantees the data it recurses on is acyclic.
@@ -640,14 +696,29 @@ pub fn cycles(model: &Model, report: &Report) -> Vec<Diagnostic> {
     };
     let mut out = Vec::new();
     let mut reported: HashSet<Vec<Node>> = HashSet::new();
-    let mut nodes: Vec<&Node> = graph.keys().copied().collect();
+    // a cycle stays inside one strongly connected component: only the nodes of a component
+    // with a cycle are searched, and only within it (a long chain without cycles costs one
+    // linear pass, not a search from each of its nodes)
+    let component = components(&graph);
+    let mut nodes: Vec<&Node> = graph
+        .keys()
+        .copied()
+        .filter(|n| {
+            let c = component[n];
+            graph[n].iter().any(|m| component.get(m) == Some(&c))
+        })
+        .collect();
     nodes.sort();
     for start in nodes {
+        let home = component[start];
         // DFS for a path back to `start`
         let mut stack: Vec<(&Node, Vec<&Node>)> = vec![(start, vec![start])];
         let mut seen: HashSet<&Node> = HashSet::new();
         while let Some((n, path)) = stack.pop() {
             for &next in graph.get(n).map(Vec::as_slice).unwrap_or(&[]) {
+                if component.get(next) != Some(&home) {
+                    continue;
+                }
                 if next == start {
                     let mut cycle: Vec<Node> = path.iter().map(|x| (*x).clone()).collect();
                     if cycle.iter().any(|c| well_founded(&c.0)) {

@@ -63,9 +63,26 @@ pub struct TenantSpec {
 struct Single(TenantSpec);
 
 impl TenantResolver for Single {
-    fn resolve(&self, _: &str) -> Option<TenantSpec> {
+    fn resolve(&self, host: &str) -> Option<TenantSpec> {
+        // signed in without a password (`typerule dev`): only at this machine's own names. A
+        // web page whose name is made to point at 127.0.0.1 (DNS rebinding) reaches nothing
+        if self.0.config.dev_login && !is_loopback_name(host) {
+            return None;
+        }
         Some(self.0.clone())
     }
+}
+
+/// A name of this machine, as the address bar of a browser on it says it (the port taken off;
+/// an IPv6 address arrives as `[`), or none: the server itself starting the project (a browser
+/// always sends one).
+fn is_loopback_name(host: &str) -> bool {
+    let h = host.to_ascii_lowercase();
+    h.is_empty()
+        || h == "localhost"
+        || h.ends_with(".localhost")
+        || h == "127.0.0.1"
+        || h.starts_with('[')
 }
 
 /// A running tenant: its engine's queue of jobs and its live events.
@@ -1831,6 +1848,7 @@ async fn outbox_api(
         }
     };
     let req = Req::Outbox {
+        method: method.to_string(),
         path: uri.path().to_string(),
         query,
         body,
@@ -1873,6 +1891,7 @@ async fn agents_admin(
     }
     let path = uri.path().to_string();
     let req = Req::Outbox {
+        method: method.to_string(),
         path: path.clone(),
         query: HashMap::new(),
         body: body.clone(),

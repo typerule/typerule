@@ -831,12 +831,16 @@ impl Manifest {
             .collect()
     }
 
-    /// The value of a variable: from `values`, else its default.
+    /// The value of a variable: from `values`, else its default. Never one of TypeRule's own
+    /// (`is_reserved_var`), whatever `values` holds.
     pub fn value<'a>(
         &'a self,
         values: &'a BTreeMap<String, String>,
         name: &str,
     ) -> Option<&'a str> {
+        if is_reserved_var(name) {
+            return None;
+        }
         values
             .get(name)
             .map(|s| s.as_str())
@@ -845,6 +849,12 @@ impl Manifest {
 }
 
 /// Whether a name is a variable's name: upper case letters, digits and `_`, from a letter.
+/// Variables TypeRule itself reads from where the app runs (`TYPERULE_FILES_*`,
+/// `TYPERULE_SIGNING_KEY`): a project cannot declare them, so its code never reads them.
+pub fn is_reserved_var(n: &str) -> bool {
+    n.starts_with("TYPERULE_")
+}
+
 pub fn is_var_name(n: &str) -> bool {
     n.starts_with(|c: char| c.is_ascii_uppercase())
         && n.bytes()
@@ -1023,6 +1033,11 @@ fn var(name: &str, decl: &toml::Value) -> Result<Var, String> {
     if !is_var_name(name) {
         return Err(format!(
             "{at}: a variable's name is in capitals, digits and `_` (`SHOP_TOKEN`)"
+        ));
+    }
+    if is_reserved_var(name) {
+        return Err(format!(
+            "{at}: names starting with `TYPERULE_` belong to TypeRule (the files' bucket, the signing key): pick another name"
         ));
     }
     let t = decl.as_table().ok_or(format!(

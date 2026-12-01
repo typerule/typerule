@@ -98,6 +98,9 @@ fn height(folders: &HashMap<u64, ViewRow>, id: u64) -> usize {
         + 1
 }
 
+const CUSTOM_CODE_ADMIN: &str =
+    "only an admin writes the code of a custom form (it runs on the server for whoever sends it)";
+
 /// The caller, as views see them.
 pub(super) struct Who {
     pub id: u64,
@@ -1440,6 +1443,12 @@ impl Engine {
                 return Err(bad("`type`: an app is of type `app`"));
             }
             if !body["config"].is_null() {
+                if !who.admin
+                    && super::apps::custom_code(&body["config"])
+                        != super::apps::custom_code(&v.config)
+                {
+                    return Err((403, CUSTOM_CODE_ADMIN.into()));
+                }
                 let p = super::apps::app_problems(&body["config"]);
                 if !p.is_empty() {
                     return Ok(reply(
@@ -1532,6 +1541,9 @@ impl Engine {
         } else {
             body["config"].clone()
         };
+        if !who.admin && !super::apps::custom_code(&config).is_empty() {
+            return Err((403, CUSTOM_CODE_ADMIN.into()));
+        }
         let p = super::apps::app_problems(&config);
         if !p.is_empty() {
             return Ok(reply(

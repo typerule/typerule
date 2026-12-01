@@ -5,6 +5,10 @@ use std::collections::{HashMap, HashSet};
 use typerule_ir::*;
 use typerule_sema::{Diagnostic, Severity};
 
+/// Untyped formulas whose types the checker infers one inside another: deeper chains must
+/// declare a type on the way.
+pub const MAX_FORMULA_CHAIN: usize = 64;
+
 mod documents;
 mod files;
 mod retention;
@@ -182,6 +186,8 @@ struct Checker<'m> {
     const_types: HashMap<String, T>,
     /// formulas without a type that depend on themselves (`Bom.unit_cost` through its lines)
     cyclic: HashMap<(String, String), Span>,
+    /// untyped formulas reached through a chain of untyped formulas too long to follow
+    too_deep: HashMap<(String, String), Span>,
     /// checking the posting of an entity to this ledger (`post to`)
     in_post: Option<String>,
 }
@@ -336,6 +342,7 @@ impl<'m> Checker<'m> {
             unknowns: Vec::new(),
             const_types: HashMap::new(),
             cyclic: HashMap::new(),
+            too_deep: HashMap::new(),
         };
         c.collect_units();
         c
@@ -535,6 +542,14 @@ impl<'m> Checker<'m> {
             self.error(
                 span,
                 format!("`{ent}.{field}` depends on itself (through the formulas it reads), so its type cannot come from its value: declare it, `{field}: T = …`"),
+            );
+        }
+        let mut deep: Vec<_> = std::mem::take(&mut self.too_deep).into_iter().collect();
+        deep.sort_by_key(|(_, s)| (s.file, s.range.start()));
+        for ((ent, field), span) in deep {
+            self.error(
+                span,
+                format!("`{ent}.{field}` is reached through more than {MAX_FORMULA_CHAIN} formulas without a declared type: declare its type, `{field}: T = …`"),
             );
         }
         self.check_outbounds();
@@ -2667,11 +2682,18 @@ impl<'m> Checker<'m> {
         if let Some(t) = self.formula_cache.get(&key) {
             return t.clone();
         }
-        if !self.in_progress.insert(key.clone()) {
+        if self.in_progress.contains(&key) {
             // the formula depends on itself: its type cannot come from its own value
             self.cyclic.insert(key, f.span);
             return T::Unknown;
         }
+        if self.in_progress.len() >= MAX_FORMULA_CHAIN {
+            // each step is a recursion of the checker: a chain of thousands would overflow
+            // its stack
+            self.too_deep.insert(key, f.span);
+            return T::Unknown;
+        }
+        self.in_progress.insert(key.clone());
         let saved = (
             self.entity,
             std::mem::replace(&mut self.scopes, vec![HashMap::new()]),

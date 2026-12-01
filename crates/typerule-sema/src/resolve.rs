@@ -722,6 +722,7 @@ impl<'p> Resolver<'p> {
     }
 
     fn resolve_traits(&mut self) {
+        let mut owners = Vec::new();
         for f in self.project.files() {
             for item in f.parse.syntax().children().filter(|n| n.kind() == ENTITY) {
                 let Some(owner) = self.local_decl_of(f.id, &item) else {
@@ -737,7 +738,33 @@ impl<'p> Resolver<'p> {
                         self.a.decls[owner.0 as usize].traits.push(t);
                     }
                 }
+                owners.push((owner, f.id, clause.text_range()));
             }
+        }
+        // a trait that reaches itself (`trait A is A`, `A is B` and `B is A`): refused, every
+        // walk of the traits would never end
+        let mut cyclic = Vec::new();
+        for (owner, file, range) in owners {
+            let mut seen = std::collections::HashSet::new();
+            let mut todo = self.a.decl(owner).traits.clone();
+            while let Some(t) = todo.pop() {
+                if t == owner {
+                    cyclic.push((owner, file, range));
+                    break;
+                }
+                if seen.insert(t) {
+                    todo.extend(self.a.decl(t).traits.iter().copied());
+                }
+            }
+        }
+        for (owner, file, range) in cyclic {
+            let name = self.a.decl(owner).name.clone();
+            self.error(
+                file,
+                range,
+                format!("`{name}` has itself among its traits (a cycle of traits)"),
+            );
+            self.a.decls[owner.0 as usize].traits.clear();
         }
     }
 

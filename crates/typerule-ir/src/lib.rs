@@ -132,6 +132,12 @@ pub struct FormatSpec {
 }
 
 impl FormatSpec {
+    /// The widest padding a format may ask for: a pattern can come from the data (a
+    /// `Sequence`), and a width of billions would take the memory of the machine.
+    pub const MAX_WIDTH: usize = 1000;
+    /// The most decimals a format may show (a `Decimal` has at most 28).
+    pub const MAX_PRECISION: u32 = 28;
+
     pub fn parse(spec: &str) -> Option<FormatSpec> {
         let mut rest = spec;
         let align = match rest.chars().next() {
@@ -160,7 +166,11 @@ impl FormatSpec {
             None if rest.is_empty() => None,
             None => return None,
         };
-        if spec.is_empty() || (zero && align.is_some()) {
+        if spec.is_empty()
+            || (zero && align.is_some())
+            || width > Self::MAX_WIDTH
+            || precision.is_some_and(|p| p > Self::MAX_PRECISION)
+        {
             return None;
         }
         Some(FormatSpec {
@@ -175,10 +185,11 @@ impl FormatSpec {
     /// with `0`), everything else left-aligned, unless the spec gives the alignment.
     pub fn pad(&self, text: &str, numeric: bool) -> String {
         let len = text.chars().count();
-        if len >= self.width {
+        let width = self.width.min(Self::MAX_WIDTH);
+        if len >= width {
             return text.to_string();
         }
-        let fill = self.width - len;
+        let fill = width - len;
         if self.zero && numeric {
             let (sign, digits) = match text.strip_prefix('-') {
                 Some(d) => ("-", d),
@@ -1704,12 +1715,23 @@ impl Model {
         if entity.name == trait_name {
             return true;
         }
-        entity.traits.iter().any(|t| {
-            t == trait_name
-                || self
-                    .entity(t)
-                    .is_some_and(|te| self.implements(te, trait_name))
-        })
+        // by a walk that remembers where it has been: a cycle of traits (refused by the
+        // checker) must not recurse forever
+        let mut seen: Vec<&str> = vec![&entity.name];
+        let mut todo: Vec<&str> = entity.traits.iter().map(String::as_str).collect();
+        while let Some(t) = todo.pop() {
+            if t == trait_name {
+                return true;
+            }
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            if let Some(te) = self.entity(t) {
+                todo.extend(te.traits.iter().map(String::as_str));
+            }
+        }
+        false
     }
 
     /// Enum (named or inline) that declares a variant, with its definition.

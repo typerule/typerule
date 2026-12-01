@@ -532,6 +532,7 @@ pub fn group_rows(
                     ent = n;
                 }
             }
+            let hidden = hidden || crate::through_row_rules(i, model, &entity, path);
             aggs.push(AggInfo {
                 path: path.clone(),
                 func,
@@ -575,7 +576,7 @@ pub fn group_rows(
         _ => q["offset"].as_u64().unwrap_or(0) as usize,
     };
     // the rows grouped: those of the query
-    let refs = refs_of(model, &entity, q)?;
+    let refs = refs_of(i, model, &entity, q)?;
     let wexpr = where_expr(model, &entity, items);
     let ids: Option<Vec<u64>> = q["ids"]
         .as_array()
@@ -1113,6 +1114,9 @@ pub fn filters_of(i: &mut Interp, model: &Model, entity: &str, q: &J) -> Result<
         let segs: Vec<&str> = path.split('.').collect();
         if path.is_empty() || segs.len() > 5 {
             return Err(at("a field path of at most 5 fields".into()));
+        }
+        if crate::through_row_rules(i, model, entity, path) {
+            return Err((403, format!("filters, `{path}`: it goes through records you may read only in part (filter on the reference itself)")));
         }
         let mut ent = entity.to_string();
         let mut x = mk(ExprKind::Name("__r".into()));

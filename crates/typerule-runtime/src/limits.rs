@@ -207,3 +207,63 @@ pub fn timed_out() -> bool {
 pub fn take_hit() -> Option<String> {
     HIT.with(|h| h.borrow_mut().take())
 }
+
+/// The bytes a file of the project may have when the project's own code reads it (`load from`,
+/// `receive … file` in a test).
+pub const MAX_PROJECT_FILE: u64 = 64 << 20;
+
+/// A file of the project, read by the project's code: a relative path inside `root` (no `..`,
+/// no absolute path, no link, a regular file), at most `MAX_PROJECT_FILE` bytes. Code that runs
+/// on a shared machine (a deploy's tests and migrations) must not read the machine's files.
+pub fn project_file(root: Option<&std::path::Path>, file: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    use std::path::{Component, Path};
+    let rel = Path::new(file);
+    if file.is_empty()
+        || rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(format!(
+            "\"{file}\": a file of the project, by a path inside its folder"
+        ));
+    }
+    let path = root
+        .map(|r| r.join(rel))
+        .unwrap_or_else(|| rel.to_path_buf());
+    // every folder on the way and the file itself: no links
+    let mut at = root.map(Path::to_path_buf).unwrap_or_default();
+    for c in rel.components() {
+        at.push(c);
+        if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!("\"{file}\" is a link: give the file itself"));
+        }
+    }
+    if let (Some(r), Ok(real)) = (root, path.canonicalize()) {
+        if r.canonicalize().is_ok_and(|r| !real.starts_with(r)) {
+            return Err(format!("\"{file}\" is outside the project"));
+        }
+    }
+    let meta = std::fs::metadata(&path).map_err(|e| format!("cannot read \"{file}\": {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("\"{file}\" is not a file"));
+    }
+    if meta.len() > MAX_PROJECT_FILE {
+        return Err(format!(
+            "\"{file}\" is larger than {} MB",
+            MAX_PROJECT_FILE >> 20
+        ));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|f| f.take(MAX_PROJECT_FILE + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("cannot read \"{file}\": {e}"))?;
+    if bytes.len() as u64 > MAX_PROJECT_FILE {
+        return Err(format!(
+            "\"{file}\" is larger than {} MB",
+            MAX_PROJECT_FILE >> 20
+        ));
+    }
+    Ok(bytes)
+}

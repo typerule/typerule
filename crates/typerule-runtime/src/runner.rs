@@ -381,8 +381,8 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
         };
         let v = self.interp.eval(body, ctx).map_err(|e| describe(&e))?;
         let bytes = if file {
-            let path = self.project.root.join(v.to_string());
-            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?
+            // a file of the project only: the tests of a deploy run on a shared machine
+            crate::limits::project_file(Some(&self.project.root), &v.to_string())?
         } else {
             v.to_string().into_bytes()
         };

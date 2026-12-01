@@ -39,6 +39,28 @@ fn id_ok(s: &str) -> bool {
 }
 
 /// What is wrong with an app's configuration (empty: it fits).
+/// The code of an app's custom forms (their configs) and, when it has any, its `let`s: what
+/// runs on the server when a user sends one of its forms. Only an admin writes it: a form
+/// sent by someone else runs with that user's rights.
+pub fn custom_code(cfg: &J) -> Vec<J> {
+    let mut out: Vec<J> = cfg["pages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|pg| pg["components"].as_array().cloned().unwrap_or_default()) // fallback: a page without components has no form
+        .filter(|c| {
+            c["type"] == serde_json::json!("form")
+                && c["config"]["mode"] == serde_json::json!("custom")
+        })
+        .map(|c| serde_json::json!([c["id"], c["config"]]))
+        .collect();
+    if !out.is_empty() {
+        out.sort_by_key(|c| c.to_string());
+        out.push(cfg["lets"].clone());
+    }
+    out
+}
+
 pub fn app_problems(cfg: &J) -> Vec<String> {
     let mut out = Vec::new();
     if !cfg.is_object() {

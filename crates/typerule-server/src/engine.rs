@@ -458,6 +458,7 @@ pub enum Req {
     /// `/v1/outbox`: an integration takes the events no `outbound` delivers, and says what
     /// came of them (`crate::deliver`)
     Outbox {
+        method: String,
         path: String,
         query: HashMap<String, String>,
         body: J,
@@ -510,6 +511,23 @@ impl Req {
             }
             // the editor keeps its state on the first engine
             _ => false,
+        }
+    }
+
+    /// What a read-only token may ask: reads, and reads sent as `POST` (formulas evaluated as
+    /// the caller, a check of the editor's buffers). Not the outbox itself: taking its events
+    /// changes what is delivered.
+    fn read_only_may(&self) -> bool {
+        match self {
+            Req::Export { .. }
+            | Req::DevFiles
+            | Req::DevRead { .. }
+            | Req::DevCheck { .. }
+            | Req::DevStatus
+            | Req::DevDiff
+            | Req::DevLive => true,
+            Req::Outbox { method, path, .. } => method == "GET" && !path.starts_with("/v1/outbox"),
+            r => r.reads(),
         }
     }
 
@@ -3437,6 +3455,10 @@ impl Engine {
     /// where it only left a value missing on the way.
     fn call(&mut self, who: &Principal, req: Req) -> Reply {
         let who = who.clone();
+        // a read-only token reads, whatever the endpoint: every write is refused here, once
+        if who.read_only && !req.read_only_may() {
+            return error(403, "this token is read-only");
+        }
         self.snapshot = req.reads();
         let r = match req {
             Req::Me => self.me(&who),
@@ -3494,7 +3516,9 @@ impl Engine {
                 query,
                 body,
             } => self.views_api(&who, &method, &path, &query, &body),
-            Req::Outbox { path, query, body } => self.outbox_api(&who, &path, &query, &body),
+            Req::Outbox {
+                path, query, body, ..
+            } => self.outbox_api(&who, &path, &query, &body),
             #[cfg(test)]
             Req::Panic => panic!("a test of the recovery"),
         };
@@ -4269,6 +4293,25 @@ impl Engine {
             if !ok {
                 continue;
             }
+            // then the row rules, on the values the record had: a `delete … where` (and a
+            // `read … where`) shows only the records it would allow
+            let id = r[0].as_deref().and_then(|v| v.parse::<u64>().ok());
+            let as_it_was = id
+                .and_then(|id| i.store.trashed(id))
+                .and_then(|t| t.records.into_iter().next())
+                .map(|(_, e, fields, _, _)| V::Rec {
+                    ent: std::rc::Rc::from(e.as_str()),
+                    fields: std::rc::Rc::new(fields),
+                });
+            let Some(rec) = as_it_was else {
+                continue;
+            };
+            if i.check_permission("delete", &ent, None, Some(&rec))
+                .is_err()
+                || !i.can("read", &ent, None, Some(&rec))
+            {
+                continue;
+            }
             let data: J = serde_json::from_str(r[2].as_deref().unwrap_or("{}")).unwrap_or(J::Null);
             let mut values = serde_json::Map::new();
             if let Some(o) = data["records"][0]["values"].as_object() {
@@ -4626,7 +4669,7 @@ impl Engine {
             // checked on the data this attempt runs on: a commit that lands later changes what
             // it read (the records it changes among them), and it runs again, checked again
             if let Some(b) = base {
-                let conflicts = self.changed_since(model, &targets, b)?;
+                let conflicts = self.changed_since(model, who, &targets, b)?;
                 let conflicts = if by_field {
                     same_fields(conflicts, &written)
                 } else {
@@ -4690,7 +4733,11 @@ impl Engine {
                 }
                 Err(Flow::Conflict(_)) if attempt < 5 => continue,
                 Err(Flow::Conflict(c)) => {
-                    let list: Vec<J> = c.iter().map(|x| json!({ "tx": x.tx, "at": x.at, "user": x.user, "cause": x.cause, "what": x.what })).collect();
+                    // when, not who nor what: the records may be some the caller cannot read
+                    let list: Vec<J> = c
+                        .iter()
+                        .map(|x| json!({ "tx": x.tx, "at": x.at }))
+                        .collect();
                     Ok(reply(
                         409,
                         json!({ "error": "changed by others while it was being saved, several times: try again", "conflicts": list }),
@@ -4710,7 +4757,15 @@ impl Engine {
 
     /// What others wrote on these records after `base`: one entry per commit, with the stored
     /// fields it changed (computed values follow from other changes, they are not decisions).
-    fn changed_since(&mut self, model: &Model, records: &[u64], base: u64) -> Result<Vec<J>, Fail> {
+    /// Only what the caller may read is told: records they may not read, and fields hidden
+    /// from them, are left out (the request then fails on its own, as theirs).
+    fn changed_since(
+        &mut self,
+        model: &Model,
+        who: &Principal,
+        records: &[u64],
+        base: u64,
+    ) -> Result<Vec<J>, Fail> {
         if records.is_empty() {
             return Ok(Vec::new());
         }
@@ -4735,7 +4790,8 @@ impl Engine {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
-        let mut i = self.interp(model, None, None)?;
+        let mut i = self.interp(model, Some(who), None)?;
+        let mut readable: HashMap<u64, bool> = HashMap::new();
         let mut commits: std::collections::BTreeMap<u64, (J, Option<String>, J, Vec<String>)> =
             std::collections::BTreeMap::new();
         let num = |s: &Option<String>| s.as_deref().and_then(|v| v.parse::<u64>().ok());
@@ -4753,6 +4809,20 @@ impl Engine {
                 .and_then(|e| model.find_field(e, name))
                 .is_some_and(|f| f.formula.is_some());
             if computed {
+                continue;
+            }
+            let may = *readable.entry(id).or_insert_with(|| {
+                i.can(
+                    "read",
+                    &ent,
+                    None,
+                    Some(&V::Ref {
+                        ent: std::rc::Rc::from(ent.as_str()),
+                        id,
+                    }),
+                )
+            });
+            if !may || i.hidden(&ent, name) {
                 continue;
             }
             let user = num(&r[4]).map(|u| {

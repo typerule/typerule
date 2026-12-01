@@ -494,8 +494,34 @@ fn where_expr<'m>(
         .as_ref()
 }
 
+/// Whether a field path goes on past a reference into an entity whose rows the user reads by
+/// a row rule (`read Customer where …`): its values would be those of rows they may not read.
+/// Filters and aggregates do not go there (as `group_by` hides such keys).
+pub(crate) fn through_row_rules(i: &mut Interp, model: &Model, entity: &str, path: &str) -> bool {
+    let segs: Vec<&str> = path.split('.').collect();
+    let mut ent = entity.to_string();
+    for seg in &segs[..segs.len().saturating_sub(1)] {
+        let Some(next) = model
+            .entity(&ent)
+            .and_then(|e| model.find_field(e, seg))
+            .and_then(|f| f.ty.as_ref().and_then(entity_named))
+        else {
+            return false;
+        };
+        if model
+            .entity(&next)
+            .is_some_and(|x| x.kind == EntityKind::Entity)
+            && !i.read_unconditional(&next)
+        {
+            return true;
+        }
+        ent = next;
+    }
+    false
+}
+
 /// The lines of a record: `refs: {"order": 12}` (a reference, or a set holding the record).
-fn refs_of(model: &Model, entity: &str, q: &J) -> Result<Vec<(String, u64)>, Fail> {
+fn refs_of(i: &mut Interp, model: &Model, entity: &str, q: &J) -> Result<Vec<(String, u64)>, Fail> {
     let mut out = Vec::new();
     if let Some(o) = q["refs"].as_object() {
         let e = model
@@ -507,6 +533,9 @@ fn refs_of(model: &Model, entity: &str, q: &J) -> Result<Vec<(String, u64)>, Fai
                 .ok_or((400, format!("`refs`: `{entity}` has no field `{k}`")))?;
             if f.formula.is_some() {
                 return Err((400, format!("`refs`: `{k}` is a formula")));
+            }
+            if i.hidden(entity, k) {
+                return Err((403, format!("`refs`: `{entity}.{k}` is hidden")));
             }
             let id = v
                 .as_u64()
@@ -804,7 +833,7 @@ pub fn query_rows(
             ));
         }
     }
-    let refs = refs_of(model, &entity, q)?;
+    let refs = refs_of(i, model, &entity, q)?;
     let wexpr = where_expr(model, &entity, items);
     let ids: Option<Vec<u64>> = q["ids"]
         .as_array()
@@ -1101,7 +1130,7 @@ pub fn query_rows(
                     ent = n;
                 }
             }
-            h
+            h || through_row_rules(i, model, &entity, path)
         };
         if hidden {
             agg_out.insert(path.clone(), json!({ "fn": func, "hidden": true }));

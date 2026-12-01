@@ -2173,7 +2173,7 @@ impl<'a> Lower<'a> {
                             match FormatSpec::parse(spec) {
                                 Some(s) => (&inner[..at], Some(s)),
                                 None => {
-                                    self.model.errors.push((span, format!("invalid format `{spec}` in f-string: write `[<|>|^][0][width][.precision]`, e.g. `{{n:05}}` or `{{x:.2}}`")));
+                                    self.model.errors.push((span, format!("invalid format `{spec}` in f-string: write `[<|>|^][0][width][.precision]` (width up to {}, precision up to {}), e.g. `{{n:05}}` or `{{x:.2}}`", FormatSpec::MAX_WIDTH, FormatSpec::MAX_PRECISION)));
                                     (&inner[..at], None)
                                 }
                             }
