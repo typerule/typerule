@@ -8,3 +8,17 @@ repository.workspace = true
 
 [dependencies]
 rowan.workspace = true
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
+
+[[test]]
+name = "documents"
+path = "../../../core-tests/crates/typerule-syntax/tests/documents.rs"
+required-features = ["private-tests"]
+
+[[test]]
+name = "examples"
+path = "../../../core-tests/crates/typerule-syntax/tests/examples.rs"
+required-features = ["private-tests"]

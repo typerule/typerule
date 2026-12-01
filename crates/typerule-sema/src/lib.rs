@@ -483,3 +483,8 @@ pub fn find_project_root(path: &Path) -> Option<PathBuf> {
         .find(|d| d.join("typerule.toml").is_file())
         .map(Path::to_path_buf)
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-sema/src/lib.edition_tests.rs"]
+mod edition_tests;

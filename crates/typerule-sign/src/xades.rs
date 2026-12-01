@@ -381,3 +381,8 @@ fn parse_xml_datetime(s: &str) -> Option<SigningTime> {
     }
     Some(SigningTime::from_unix_seconds(u64::try_from(secs).ok()?))
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-sign/src/xades.tests.rs"]
+mod tests;

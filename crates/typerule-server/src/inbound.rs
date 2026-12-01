@@ -121,3 +121,8 @@ pub fn hash(body: &[u8]) -> String {
     use sha2::Digest;
     hex::encode(sha2::Sha256::digest(body))
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-server/src/inbound.tests.rs"]
+mod tests;

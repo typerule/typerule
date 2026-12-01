@@ -4877,3 +4877,7 @@ impl Engine {
 
 /// The limits of the jobs, through the engine's own loop: a request that runs too long,
 /// reads too much or meets a bug fails alone, and the next one is served.
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-server/src/engine.limit_tests.rs"]
+mod limit_tests;

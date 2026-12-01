@@ -635,3 +635,8 @@ pub fn env_cmd(args: &[String]) -> Result<()> {
         _ => Err("usage: typerule cloud env list | set <NAME> [value] | unset <NAME> | pull | sign   [--environment label] [--project name]".into()),
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-cli/src/deploy.tests.rs"]
+mod tests;

@@ -678,3 +678,8 @@ pub(crate) fn escape(s: &str) -> String {
     escape_text(s, &mut out);
     out.replace('"', "&quot;")
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-sign/src/xml.tests.rs"]
+mod tests;

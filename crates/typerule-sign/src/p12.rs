@@ -439,3 +439,8 @@ fn decrypt(alg: &Tlv, data: &[u8], password: &str) -> Result<Vec<u8>, String> {
         ))
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-sign/src/p12.tests.rs"]
+mod tests;

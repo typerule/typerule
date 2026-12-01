@@ -29,9 +29,16 @@ base64 = "0.22"
 sha2 = "0.10"
 
 [features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
 default = ["pdf", "sign"]
 # documents rendered to PDF (Typst, with its fonts): the server and the CLI; the sandbox of the
 # website leaves it out (it would be ten times larger) and renders labels only
 pdf = ["dep:typerule-print"]
 # signatures of documents (PAdES, CAdES, XAdES, OpenPGP): the server and the CLI
 sign = ["dep:typerule-sign"]
+
+[[test]]
+name = "it"
+path = "../../../core-tests/crates/typerule-runtime/tests/it/main.rs"
+required-features = ["private-tests"]

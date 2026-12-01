@@ -16,3 +16,12 @@ hex = "0.4"
 getrandom = "0.4"
 bytes = "1"
 futures-util = "0.3"
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
+
+[[test]]
+name = "s3"
+path = "../../../core-tests/crates/typerule-blobs/tests/s3.rs"
+required-features = ["private-tests"]

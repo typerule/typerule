@@ -15,3 +15,12 @@ rowan.workspace = true
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 sha2 = "0.10"
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
+
+[[test]]
+name = "lower"
+path = "../../../core-tests/crates/typerule-ir/tests/lower.rs"
+required-features = ["private-tests"]

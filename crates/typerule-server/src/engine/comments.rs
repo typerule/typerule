@@ -531,3 +531,8 @@ fn humanize(name: &str) -> String {
     }
     out
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../../core-tests/crates/typerule-server/src/engine/comments.tests.rs"]
+mod tests;

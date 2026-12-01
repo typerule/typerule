@@ -20,3 +20,7 @@ typerule-types.workspace = true
 typerule-analysis.workspace = true
 typerule-runtime.workspace = true
 typerule-api.workspace = true
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []

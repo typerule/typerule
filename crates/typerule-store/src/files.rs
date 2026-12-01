@@ -171,3 +171,8 @@ pub fn remove_uploads(conn: &mut Conn, ids: &[String]) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-store/src/files.tests.rs"]
+mod tests;

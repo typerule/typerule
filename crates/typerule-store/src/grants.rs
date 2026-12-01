@@ -99,3 +99,8 @@ pub fn forget(conn: &mut Conn, connection: &str) -> Result<bool, String> {
     )?;
     Ok(had)
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-store/src/grants.tests.rs"]
+mod tests;

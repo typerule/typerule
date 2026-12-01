@@ -27,3 +27,12 @@ base64 = "0.22"
 
 [dev-dependencies]
 typerule-analysis.workspace = true
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
+
+[[test]]
+name = "it"
+path = "../../../core-tests/crates/typerule-store/tests/it/main.rs"
+required-features = ["private-tests"]

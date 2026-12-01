@@ -1841,3 +1841,8 @@ async fn smtp(
         Err(e) => Err(Failure::Again(format!("{host}: {e}"))),
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-server/src/deliver.tests.rs"]
+mod tests;

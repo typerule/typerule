@@ -482,3 +482,8 @@ fn literal(i: &mut Interp, v: &V, names: &HashMap<u64, String>) -> Result<String
         other => return Err(format!("cannot write {other} as TypeRule")),
     })
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-wasm/src/app.tests.rs"]
+mod tests;

@@ -13,3 +13,17 @@ typst-pdf = "0.15.1"
 typst-layout = "0.15.1"
 typst-assets = { version = "0.15.1", features = ["fonts"] }
 sha2 = "0.10"
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
+
+[[test]]
+name = "doc"
+path = "../../../core-tests/crates/typerule-print/tests/doc.rs"
+required-features = ["private-tests"]
+
+[[test]]
+name = "typst"
+path = "../../../core-tests/crates/typerule-print/tests/typst.rs"
+required-features = ["private-tests"]

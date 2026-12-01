@@ -374,3 +374,8 @@ pub fn guess(name: &str) -> Option<&'static str> {
 pub fn inline(mime: &str) -> bool {
     mime == "application/pdf" || (mime.starts_with("image/") && mime != "image/svg+xml")
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-blobs/src/detect.tests.rs"]
+mod tests;

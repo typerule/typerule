@@ -444,3 +444,8 @@ fn open_folder(dir: &Path, cdn: Option<Cdn>) -> Result<Arc<Files>> {
     all.insert(id, f.clone());
     Ok(f)
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-blobs/src/lib.tests.rs"]
+mod tests;

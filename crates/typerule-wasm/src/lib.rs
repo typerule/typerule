@@ -283,6 +283,11 @@ pub fn session(files: &str, fixture: &str, statements: &str) -> String {
     })())
 }
 
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-wasm/src/lib.tests.rs"]
+mod tests;
+
 // ---- the API of the web app, on the session ---------------------------------------------------
 
 mod app;

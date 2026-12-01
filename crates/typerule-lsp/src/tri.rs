@@ -351,3 +351,8 @@ pub fn complete(
     }
     out
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-lsp/src/tri.tests.rs"]
+mod tests;

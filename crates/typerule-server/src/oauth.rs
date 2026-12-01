@@ -660,6 +660,11 @@ pub enum Next {
     Kept,
 }
 
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-server/src/oauth.tests.rs"]
+mod tests;
+
 /// The HTTP side: the redirect to the provider and its callback.
 pub(crate) mod http {
     use super::{exchange, Next, Step};

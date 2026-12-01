@@ -212,3 +212,8 @@ async fn lp(
     }
     wrote.map_err(|e| Failed::Again(format!("`{conn}`: lp -d {name} did not take the job: {e}")))
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../../core-tests/crates/typerule-server/src/transport/printer.tests.rs"]
+mod tests;

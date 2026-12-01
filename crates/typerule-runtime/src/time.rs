@@ -116,3 +116,8 @@ pub fn time_of_day(text: &str) -> Option<chrono::NaiveTime> {
         .or_else(|_| chrono::NaiveTime::parse_from_str(t, "%H:%M"))
         .ok()
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-runtime/src/time.tests.rs"]
+mod tests;

@@ -588,3 +588,8 @@ pub fn rewrite_scopes(src: &str, scopes: &[(String, String)]) -> String {
     }
     out
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../../core-tests/crates/typerule-server/src/engine/params.tests.rs"]
+mod tests;

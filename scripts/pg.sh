@@ -4,8 +4,8 @@
 #   scripts/pg.sh start    create (first time) and start the cluster in .pgdata on port 54329
 #   scripts/pg.sh stop     stop it
 #   scripts/pg.sh url      print the connection url
-#   scripts/pg.sh test     start it, run the storage tests and every example on SQLite and
-#                          PostgreSQL (same hash chain on both), stop it
+#   scripts/pg.sh test     start it, run the tests of every example on SQLite and on
+#                          PostgreSQL, stop it
 #   scripts/pg.sh reset    stop it and delete .pgdata
 #
 # It never touches a PostgreSQL service installed on the machine: its own data folder,
@@ -94,8 +94,6 @@ case "${1:-}" in
         trap stop EXIT
         TYPERULE="${TYPERULE:-$ROOT/target/debug/typerule}"
         status=0
-        # same tests through cargo: SQLite and PostgreSQL must write the same hash chain
-        (cd "$ROOT" && TYPERULE_TEST_PG="$URL" cargo test -q -p typerule-store) || status=1
         for example in "$ROOT"/examples/*/; do
             for db in sqlite "$URL"; do
                 echo "── $(basename "$example") on ${db%%:*}"

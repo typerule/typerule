@@ -1995,3 +1995,8 @@ pub fn values_from_env(root: &Path, m: &Manifest) -> BTreeMap<String, String> {
     }
     out
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-sema/src/manifest.tests.rs"]
+mod tests;

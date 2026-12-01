@@ -13,3 +13,7 @@ typerule-runtime.workspace = true
 serde_json = "1"
 rust_decimal = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []

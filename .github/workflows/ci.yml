@@ -18,9 +18,11 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Tests (SQLite)
-        run: cargo test --workspace
-      - name: Storage tests and examples on SQLite and PostgreSQL
+      # The tests of the crates are kept in a private repository (see CONTRIBUTING.md): here the
+      # code builds and the tests written in the language pass.
+      - name: Build
+        run: cargo build --workspace
+      - name: The tests of the examples, on SQLite and PostgreSQL
         run: scripts/pg.sh test
 
   # the editors' grammar: generated from grammar.js, its tests, and every TypeRule file of the

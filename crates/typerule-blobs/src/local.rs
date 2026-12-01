@@ -261,3 +261,8 @@ impl Blobs for Local {
         Some(self)
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-blobs/src/local.tests.rs"]
+mod tests;

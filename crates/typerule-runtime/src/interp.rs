@@ -7504,3 +7504,8 @@ pub(crate) fn group_tuple(key: V, key2: Option<V>, items: V) -> V {
     f.push((Some("items".to_string()), items));
     V::Tuple(Rc::new(f))
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-runtime/src/interp.sequence_tests.rs"]
+mod sequence_tests;

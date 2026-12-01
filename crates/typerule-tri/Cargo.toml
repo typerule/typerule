@@ -12,3 +12,12 @@ typerule-sema.workspace = true
 typerule-ir.workspace = true
 typerule-types.workspace = true
 serde_json = "1"
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
+
+[[test]]
+name = "roundtrip"
+path = "../../../core-tests/crates/typerule-tri/tests/roundtrip.rs"
+required-features = ["private-tests"]

@@ -161,3 +161,8 @@ pub fn show_size(bytes: u64) -> String {
     }
     format!("{bytes} B")
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-ir/src/files.tests.rs"]
+mod tests;

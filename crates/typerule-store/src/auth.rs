@@ -274,3 +274,8 @@ pub fn code_verify(
         .and_then(|v| v.parse().ok())
         .unwrap_or(0)))
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-store/src/auth.code_tests.rs"]
+mod code_tests;

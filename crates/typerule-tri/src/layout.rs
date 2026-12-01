@@ -369,3 +369,8 @@ fn cut_column(items: &[Item], x0: u32, width: u32, top: u32, _height: u32) -> Op
     }
     Some(out)
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-tri/src/layout.tests.rs"]
+mod tests;

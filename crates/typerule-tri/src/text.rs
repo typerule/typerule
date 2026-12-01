@@ -243,3 +243,8 @@ pub fn pair_key(k: &str) -> String {
         quote(k)
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-tri/src/text.tests.rs"]
+mod tests;

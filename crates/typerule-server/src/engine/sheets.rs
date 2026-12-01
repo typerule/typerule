@@ -2047,3 +2047,8 @@ pub fn grid_of(
     }
     out
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../../core-tests/crates/typerule-server/src/engine/sheets.tests.rs"]
+mod tests;

@@ -53,3 +53,8 @@ impl<'a> LineIndex<'a> {
         (p.line, p.character)
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-lsp/src/line_index.tests.rs"]
+mod tests;

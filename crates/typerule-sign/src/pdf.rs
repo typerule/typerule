@@ -922,3 +922,8 @@ pub(crate) fn text_string(s: &str) -> Obj {
         Obj::Str(v)
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-sign/src/pdf.tests.rs"]
+mod tests;

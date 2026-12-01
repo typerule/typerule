@@ -41,3 +41,12 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 calamine = "0.38"
 rust_decimal = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
+
+[[test]]
+name = "it"
+path = "../../../core-tests/crates/typerule-cli/tests/it/main.rs"
+required-features = ["private-tests"]

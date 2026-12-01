@@ -552,3 +552,8 @@ fn verify_one(data: &[u8], sig: &Dict) -> Result<Option<(usize, Verified)>, Stri
 }
 
 use der::Decode as _;
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-sign/src/pades.tests.rs"]
+mod tests;

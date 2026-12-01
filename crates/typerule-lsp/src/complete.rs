@@ -311,3 +311,8 @@ const VALUE_MEMBERS: &[ValueMember] = &[
     ValueMember { name: "end_of_month", sig: "end_of_month()", doc: "the last day of the month, at 23:59:59", kinds: &[Date, DateTime] },
     ValueMember { name: "contains", sig: "contains(d)", doc: "`d` is in the range (also `d in range`)", kinds: &[DateRange] },
 ];
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-lsp/src/complete.tests.rs"]
+mod tests;

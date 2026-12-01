@@ -595,3 +595,8 @@ impl Sink for ToImport<'_, '_> {
             .row(self.handle.ok_or("no entity begun")?, cells, self.line)
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-cli/src/stress.tests.rs"]
+mod tests;

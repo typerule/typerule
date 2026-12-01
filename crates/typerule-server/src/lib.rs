@@ -3739,3 +3739,8 @@ async fn embedded(uri: axum::http::Uri) -> Response {
     )
         .into_response()
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-server/src/lib.tests.rs"]
+mod tests;

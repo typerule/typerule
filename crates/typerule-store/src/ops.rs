@@ -2186,6 +2186,11 @@ pub fn table_count(model: &Model, report: &Report) -> usize {
     schema::build(model, report).tables.len()
 }
 
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-store/src/ops.tests.rs"]
+mod tests;
+
 /// A document an `attach` rendered, to be kept and named by its record.
 #[derive(Clone, Debug)]
 pub struct Attached {

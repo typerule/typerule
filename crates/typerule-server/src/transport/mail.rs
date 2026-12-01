@@ -817,3 +817,8 @@ pub fn daticert_of(xml: &[u8]) -> J {
     .map(|local| iso(local.and_utc().timestamp() - offset)));
     out
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../../core-tests/crates/typerule-server/src/transport/mail.tests.rs"]
+mod tests;

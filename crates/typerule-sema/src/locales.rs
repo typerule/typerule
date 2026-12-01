@@ -648,3 +648,8 @@ pub fn merge(into: &mut Catalog, from: &Catalog) -> usize {
     }
     n
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-sema/src/locales.tests.rs"]
+mod tests;

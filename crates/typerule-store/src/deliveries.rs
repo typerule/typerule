@@ -1286,6 +1286,11 @@ pub fn backoff_between(
     std::time::Duration::from_secs_f64(base as f64 * factor)
 }
 
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-store/src/deliveries.tests.rs"]
+mod tests;
+
 // ---- how long the messages and the events are kept ------------------------------------------
 
 /// How long the closed messages of one `inbound` (or the closed events of one `outbound`)

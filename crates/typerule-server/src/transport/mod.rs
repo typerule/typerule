@@ -365,3 +365,8 @@ pub fn body_bytes(text: &str, base64: bool) -> Vec<u8> {
         text.as_bytes().to_vec()
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../../core-tests/crates/typerule-server/src/transport/mod.tests.rs"]
+mod tests;

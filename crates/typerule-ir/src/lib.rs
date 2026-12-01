@@ -1789,3 +1789,8 @@ fn type_name(t: Option<&Ty>) -> Option<String> {
         _ => None,
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-ir/src/lib.format_spec_tests.rs"]
+mod format_spec_tests;

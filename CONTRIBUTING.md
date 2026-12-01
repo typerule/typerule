@@ -5,14 +5,24 @@ Thank you for helping. Issues and pull requests are welcome.
 ## Before a pull request
 
 ```bash
-cargo fmt --all
+scripts/fmt.sh
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-scripts/pg.sh test        # the storage tests on PostgreSQL too (needs Docker)
+cargo build --workspace
+scripts/pg.sh test        # the tests of the examples, on SQLite and PostgreSQL (needs PostgreSQL)
 ```
 
-Keep a change to one thing, with its tests. A change of the language comes with the
-documentation of the website in the same pull request.
+Keep a change to one thing. A change of the language comes with the documentation of the
+website in the same pull request, and with `test` blocks in an example when the language can
+say it.
+
+## The tests
+
+The tests written in the language are here: the `test` blocks of `examples/` and of the
+projects of the website (`site/projects/`), run with `typerule test`, and the tests of the
+editors' grammar. The tests of the crates (unit and integration tests, the generated ones, the
+fuzzer, mutation testing) are kept in a private repository. They run before every change
+reaches `main` and before every release, a pull request included: when one breaks, we say what
+it caught, and the test or the change is fixed before the merge.
 
 ## How the language is kept safe
 
@@ -21,54 +31,40 @@ silently. Examples written by hand only test what their author thought of, so mo
 tests below do not depend on it: they compare two implementations, make up their inputs, or
 count what is left unchecked.
 
-| Test | What it holds | Where |
-|---|---|---|
-| The wrong programs | every message of the compiler has a program that gets it, on its line, and no other error | `crates/typerule-analysis/tests/errors/` |
-| Every message tested | a message the sources can give that no test gets fails the build (`untested.txt` may only shrink) | `typerule-analysis` `errors.rs` |
-| The table of the operators | every pair of kinds of value and every operator: what the checker accepts computes into a value of its type, and `==`, `<` keep their laws; the table changes only by review | `typerule-runtime` `operators.rs`, `operators.txt` |
-| Made-up formulas | the same rule on nested formulas made up from a seed | `typerule-runtime` `generated.rs` |
-| SQL against memory | queries made up from a seed give the same answer through SQL and in the interpreter | `typerule-store` `sql_vs_memory.rs` |
-| The invariants of the data | after every `test` block, every stored value fits its field (currency, decimals, unit, entity, enum, required) | `Interp::verify_store` |
-| Made-up worlds | models made up from a seed (layers of entities, references required, optional or as lines, trees, sets, rollups of rollups, formulas reading several hops up, frozen records, roles whose rules follow the references): every record read from its stored formulas equals the reference, random commits keep it so, and SQL lets each user read exactly the rows the interpreter allows | `typerule-cli` `genmodel.rs`, `genworlds.rs` |
-| Made-up migrations | random sequences of changes of a made-up world (fields added, renamed, retyped, removed, formulas changed, checks and uniques the data may break, new entities): the incremental deploy and the rebuild of every table give the same database, a refused one writes nothing | `typerule-cli` `genmigrations.rs` |
-| Transactions | a failure at any point of a transaction, or the database failing at any statement of its commit, leaves nothing; concurrent commits through the sequencer behave as if one after the other; a request sent again with its idempotency key commits once | `typerule-store` `atomicity.rs`, `serializable.rs`; `typerule-server` `idempotency.rs` |
-| Workflows and events | made-up flows, reactions and waits: the clock moved at once or in steps ends the same, the interpreter and the database end the same, also with the server stopped on the way; reaction cycles end with an error; every event is delivered once with a stable key, in order where asked | `typerule-runtime` `workflow*.rs`; `typerule-server` `workflow*.rs` |
-| The holes of the checker | expressions it types as unknown without an error, over every example: only going down | `typerule-runtime` `unknowns.rs` |
-| The places that give up | unknown types, values made up as none, errors thrown away, defaults instead of errors, in the sources: only going down | `typerule-cli` `ratchet.rs` |
-| The code of the website | every `typerule` block of the pages checks; an error a page shows is the one the compiler gives | `typerule-runtime` `docs.rs` |
-| The editors' grammar | every TypeRule file of the repository read by the tree-sitter grammar without errors, each statement starting where the compiler's layout starts it, at the same depth of blocks | `editors/tree-sitter-typerule`, `npm test` (in the CI) |
+| Test | What it holds |
+|---|---|
+| The wrong programs | every message of the compiler has a program that gets it, on its line, and no other error |
+| Every message tested | a message the sources can give that no test gets fails the build (the list of the ones left untested may only shrink) |
+| The table of the operators | every pair of kinds of value and every operator: what the checker accepts computes into a value of its type, and `==`, `<` keep their laws; the table changes only by review |
+| Made-up formulas | the same rule on nested formulas made up from a seed |
+| SQL against memory | queries made up from a seed give the same answer through SQL and in the interpreter |
+| The invariants of the data | after every `test` block, every stored value fits its field (currency, decimals, unit, entity, enum, required) |
+| Made-up worlds | models made up from a seed (layers of entities, references required, optional or as lines, trees, sets, rollups of rollups, formulas reading several hops up, frozen records, roles whose rules follow the references): every record read from its stored formulas equals the reference, random commits keep it so, and SQL lets each user read exactly the rows the interpreter allows |
+| Made-up migrations | random sequences of changes of a made-up world (fields added, renamed, retyped, removed, formulas changed, checks and uniques the data may break, new entities): the incremental deploy and the rebuild of every table give the same database, a refused one writes nothing |
+| Transactions | a failure at any point of a transaction, or the database failing at any statement of its commit, leaves nothing; concurrent commits through the sequencer behave as if one after the other; a request sent again with its idempotency key commits once |
+| Workflows and events | made-up flows, reactions and waits: the clock moved at once or in steps ends the same, the interpreter and the database end the same, also with the server stopped on the way; reaction cycles end with an error; every event is delivered once with a stable key, in order where asked |
+| The holes of the checker | expressions it types as unknown without an error, over every example: only going down |
+| The places that give up | unknown types, values made up as none, errors thrown away, defaults instead of errors, in the sources: only going down |
+| The code of the website | every `typerule` block of the pages checks; an error a page shows is the one the compiler gives |
+| The editors' grammar | every TypeRule file of the repository read by the tree-sitter grammar without errors, each statement starting where the compiler's layout starts it, at the same depth of blocks |
 
-The counted lists change with `TYPERULE_BLESS=1` on the test, and the change is reviewed like
-code. All of these run in `cargo nextest run` in a few seconds.
-
-### The occasional tests
-
-The slow tests are not in `cargo nextest run`, `q test` or a release, so that those stay quick:
-they are marked `#[ignore = "occasional …"]`. Run them from time to time, before a release that
-touches the engine, and after a change of the language or of the storage:
-
-```bash
-scripts/occasional.sh     # the stress tests, many more made-up formulas and queries, the fuzzer (q test occasional)
-scripts/fuzz.sh 300       # the fuzzer alone: the programs of the project damaged at random, nothing may panic or hang
-scripts/mutants.sh        # small changes to the code: each one a test should notice (cargo-mutants)
-```
-
-A new test that takes more than a few seconds goes there, with a quick version in the suite
-(fewer cases, the same property) when it can have one.
+The counted lists change only by review, like code. The slow tests (long random sequences of
+commits on a stress world, many more made-up cases, the fuzzer, mutation testing) are kept out
+of the quick suite and run before a release that touches the engine.
 
 ### A change of the language
 
 Before a pull request that adds or changes a type, an operator, a statement or a builtin:
 
-- the checker and the interpreter both: the same rule, and the table of the operators (or a
-  made-up formula) showing they agree;
+- the checker and the interpreter both: the same rule;
 - the queries that SQL answers, on SQLite and PostgreSQL (`scripts/pg.sh test`), equal to the
   interpreter's;
 - permissions, the history, retention, the trash and `restore`;
 - the status of the HTTP API when it fails (a refused permission is a 403 by its kind, never
   by its words);
 - the studio, if it shows or edits the value;
-- a program in `tests/errors` for every new message, and the website's pages;
+- a program that gets every new message (in the pull request is enough), and the website's
+  pages;
 - the editors: a new keyword in `editors/tree-sitter-typerule/queries/highlights.scm` and in the
   TextMate grammar of `editors/vscode`, a new way to continue a line in
   `editors/tree-sitter-typerule/src/scanner.c` too (then `node scripts/sync-editors.mjs` and
@@ -76,7 +72,8 @@ Before a pull request that adds or changes a type, an operator, a statement or a
 
 ### A bug
 
-1. A test that fails because of it.
+1. A program that shows it: a `test` block that fails because of it, when the language can say
+   it.
 2. The cause named: a value let through instead of an error, two implementations that differ,
    a case forgotten.
 3. The same cause looked for elsewhere: the same pattern in other places of the code.

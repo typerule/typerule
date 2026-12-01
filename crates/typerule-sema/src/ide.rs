@@ -425,3 +425,8 @@ pub fn method_completions(
         .copied()
         .collect()
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-sema/src/ide.method_tests.rs"]
+mod method_tests;

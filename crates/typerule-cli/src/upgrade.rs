@@ -198,3 +198,8 @@ pub fn notice() {
         eprintln!("\ntyperule {l} is out (you have {VERSION}): typerule upgrade");
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-cli/src/upgrade.tests.rs"]
+mod tests;

@@ -270,3 +270,8 @@ pub(crate) fn implicit_constructed(n: u8, encoded: &[u8]) -> Vec<u8> {
     out[0] = 0xa0 | n;
     out
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-sign/src/asn1.tests.rs"]
+mod tests;

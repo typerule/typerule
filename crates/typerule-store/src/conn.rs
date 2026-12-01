@@ -968,3 +968,8 @@ pub fn reclaim(c: &mut Conn) -> Result<bool, String> {
     // (`busy` is 1 while a reader holds the WAL)
     Ok(first(c, "PRAGMA wal_checkpoint(TRUNCATE)")?.as_deref() == Some("0"))
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-store/src/conn.split_tests.rs"]
+mod split_tests;

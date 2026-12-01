@@ -1855,3 +1855,8 @@ fn self_signature(
     let (label, params) = pick_form(&sig, active);
     Some(json!({ "label": label, "params": params, "active": active, "doc": doc }))
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../../core-tests/crates/typerule-server/src/engine/complete.tests.rs"]
+mod tests;

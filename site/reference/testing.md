@@ -316,6 +316,5 @@ the data is reloaded from the database, compared with the engine's, and verified
 The output of the analyses (`typerule trace`, metric fingerprints) is plain text and stable, so
 it can be kept in a file and compared in continuous integration to notice any change in what
 a value depends on. The extended example keeps `tests/trace.expected`, the output of
-`typerule trace` for a few fields and of the metric fingerprints; the TypeRule repository
-regenerates it with `UPDATE_GOLDEN=1 cargo test -p typerule-analysis --test golden`.
-`typerule test` itself does not read these files.
+`typerule trace` for a few fields and of the metric fingerprints; the tests of TypeRule compare
+it at every change. `typerule test` itself does not read these files.

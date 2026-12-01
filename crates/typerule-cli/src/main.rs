@@ -1746,3 +1746,8 @@ fn now() -> chrono::NaiveDateTime {
     let t = chrono::Utc::now().naive_utc();
     t - chrono::Duration::nanoseconds(t.and_utc().timestamp_subsec_nanos() as i64)
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-cli/src/main.tests.rs"]
+mod tests;

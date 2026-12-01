@@ -208,6 +208,11 @@ pub fn take_hit() -> Option<String> {
     HIT.with(|h| h.borrow_mut().take())
 }
 
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-runtime/src/limits.tests.rs"]
+mod tests;
+
 /// The bytes a file of the project may have when the project's own code reads it (`load from`,
 /// `receive … file` in a test).
 pub const MAX_PROJECT_FILE: u64 = 64 << 20;
@@ -267,3 +272,8 @@ pub fn project_file(root: Option<&std::path::Path>, file: &str) -> Result<Vec<u8
     }
     Ok(bytes)
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-runtime/src/limits.project_file_tests.rs"]
+mod project_file_tests;

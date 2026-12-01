@@ -17,3 +17,7 @@ rowan.workspace = true
 tower-lsp = "0.20"
 tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread"] }
 serde_json = "1"
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []

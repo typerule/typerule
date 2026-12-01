@@ -500,3 +500,13 @@ fn layout(src: &str, raw: Vec<Token>, errors: &mut Vec<SyntaxError>) -> Vec<Toke
     }
     out
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-syntax/src/lexer.tests.rs"]
+mod tests;
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-syntax/src/lexer.at_tests.rs"]
+mod at_tests;

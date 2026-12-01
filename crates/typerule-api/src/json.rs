@@ -511,3 +511,8 @@ pub fn describe(f: typerule_runtime::Flow) -> String {
         ),
     }
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-api/src/json.tests.rs"]
+mod tests;

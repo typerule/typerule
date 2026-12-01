@@ -34,3 +34,12 @@ rand = "0.8.6"
 
 [dev-dependencies]
 miniz_oxide = "0.8.9"
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
+
+[[test]]
+name = "sign"
+path = "../../../core-tests/crates/typerule-sign/tests/sign.rs"
+required-features = ["private-tests"]

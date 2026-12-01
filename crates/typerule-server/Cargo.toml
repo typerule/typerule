@@ -55,6 +55,8 @@ bytes = "1"
 odbc-api = { version = "30", default-features = false, features = ["odbc_version_3_80"], optional = true }
 
 [features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
 odbc = ["dep:odbc-api"]
 
 
@@ -67,3 +69,8 @@ tokio-rustls = "0.26"
 calamine = "0.38.0"
 postgres = "0.19"
 typerule-analysis.workspace = true
+
+[[test]]
+name = "it"
+path = "../../../core-tests/crates/typerule-server/tests/it/main.rs"
+required-features = ["private-tests"]

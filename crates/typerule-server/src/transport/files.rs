@@ -843,3 +843,8 @@ fn matches(glob: &str, name: &str) -> bool {
     }
     g[gi..].iter().all(|c| *c == '*')
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../../core-tests/crates/typerule-server/src/transport/files.tests.rs"]
+mod tests;

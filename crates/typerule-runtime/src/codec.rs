@@ -276,3 +276,8 @@ pub fn cause_from_json(j: &J) -> Rc<Cause> {
         })
     })
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-runtime/src/codec.tests.rs"]
+mod tests;

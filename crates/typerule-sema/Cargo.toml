@@ -11,3 +11,12 @@ chrono-tz = "0.10"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"] }
 rowan.workspace = true
 typerule-syntax.workspace = true
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
+
+[[test]]
+name = "resolve"
+path = "../../../core-tests/crates/typerule-sema/tests/resolve.rs"
+required-features = ["private-tests"]

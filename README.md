@@ -228,7 +228,7 @@ service installed on the machine is not touched):
 
 ```bash
 scripts/pg.sh start     # prints the URL
-scripts/pg.sh test      # every test on SQLite and PostgreSQL, same hash chain on both
+scripts/pg.sh test      # the tests of every example on SQLite and PostgreSQL
 scripts/pg.sh stop
 ```
 

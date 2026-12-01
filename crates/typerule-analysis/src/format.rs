@@ -33,3 +33,8 @@ pub fn format_source(text: &str) -> String {
     }
     out
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-analysis/src/format.tests.rs"]
+mod tests;

@@ -28,7 +28,9 @@
 mod csv;
 pub(crate) mod ebcdic;
 mod fixed;
-#[cfg(test)]
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../core-tests/crates/typerule-runtime/src/formats/tests.rs"]
 mod tests;
 mod xml;
 

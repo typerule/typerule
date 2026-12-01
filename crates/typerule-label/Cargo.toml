@@ -14,3 +14,22 @@ miniz_oxide = "0.8"
 
 [dev-dependencies]
 rxing = { version = "0.9", default-features = false, features = ["decoders", "oned", "qrcode", "datamatrix", "encoding_rs"] }
+
+[features]
+# the tests kept in the private repository core-tests, next to core: `q test core`
+private-tests = []
+
+[[test]]
+name = "barcodes"
+path = "../../../core-tests/crates/typerule-label/tests/barcodes.rs"
+required-features = ["private-tests"]
+
+[[test]]
+name = "pdf"
+path = "../../../core-tests/crates/typerule-label/tests/pdf.rs"
+required-features = ["private-tests"]
+
+[[test]]
+name = "zpl"
+path = "../../../core-tests/crates/typerule-label/tests/zpl.rs"
+required-features = ["private-tests"]

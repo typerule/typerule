@@ -666,3 +666,8 @@ pub fn expand_lets(src: &str, lets: &[(String, String)]) -> String {
     out.push_str(&src[last..]);
     out
 }
+
+#[cfg(all(test, feature = "private-tests"))]
+#[rustfmt::skip]
+#[path = "../../../../../core-tests/crates/typerule-server/src/engine/interfaces.tests.rs"]
+mod tests;
