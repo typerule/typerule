@@ -4,6 +4,11 @@
 //! the truth (every write of every field, ledger rows, a signed commit log) and readable
 //! projections (one table per entity, with real constraints and materialized formulas).
 
+/// The version of the engine that wrote a database last (`_typerule_meta` `engine`): a host that
+/// finds another one checks the schema of its tables against this one before starting it (an
+/// engine upgrade may generate them otherwise).
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod agents;
 pub mod archive;
 pub mod auth;
@@ -15,6 +20,7 @@ pub mod conn;
 pub mod db;
 pub mod deliveries;
 pub mod deploy;
+pub mod deploy_types;
 pub mod files;
 pub mod grants;
 pub mod hints;

@@ -84,6 +84,7 @@ pub async fn fetch(c: &Resolved, ask: &Ask, public_only: bool) -> Result<Fetched
     Ok(Fetched {
         items,
         settled: Vec::new(),
+        problems: Vec::new(),
     })
 }
 

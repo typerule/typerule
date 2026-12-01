@@ -17,6 +17,7 @@ mod files;
 pub mod agent;
 pub mod agents;
 pub mod deliver;
+pub mod ops_log;
 pub mod inbound;
 pub mod oauth;
 pub mod transport;
@@ -143,6 +144,28 @@ struct Tenant {
     inbox: Arc<tokio::sync::Notify>,
     /// its on-premise agents: the jobs waiting for them (`crate::agents`)
     agents: Arc<agents::Agents>,
+    /// deliveries and pulls on their way (sent, their outcome not written yet): a stop waits
+    /// for them, so that an answer that comes back is never lost (`Host::stop`, `Host::busy`)
+    busy: Arc<std::sync::atomic::AtomicUsize>,
+    /// going to stop: no new delivery or pull starts, those on their way finish
+    draining: std::sync::atomic::AtomicBool,
+}
+
+/// A delivery or a pull on its way, counted in `Tenant::busy` until it is dropped (after its
+/// outcome is written).
+struct OnItsWay(Arc<std::sync::atomic::AtomicUsize>);
+
+impl OnItsWay {
+    fn new(t: &Tenant) -> OnItsWay {
+        t.busy.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        OnItsWay(t.busy.clone())
+    }
+}
+
+impl Drop for OnItsWay {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// What a tenant's engines used, added after each job and taken by the host
@@ -487,6 +510,8 @@ fn engine_thread(
         .stack_size(engine::ENGINE_STACK)
         .spawn(move || {
             let label = thread_label;
+            // what this engine says of its tenant goes to the host's log (crate::ops_log)
+            crate::ops_log::set_thread_tenant(&tenant);
             let engine = if first {
                 Engine::new(&cfg)
             } else {
@@ -983,6 +1008,12 @@ async fn ask_call(t: &Tenant, who: Principal, req: Req) -> Result<Option<Reply>,
 /// How long a request may wait past its job's limit: in the queue, and for its commit to be
 /// kept where the plan says.
 const CALL_MARGIN: Duration = Duration::from_secs(60);
+/// The most commits a stream replays to a client coming back (`?since`, `Last-Event-ID`): past
+/// it, a `reset` event tells it to read its data again.
+pub(crate) const REPLAY: usize = 100;
+/// The longest a stop waits for the deliveries and pulls on their way (their own timeouts are
+/// 30 s; an agent's job may take longer, and is asked again by the next start).
+const STOP_WAITS_FOR_WORK: Duration = Duration::from_secs(40);
 
 async fn me(
     State(app): State<Shared>,
@@ -2324,6 +2355,32 @@ async fn code_verify(State(app): State<Shared>, Ten(t): Ten, Json(body): Json<J>
     }
 }
 
+/// `POST /v1/auth/adopt {"secret"}`: the link the host's support opened (`#support=<secret>`,
+/// a fragment: never in a server's log) becomes this browser's session, for its hour.
+async fn adopt(State(app): State<Shared>, Ten(t): Ten, Json(body): Json<J>) -> Response {
+    let secret = body["secret"].as_str().unwrap_or("").to_string();
+    if !app.allow(&t, &format!("{}/adopt", t.id)) {
+        return fail(429, "too many requests");
+    }
+    match t.ask(|reply| Job::Adopt { secret, reply }).await {
+        Some(Reply {
+            status,
+            body,
+            session,
+        }) => {
+            let mut r = json_response(status, body);
+            if let Some(s) = session {
+                let secure = if app.secure_cookies { "; Secure" } else { "" };
+                let c = format!("{COOKIE}={s}; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600{secure}");
+                r.headers_mut()
+                    .insert(header::SET_COOKIE, HeaderValue::from_str(&c).unwrap());
+            }
+            r
+        }
+        None => fail(503, "the engine is not available"),
+    }
+}
+
 /// `POST /v1/auth/invite {user_id}`: an admin sends a user the invitation to sign in.
 async fn invite(
     State(app): State<Shared>,
@@ -2418,11 +2475,22 @@ async fn stream(
             .unwrap_or_default(),
         _ => return fail(503, "the engine is not available"),
     };
-    let since: u64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+    // a browser coming back after a break says where it was (`Last-Event-ID`, the tx of the
+    // last commit it got): the replay starts there, not at the `since` it first asked
+    let last_seen: u64 = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok()) // fallback: a header that is not text names no event
+        .and_then(|v| v.trim().parse().ok()) // fallback: nor one that is not a number
+        .unwrap_or(0);
+    let since: u64 = q
+        .get("since")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+        .max(last_seen);
     // subscribe before reading the backlog, so that nothing committed in between is lost;
     // a live event already replayed from the backlog is skipped (see `fresh`)
     let rx = t.events.subscribe();
-    let backlog = if since > 0 {
+    let mut backlog = if since > 0 {
         t.ask(|reply| Job::Commits { since, reply })
             .await
             .map(|(_, e)| e)
@@ -2430,6 +2498,10 @@ async fn stream(
     } else {
         Vec::new()
     };
+    // the replay holds at most REPLAY commits: more were missed, the client reads its data again
+    if backlog.len() >= REPLAY {
+        backlog.push(json!({ "type": "reset" }));
+    }
     let filter = move |mut ev: J| -> Option<Event> {
         if ev["type"] == json!("deploy") {
             return Some(Event::default().event("deploy").data(ev.to_string()));
@@ -2439,6 +2511,9 @@ async fn stream(
         }
         if ev["type"] == json!("views") {
             return Some(Event::default().event("views").data(ev.to_string()));
+        }
+        if ev["type"] == json!("reset") {
+            return Some(Event::default().event("reset").data("{}"));
         }
         let recs: Vec<J> = ev["records"]
             .as_array()
@@ -2473,7 +2548,9 @@ async fn stream(
                     Some(e) => e,
                     None => match rx.recv().await {
                         Ok(e) => e,
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        // this stream fell behind and events were dropped: the client reads
+                        // its data again instead of missing them unseen
+                        Err(broadcast::error::RecvError::Lagged(_)) => json!({ "type": "reset" }),
                         Err(_) => return None,
                     },
                 };
@@ -2489,7 +2566,20 @@ async fn stream(
             }
         },
     );
-    Sse::new(s).keep_alive(KeepAlive::default()).into_response()
+    // when to come back after a break: between 1 and 6 s, not at once all together (a restart
+    // of the server would otherwise bring every tab of every user back at the same instant)
+    let jitter = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64)
+        .unwrap_or(0) // fallback: no clock, no jitter (one second)
+        % 5000;
+    let retry = Duration::from_millis(1000 + jitter);
+    let first = futures_util::stream::once(async move {
+        Ok::<Event, std::convert::Infallible>(Event::default().retry(retry).comment("hello"))
+    });
+    Sse::new(futures_util::StreamExt::chain(first, s))
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }
 
 /// A commit event not delivered yet on this stream: transactions arrive in order, so one at or
@@ -2616,6 +2706,8 @@ fn start(
         last_used: Mutex::new(Instant::now()),
         failed,
         stop: tokio::sync::watch::channel(false).0,
+        busy: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        draining: std::sync::atomic::AtomicBool::new(false),
         sweep_every: (cfg.sweep_every > 0).then(|| Duration::from_secs(cfg.sweep_every)),
         reads_clock,
         last_sweep: Mutex::new(Instant::now()),
@@ -2772,7 +2864,7 @@ async fn attachments(t: Arc<Tenant>) {
                 serves
             }
             Some(Err(e)) => {
-                eprintln!("{}: attach: {e}", t.id);
+                crate::ops_for!(t.id, "error", "attach", "attach: {e}");
                 true
             }
             None => return,
@@ -2804,6 +2896,10 @@ async fn inbox(t: Arc<Tenant>, egress: Option<Arc<Egress>>) {
             next_pull = next;
             if let Some(e) = &egress {
                 for p in pulls {
+                    if t.draining.load(std::sync::atomic::Ordering::SeqCst) {
+                        break;
+                    }
+                    let _way = OnItsWay::new(&t);
                     let result = deliver::pull(&e.client, &p, e.public_only, Some(&t.agents)).await;
                     let inbound = p.inbound.clone();
                     let new = t
@@ -3003,7 +3099,7 @@ async fn deliveries(t: Arc<Tenant>, egress: Arc<Egress>) {
         {
             Some(Ok(x)) => x,
             Some(Err(e)) => {
-                eprintln!("{}: deliveries: {e}", t.id);
+                crate::ops_for!(t.id, "error", "delivery", "deliveries: {e}");
                 (Vec::new(), None, true)
             }
             None => (Vec::new(), None, true),
@@ -3023,7 +3119,7 @@ async fn deliveries(t: Arc<Tenant>, egress: Arc<Egress>) {
         loop {
             // start what the connections allow; the others wait for a free place
             let mut held = std::collections::VecDeque::new();
-            while set.len() < AT_ONCE {
+            while set.len() < AT_ONCE && !t.draining.load(std::sync::atomic::Ordering::SeqCst) {
                 let Some(p) = queue.pop_front() else { break };
                 let now = Instant::now();
                 let lane = lanes.entry(p.connection.clone()).or_default();
@@ -3061,33 +3157,36 @@ async fn deliveries(t: Arc<Tenant>, egress: Arc<Egress>) {
                     t.usage.delivery(p.send.bytes());
                 }
                 let agents = t.agents.clone();
+                let way = OnItsWay::new(&t);
                 set.spawn(async move {
                     tokio::time::sleep_until(start.into()).await;
                     let (outcome, attempt, answer) =
                         deliver::run(&p, &e.client, e.public_only, Some(&agents)).await;
-                    (p, outcome, attempt, answer)
+                    (p, outcome, attempt, answer, way)
                 });
             }
             queue.extend(held);
             let Some(done) = set.join_next().await else {
                 break;
             };
-            let Ok((p, outcome, attempt, answer)) = done else {
+            let Ok((p, outcome, attempt, answer, _way)) = done else {
                 continue;
             };
             if let typerule_store::deliveries::Outcome::Retry { error, .. }
             | typerule_store::deliveries::Outcome::Failed { error } = &outcome
             {
-                eprintln!("{}: {} #{}: {error}", t.id, p.event, p.id);
+                crate::ops_for!(t.id, "error", "delivery", "{} #{}: {error}", p.event, p.id);
             }
             if let Some(pause) = lanes
                 .entry(p.connection.clone())
                 .or_default()
                 .after(&attempt, &outcome, &p.limits)
             {
-                eprintln!(
-                    "{}: connection {} paused for {} s: its events wait",
+                crate::ops_for!(
                     t.id,
+                    "warning",
+                    "delivery",
+                    "connection {} paused for {} s: its events wait",
                     p.connection,
                     pause.as_secs()
                 );
@@ -3112,9 +3211,12 @@ async fn deliveries(t: Arc<Tenant>, egress: Arc<Egress>) {
                     .await
                 {
                     Some(Ok(())) => {}
-                    Some(Err(e)) => eprintln!(
-                        "{}: {} #{id}: the outcome was not written: {e}",
-                        t.id, p.event
+                    Some(Err(e)) => crate::ops_for!(
+                        t.id,
+                        "error",
+                        "delivery",
+                        "{} #{id}: the outcome was not written: {e}",
+                        p.event
                     ),
                     None => return,
                 }
@@ -3317,6 +3419,7 @@ impl Host {
             .route("/v1/auth/code/verify", post(code_verify))
             .route("/v1/auth/invite", post(invite))
             .route("/v1/auth/dev-login", post(dev_login))
+            .route("/v1/auth/adopt", post(adopt))
             .route("/v1/auth/logout", post(logout))
             .route("/v1/dev/files", get(dev_files))
             .route(
@@ -3380,6 +3483,17 @@ impl Host {
     /// database (SQLite: written back into the main file, ready to be copied) and its thread
     /// ends. The next request starts it again. False if it was not running.
     pub async fn stop(&self, id: &str) -> bool {
+        // the deliveries and pulls on their way finish first (none starts meanwhile), their
+        // outcomes written: an answer that comes back after the stop would be lost, and the
+        // receiver called again by the next start (a courier asked twice for one shipment)
+        let running = self.app.running.lock().unwrap().get(id).cloned();
+        if let Some(t) = running {
+            t.draining.store(true, std::sync::atomic::Ordering::SeqCst);
+            let until = Instant::now() + STOP_WAITS_FOR_WORK;
+            while t.busy.load(std::sync::atomic::Ordering::SeqCst) > 0 && Instant::now() < until {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
         let Some(t) = self.app.running.lock().unwrap().remove(id) else {
             return false;
         };
@@ -3392,6 +3506,17 @@ impl Host {
             *e = e.plus(u);
         }
         true
+    }
+
+    /// Whether a running tenant has deliveries or pulls on their way: a host that puts idle
+    /// tenants to sleep counts it as busy.
+    pub fn busy(&self, id: &str) -> bool {
+        self.app
+            .running
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|t| t.busy.load(std::sync::atomic::Ordering::SeqCst) > 0)
     }
 
     /// What each tenant used since the last call (running or stopped meanwhile); tenants that
@@ -3537,6 +3662,31 @@ impl Host {
     /// Adds a user to the project of an address, as the system, with these roles and the
     /// address as login, and sends them an invitation (with the host's SignIn, if any). An
     /// existing user of that address is invited again, unchanged. `{id, login, created, invited}`.
+    /// What needs someone in a running tenant (`Engine::health`): part → what to say. `None`:
+    /// not running (nothing is woken for it).
+    pub async fn health(&self, id: &str) -> Option<J> {
+        let t = self.app.running.lock().unwrap().get(id).cloned()?;
+        t.ask(|reply| Job::Health { reply }).await
+    }
+
+    /// A session of an hour as the user `login`, for the host's support `staff`: its secret,
+    /// for a link to the app (`#support=<secret>`, adopted by `/v1/auth/adopt`).
+    pub async fn support_session(&self, host: &str, login: &str, staff: &str) -> Result<J, (u16, String)> {
+        let t = self
+            .app
+            .tenant(host)
+            .map_err(|_| (404, format!("no project is served at `{host}`")))?;
+        let (login, staff) = (login.to_string(), staff.to_string());
+        let r = t
+            .ask(|reply| Job::SupportSession { login, staff, reply })
+            .await
+            .ok_or((503, "the engine is not available".to_string()))?;
+        if r.status != 200 {
+            return Err((r.status, r.body["error"].as_str().unwrap_or("failed").to_string()));
+        }
+        Ok(r.body)
+    }
+
     pub async fn add_user(
         &self,
         host: &str,

@@ -657,6 +657,23 @@ pub enum Job {
     People {
         reply: oneshot::Sender<Reply>,
     },
+    /// what needs someone, in short (`Host::health`): the pulls that fail, the events and
+    /// messages that failed for good, the records the sweep parked
+    Health {
+        reply: oneshot::Sender<J>,
+    },
+    /// the host's support opens the app as one of its users (`Host::support_session`): a
+    /// session of an hour named `support:<staff>`, whose writes say so in their cause
+    SupportSession {
+        login: String,
+        staff: String,
+        reply: oneshot::Sender<Reply>,
+    },
+    /// a support session's secret, from the link the host gave, made the browser's cookie
+    Adopt {
+        secret: String,
+        reply: oneshot::Sender<Reply>,
+    },
     /// the host adds a user (as the system: no one's permissions apply) and invites them
     AddUser {
         email: String,
@@ -913,7 +930,7 @@ impl Engine {
         // indexes a crash or an older version left missing (PostgreSQL: built concurrently)
         if first {
             if let Err(e) = db.ensure_indexes(None) {
-                eprintln!("indexes: {e}");
+                crate::ops!("warning", "engine", "indexes: {e}");
             }
         }
         drop(db);
@@ -925,7 +942,7 @@ impl Engine {
             // statistics for SQLite's planner where it has none (a database grown by commits):
             // row rules in SQL start from the small tables. A sample of each index: fast.
             if let Err(e) = conn.batch("PRAGMA analysis_limit = 1000; PRAGMA optimize = 0x10002") {
-                eprintln!("statistics: {e}");
+                crate::ops!("info", "engine", "statistics: {e}");
             }
         }
         let cache = Rc::new(RefCell::new(Cache::new(
@@ -936,7 +953,7 @@ impl Engine {
             let n = cache
                 .borrow_mut()
                 .prewarm(&mut conn, now() - chrono::Duration::days(days))?;
-            eprintln!("cache: {n} recent records loaded");
+            crate::ops!("info", "engine", "cache: {n} recent records loaded");
         }
         let seen = files.clone();
         let mut engine = Engine {
@@ -986,7 +1003,7 @@ impl Engine {
         if first {
             // the volumes of the cold records, beside the database before anything reads
             if let Err(e) = engine.fetch_cold() {
-                eprintln!("cold: {e}");
+                crate::ops!("error", "cold", "cold: {e}");
             }
             // the apps and views of the interface files, as the files say
             engine.install_interfaces(&project)?;
@@ -1075,7 +1092,7 @@ impl Engine {
             &self.attach_failed.1,
         )?;
         for (doc, id, e) in failed {
-            eprintln!("attach {doc}: record {id}: {e}");
+            crate::ops!("error", "attach", "attach {doc}: record {id}: {e}");
             self.attach_failed.1.insert((doc, id));
         }
         if !done.is_empty() {
@@ -1115,7 +1132,7 @@ impl Engine {
                 .format("%Y-%m-%dT%H:%M:%S")
                 .to_string();
             if let Err(e) = self.side(move |c| typerule_store::deliveries::prune_log(c, &before)) {
-                eprintln!("integrations: the old log was not pruned: {e}");
+                crate::ops!("warning", "inbox", "integrations: the old log was not pruned: {e}");
             }
             self.prune_messages(model);
         }
@@ -1994,7 +2011,7 @@ impl Engine {
                         creds: Default::default(),
                         timeout: std::time::Duration::from_secs(60),
                     }),
-                    Err(e) => eprintln!("pull {}: {e}", i.name),
+                    Err(e) => crate::ops!("error", "pull", "pull {}: {e}", i.name),
                 }
                 continue;
             }
@@ -2025,7 +2042,7 @@ impl Engine {
                         creds: Default::default(),
                         timeout: std::time::Duration::from_secs(60),
                     }),
-                    Err(e) => eprintln!("pull {}: {e}", i.name),
+                    Err(e) => crate::ops!("error", "pull", "pull {}: {e}", i.name),
                 }
                 continue;
             }
@@ -2046,7 +2063,7 @@ impl Engine {
                         timeout,
                     })
                 }
-                Err(e) => eprintln!("pull {}: {e}", i.name),
+                Err(e) => crate::ops!("error", "pull", "pull {}: {e}", i.name),
             }
         }
         // a message to try again (`retry for`) is due then too
@@ -2222,6 +2239,7 @@ impl Engine {
         // what came, each with its origin on the other side, as bytes; and what was settled
         let mut items: Vec<(Option<String>, Vec<u8>, Option<String>)> = Vec::new();
         let mut settled: Vec<String> = Vec::new();
+        let mut problems: Vec<String> = Vec::new();
         let (status, body, retry_after) = match result {
             crate::deliver::PullResult::Http(Ok(r)) => r,
             crate::deliver::PullResult::Http(Err(e)) => return fail(self, e, None),
@@ -2230,6 +2248,7 @@ impl Engine {
                     items.push((Some(it.name), it.body, it.cursor));
                 }
                 settled = f.settled;
+                problems = f.problems;
                 (200, String::new(), None)
             }
             crate::deliver::PullResult::Job(crate::transport::Outcome::Failed(f)) => {
@@ -2418,14 +2437,16 @@ impl Engine {
                 }
             }
             typerule_store::deliveries::settled(cn, &n, &settled, &t)?;
-            typerule_store::deliveries::pulled(cn, &n, &t, &nx, cursor.as_deref(), None)?;
+            // the others came: the pull worked, and what did not is said with it
+            let problem = (!problems.is_empty()).then(|| problems.join("; "));
+            typerule_store::deliveries::pulled_with(cn, &n, &t, &nx, cursor.as_deref(), problem.as_deref(), true)?;
             if again {
                 typerule_store::deliveries::pull_soon(cn, &n, &t)?;
             }
             Ok(new)
         });
         r.unwrap_or_else(|e| {
-            eprintln!("pull {inbound}: the messages were not kept: {e}");
+            crate::ops!("error", "pull", "pull {inbound}: the messages were not kept: {e}");
             0
         })
     }
@@ -2445,7 +2466,7 @@ impl Engine {
         let messages = match typerule_store::deliveries::to_handle(&mut self.conn, &now_s, limit) {
             Ok(m) => m,
             Err(e) => {
-                eprintln!("inbox: {e}");
+                crate::ops!("error", "inbox", "inbox: {e}");
                 return (0, true);
             }
         };
@@ -2549,7 +2570,7 @@ impl Engine {
                 .map(|tx| tx.unwrap_or(0))
             })();
             if let Err(e) = &result {
-                eprintln!("inbound {name}#{}: {e}", m.id);
+                crate::ops!("error", "inbox", "inbound {name}#{}: {e}", m.id);
             }
             let id = m.id;
             // `retry for`: tried again later, while the time lasts
@@ -2686,7 +2707,7 @@ impl Engine {
             value,
             format!("inbound:{inbound}#{id} rejected"),
         ) {
-            eprintln!("inbound {inbound}#{id}: the reaction failed: {e}");
+            crate::ops!("error", "inbox", "inbound {inbound}#{id}: the reaction failed: {e}");
         }
     }
 
@@ -2752,7 +2773,7 @@ impl Engine {
             format!("outbound:{event}#{id} {word}"),
         );
         if let Err(e) = r {
-            eprintln!("outbound {event}#{id}: the reaction failed: {e}");
+            crate::ops!("error", "delivery", "outbound {event}#{id}: the reaction failed: {e}");
             let (ev, stamp) = (
                 event.to_string(),
                 at.format("%Y-%m-%dT%H:%M:%S").to_string(),
@@ -2863,7 +2884,7 @@ impl Engine {
             ),
         );
         if let Err(e) = r {
-            eprintln!("outbound {event}#{id}: the reaction failed: {e}");
+            crate::ops!("error", "delivery", "outbound {event}#{id}: the reaction failed: {e}");
             let (ev, stamp) = (
                 event.to_string(),
                 at.format("%Y-%m-%dT%H:%M:%S").to_string(),
@@ -2949,6 +2970,7 @@ impl Engine {
                         j
                     })
                     .collect();
+                let pulls = typerule_store::deliveries::pulls(&mut self.conn).map_err(e500)?;
                 let inbounds: Vec<J> = model
                     .inbounds
                     .iter()
@@ -2966,14 +2988,56 @@ impl Engine {
                             i.connection,
                             i.path.as_deref().unwrap_or("")
                         ));
+                        // a pull: when it last pulled and last worked, and why it fails now
+                        if let Some(p) = pulls.iter().find(|p| p.inbound == i.name) {
+                            let z = |t: &Option<String>| t.as_ref().map(|t| format!("{t}Z"));
+                            j["pull"] = json!({ "pulled_at": z(&p.pulled_at), "ok_at": z(&p.ok_at),
+                                                "next_at": z(&p.next_at), "error": p.error });
+                        }
                         j
                     })
                     .collect();
                 let endpoints: Vec<J> = model.endpoints.iter().map(|e| json!({ "method": e.method, "path": format!("/in/{}{}", e.connection, e.path), "connection": e.connection })).collect();
                 let connections = self.connections_status();
+                // events no outbound sends: an integration takes them (/v1/outbox), or they
+                // wait for ever (an outbound removed or renamed): said, with the oldest
+                let routed: std::collections::HashSet<&str> =
+                    model.outbounds.iter().map(|o| o.event.as_str()).collect();
+                let mut unrouted: std::collections::BTreeMap<&str, (u64, &str)> =
+                    Default::default();
+                for e in events
+                    .iter()
+                    .filter(|e| e.state == "pending" && !routed.contains(e.event.as_str()))
+                {
+                    let u = unrouted
+                        .entry(e.event.as_str())
+                        .or_insert((0, e.created_at.as_str()));
+                    u.0 += 1;
+                    if e.created_at.as_str() < u.1 {
+                        u.1 = e.created_at.as_str();
+                    }
+                }
+                let unrouted: Vec<J> = unrouted
+                    .into_iter()
+                    .map(|(ev, (n, oldest))| json!({ "event": ev, "pending": n, "oldest": format!("{oldest}Z") }))
+                    .collect();
+                // the records the sweep parked: their wait or rule fails on its own
+                let parked: J = self
+                    .conn
+                    .query(
+                        "SELECT CAST(\"value\" AS TEXT) FROM \"_typerule_meta\" WHERE \"key\" = 'sweep_parked'",
+                        &[],
+                    )
+                    .map_err(e500)?
+                    .into_iter()
+                    .next()
+                    .and_then(|r| r[0].clone())
+                    .and_then(|v| serde_json::from_str(&v).ok()) // fallback: none parked
+                    .unwrap_or_else(|| json!([]));
                 Ok(self::reply(
                     200,
-                    json!({ "outbounds": outbounds, "inbounds": inbounds, "endpoints": endpoints, "connections": connections }),
+                    json!({ "outbounds": outbounds, "inbounds": inbounds, "endpoints": endpoints, "connections": connections,
+                            "unrouted": unrouted, "parked": parked }),
                 ))
             }
             ["outbox"] => {
@@ -3169,7 +3233,7 @@ impl Engine {
             if let Err(panic) =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.job(job)))
             {
-                eprintln!("engine: a request failed with an internal error ({}): caches and connections are reset", panic_message(&*panic));
+                crate::ops!("error", "engine", "engine: a request failed with an internal error ({}): caches and connections are reset", panic_message(&*panic));
                 self.reset();
             }
             let used = limits::take_usage();
@@ -3185,7 +3249,7 @@ impl Engine {
         self.pool.borrow_mut().clear();
         if self.conn.dialect() == typerule_store::conn::Dialect::Sqlite {
             if let Err(e) = self.conn.batch("PRAGMA wal_checkpoint(TRUNCATE)") {
-                eprintln!("engine: closing the database: {e}");
+                crate::ops!("error", "engine", "engine: closing the database: {e}");
             }
         }
     }
@@ -3210,7 +3274,7 @@ impl Engine {
         self.pool.borrow_mut().clear();
         match Conn::open(&self.url) {
             Ok(c) => self.conn = c,
-            Err(e) => eprintln!("engine: cannot reconnect: {e}"),
+            Err(e) => crate::ops!("error", "engine", "engine: cannot reconnect: {e}"),
         }
         self.renames = None;
         self.units = None;
@@ -3237,6 +3301,19 @@ impl Engine {
                 }
                 Job::People { reply } => {
                     let _ = reply.send(self.people());
+                }
+                Job::Health { reply } => {
+                    let _ = reply.send(self.health());
+                }
+                Job::SupportSession {
+                    login,
+                    staff,
+                    reply,
+                } => {
+                    let _ = reply.send(self.support_session(&login, &staff));
+                }
+                Job::Adopt { secret, reply } => {
+                    let _ = reply.send(self.adopt(&secret));
                 }
                 Job::AddUser {
                     email,
@@ -3417,7 +3494,7 @@ impl Engine {
                         self.sequencer.as_ref(),
                     );
                     if let Err(e) = &r {
-                        eprintln!("sweep: {e}");
+                        crate::ops!("error", "sweep", "sweep: {e}");
                     }
                     self.archive_due();
                     self.cold_due();
@@ -3842,6 +3919,89 @@ impl Engine {
         }
     }
 
+    /// The problems of the app that need someone, one per part (`pull:<inbound>`, `deliveries`,
+    /// `inbox`, `sweep`), each with what to say: for the host's page of the tenants and the
+    /// daily email to the app's admins. Empty: nothing to do.
+    fn health(&mut self) -> J {
+        let mut out = serde_json::Map::new();
+        if let Ok(pulls) = typerule_store::deliveries::pulls(&mut self.conn) {
+            for p in pulls {
+                if let Some(e) = p.error {
+                    let since = p.ok_at.map_or("it never worked".to_string(), |t| format!("nothing since {t}Z"));
+                    out.insert(format!("pull:{}", p.inbound), json!(format!("the pull {} fails ({since}): {e}", p.inbound)));
+                }
+            }
+        }
+        let count = |s: &mut Self, sql: &str| -> i64 {
+            s.conn
+                .query(sql, &[])
+                .ok()
+                .and_then(|r| r.into_iter().next())
+                .and_then(|r| r[0].clone())
+                .and_then(|v| v.parse().ok()) // fallback: a count that cannot be read counts none
+                .unwrap_or(0)
+        };
+        let failed = count(self, "SELECT CAST(COUNT(*) AS TEXT) FROM \"_typerule_outbox\" WHERE \"state\" = 'failed'");
+        if failed > 0 {
+            out.insert("deliveries".into(), json!(format!("{failed} events could not be delivered and wait to be retried or skipped")));
+        }
+        let rejected = count(self, "SELECT CAST(COUNT(*) AS TEXT) FROM \"_typerule_inbox\" WHERE \"state\" = 'rejected'");
+        if rejected > 0 {
+            out.insert("inbox".into(), json!(format!("{rejected} messages received were rejected and wait to be retried or skipped")));
+        }
+        let parked: Vec<J> = self
+            .conn
+            .query("SELECT CAST(\"value\" AS TEXT) FROM \"_typerule_meta\" WHERE \"key\" = 'sweep_parked'", &[])
+            .ok()
+            .and_then(|r| r.into_iter().next())
+            .and_then(|r| r[0].clone())
+            .and_then(|v| serde_json::from_str(&v).ok()) // fallback: none parked
+            .unwrap_or_default();
+        if !parked.is_empty() {
+            out.insert("sweep".into(), json!(format!("{} records cannot be moved by the clock (a wait or a rule fails on them)", parked.len())));
+        }
+        J::Object(out)
+    }
+
+    /// A session as `login` for the host's support (`staff`): an hour, never renewed, its name
+    /// `support:<staff>`; the writes made with it say `support:<staff>, as user <id>`.
+    fn support_session(&mut self, login: &str, staff: &str) -> Reply {
+        let checked = self.checked.clone();
+        let model = checked.model.as_ref().unwrap();
+        let Some((user, login, _)) = self.user_by(model, login) else {
+            return error(404, "no such user");
+        };
+        let name = format!("support:{staff}");
+        let until = now() + chrono::Duration::hours(1);
+        match self.side(move |c| auth::create(c, "session", user, &name, false, now(), Some(until))) {
+            Ok((secret, _)) => Reply {
+                status: 200,
+                body: json!({ "secret": secret, "user_id": user, "login": login, "expires_at": format!("{}Z", until.format("%Y-%m-%dT%H:%M:%S")) }),
+                session: None,
+            },
+            Err(e) => error(500, e),
+        }
+    }
+
+    /// The secret of a support session made a cookie: only a session named `support:…`, still
+    /// valid (any other secret is refused here: this is not a way to sign in).
+    fn adopt(&mut self, secret: &str) -> Reply {
+        match auth::authenticate(&mut self.conn, secret, now()) {
+            Ok(Some(p)) if p.kind == "session" && p.name.starts_with("support:") => {
+                let checked = self.checked.clone();
+                let model = checked.model.as_ref().unwrap();
+                let login = self.login_of(model, p.user_id);
+                Reply {
+                    status: 200,
+                    body: json!({ "user": login, "csrf": p.csrf, "support": p.name }),
+                    session: Some(secret.to_string()),
+                }
+            }
+            Ok(_) => error(403, "this link has expired: ask for a new one"),
+            Err(e) => error(500, e),
+        }
+    }
+
     fn code_verify(&mut self, id: &str, code: &str) -> Reply {
         let (id, code) = (id.to_string(), code.to_string());
         match self.side(move |c| auth::code_verify(c, &id, &code, now())) {
@@ -4082,7 +4242,7 @@ impl Engine {
         let files = match self.files() {
             Ok(f) => f,
             Err(e) => {
-                eprintln!("cold: {e}");
+                crate::ops!("error", "cold", "cold: {e}");
                 return;
             }
         };
@@ -4101,9 +4261,9 @@ impl Engine {
             &mut put,
             &mut |key: &str| files.blobs.delete(key).map_err(|e| e.to_string()),
         ) {
-            Ok(Some((v, n))) => eprintln!("cold: {n} closed records moved to the volume {v}"),
+            Ok(Some((v, n))) => crate::ops!("info", "cold", "cold: {n} closed records moved to the volume {v}"),
             Ok(None) => {}
-            Err(e) => eprintln!("cold: {e}"),
+            Err(e) => crate::ops!("error", "cold", "cold: {e}"),
         }
     }
 
@@ -4151,7 +4311,7 @@ impl Engine {
         let files = match self.files() {
             Ok(f) => f,
             Err(e) => {
-                eprintln!("archive: {e}");
+                crate::ops!("error", "archive", "archive: {e}");
                 return;
             }
         };
@@ -4170,12 +4330,14 @@ impl Engine {
             self.sequencer.as_ref(),
             &mut put,
         ) {
-            Ok(Some(c)) => eprintln!(
+            Ok(Some(c)) => crate::ops!(
+                "info",
+                "archive",
                 "archive: commit {}: {} values moved to {}",
                 c.tx, c.rows, c.archive
             ),
             Ok(None) => {}
-            Err(e) => eprintln!("archive: {e}"),
+            Err(e) => crate::ops!("error", "archive", "archive: {e}"),
         }
     }
 
@@ -4208,7 +4370,9 @@ impl Engine {
                     .map_err(|e| e.to_string())
             });
             if let Err(e) = written {
-                eprintln!(
+                crate::ops!(
+                    "warning",
+                    "inbox",
                     "integrations: the messages to archive were not archived, they stay: {e}"
                 );
                 inbox.retain(|k| !k.archive);
@@ -4217,10 +4381,12 @@ impl Engine {
         }
         match self.side(move |c| prune_messages(c, &inbox, &outbox)) {
             Ok((0, 0)) => {}
-            Ok((emptied, deleted)) => eprintln!(
+            Ok((emptied, deleted)) => crate::ops!(
+                "info",
+                "inbox",
                 "integrations: {emptied} messages emptied, {deleted} messages and events deleted (their term ended)"
             ),
-            Err(e) => eprintln!("integrations: the old messages were not pruned: {e}"),
+            Err(e) => crate::ops!("warning", "inbox", "integrations: the old messages were not pruned: {e}"),
         }
     }
 
@@ -4512,7 +4678,7 @@ impl Engine {
                 .and_then(|b| typerule_store::archive::read(c, &b));
             match read {
                 Ok(r) => rows.extend(r.into_iter().filter(|r| r.2 == id as i64)),
-                Err(e) => eprintln!("archives: {}: {e}", c.archive),
+                Err(e) => crate::ops!("error", "archive", "archives: {}: {e}", c.archive),
             }
         }
         rows.sort_by_key(|r| r.0);
@@ -4697,7 +4863,12 @@ impl Engine {
             i.sink = Some(self.sink_then(db, model));
             let created: RefCell<serde_json::Map<String, J>> = RefCell::new(serde_json::Map::new());
             let user = who.user_id;
-            let r = i.with_cause(format!("API request {key}"), |i| {
+            // the host's support writing as one of the users: said in the cause of every value
+            let cause = match who.name.strip_prefix("support:") {
+                Some(staff) => format!("support:{staff}, as user {user}: API request {key}"),
+                None => format!("API request {key}"),
+            };
+            let r = i.with_cause(cause, |i| {
                 i.transaction(|i| {
                     *created.borrow_mut() = typerule_api::apply_ops(i, model, ops)?;
                     let response =
@@ -4715,7 +4886,7 @@ impl Engine {
                         if let Err(e) =
                             self.side(move |c| typerule_store::files::uploads_used(c, &used))
                         {
-                            eprintln!("uploads: not marked used: {e}");
+                            crate::ops!("warning", "files", "uploads: not marked used: {e}");
                         }
                     }
                     Ok(reply(200, tx_answer(tx, J::Object(created.into_inner()))))
@@ -4856,7 +5027,7 @@ impl Engine {
             return Ok((latest, Vec::new()));
         }
         let rows = self.conn.query(
-            "SELECT CAST(\"tx\" AS TEXT), \"at\", CAST(\"user_id\" AS TEXT), \"cause\" FROM \"_typerule_commits\" WHERE \"tx\" > ?bigint AND \"tx\" <= ?bigint ORDER BY \"_typerule_commits\".\"tx\" LIMIT 100",
+            &format!("SELECT CAST(\"tx\" AS TEXT), \"at\", CAST(\"user_id\" AS TEXT), \"cause\" FROM \"_typerule_commits\" WHERE \"tx\" > ?bigint AND \"tx\" <= ?bigint ORDER BY \"_typerule_commits\".\"tx\" LIMIT {}", crate::REPLAY),
             &[Sql::Int(since as i64), Sql::Int(latest as i64)],
         )?;
         let mut out = Vec::new();

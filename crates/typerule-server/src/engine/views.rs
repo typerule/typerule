@@ -2032,7 +2032,7 @@ impl Engine {
         let list = match store::unchecked(&mut self.conn, &key) {
             Ok(l) => l,
             Err(e) => {
-                eprintln!("views: {e}");
+                crate::ops!("warning", "views", "views: {e}");
                 return 0;
             }
         };
@@ -2077,11 +2077,11 @@ impl Engine {
             match self.side(move |c| store::update_view(c, id, None, &change, &at, None, &action)) {
                 Ok(Ok(n)) if n != v.version => changed += 1,
                 Ok(_) => {}
-                Err(e) => eprintln!("views: view {}: {e}", v.id),
+                Err(e) => crate::ops!("warning", "views", "views: view {}: {e}", v.id),
             }
         }
         if changed > 0 {
-            eprintln!("views: {changed} saved view(s) updated for the new model");
+            crate::ops!("info", "views", "views: {changed} saved view(s) updated for the new model");
         }
         changed
     }

@@ -1394,8 +1394,10 @@ impl<'p> Resolver<'p> {
                 .parent()
                 .and_then(|g| ast::child(&g, PATH))
                 .map(|p| ast::path_text(&p));
+            // (a migration's old type, `old.Money<EUR>`: its arguments are units as in `Money<EUR>`)
             if generic
                 .as_deref()
+                .map(|g| g.strip_prefix("old.").unwrap_or(g))
                 .is_some_and(|g| UNIT_GENERICS.contains(&g))
             {
                 return; // unit or currency: checked by the type checker (phase 3)

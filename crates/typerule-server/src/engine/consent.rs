@@ -116,7 +116,7 @@ impl Engine {
             row.error = error;
             match self.side(move |c| typerule_store::grants::put(c, &row)) {
                 Ok(()) => oauth::saved(&self.url, &connection, version),
-                Err(e) => eprintln!("oauth: the tokens of `{connection}` were not written: {e}"),
+                Err(e) => crate::ops!("error", "connection", "oauth: the tokens of `{connection}` were not written: {e}"),
             }
         }
     }

@@ -33,6 +33,10 @@ use typerule_sema::manifest::{ConnectionKind, FileProtocol};
 const STEADY_S: i64 = 60;
 /// How long between the two looks at a file modified recently.
 const SECOND_LOOK: Duration = Duration::from_secs(2);
+/// The largest file a pull takes (a larger one is left there, and said), and about the most
+/// bytes one pull reads (the rest come at the next one): files are read whole, in memory.
+const MAX_FILE: u64 = 64 << 20;
+const MAX_PULL: u64 = 128 << 20;
 
 pub async fn fetch(c: &Resolved, ask: &Ask, public_only: bool) -> Result<Fetched, Failed> {
     let Ask::Files {
@@ -49,13 +53,25 @@ pub async fn fetch(c: &Resolved, ask: &Ask, public_only: bool) -> Result<Fetched
     };
     let mut remote = Remote::open(c, public_only).await?;
     let result = async {
+        // one file that cannot be moved (a folder the supplier left read-only, a lock) never
+        // stops the others: it stays unsettled, tried again at the next pull, and is said
         let mut settled = Vec::new();
+        let mut problems = Vec::new();
         for s in settle {
-            remote.settle(s).await?;
-            settled.push(s.name.clone());
+            match remote.settle(s).await {
+                Ok(()) => settled.push(s.name.clone()),
+                Err(Failed::Never(e)) | Err(Failed::Again(e)) => problems.push(e),
+                Err(e) => return Err(e),
+            }
         }
-        let items = remote.take(&dir, &glob, *limit as usize).await?;
-        Ok(Fetched { items, settled })
+        let items = remote
+            .take(&dir, &glob, *limit as usize, &mut problems)
+            .await?;
+        Ok(Fetched {
+            items,
+            settled,
+            problems,
+        })
     }
     .await;
     remote.close().await;
@@ -744,7 +760,13 @@ impl Remote {
 
     /// The files of `dir` matching `glob`, oldest first, at most `limit`, read whole; those
     /// still being written left for the next pull.
-    async fn take(&mut self, dir: &str, glob: &str, limit: usize) -> Result<Vec<Item>, Failed> {
+    async fn take(
+        &mut self,
+        dir: &str,
+        glob: &str,
+        limit: usize,
+        problems: &mut Vec<String>,
+    ) -> Result<Vec<Item>, Failed> {
         let mut files: Vec<Entry> = self
             .list(dir)
             .await?
@@ -764,18 +786,38 @@ impl Remote {
             files.retain(|e| !young(e) || again.contains(e));
         }
         let mut items = Vec::with_capacity(files.len());
+        let mut bytes = 0u64;
         for e in files {
             let name = if dir.is_empty() {
                 e.name.clone()
             } else {
                 format!("{dir}/{}", e.name)
             };
-            let body = self.read(&name).await?;
-            items.push(Item {
-                name,
-                body,
-                cursor: None,
-            });
+            if e.size > MAX_FILE {
+                problems.push(format!(
+                    "{name} is {} MB, more than the {} MB a pull takes: left there",
+                    e.size >> 20,
+                    MAX_FILE >> 20
+                ));
+                continue;
+            }
+            if bytes + e.size > MAX_PULL && !items.is_empty() {
+                // the rest at the next pull
+                break;
+            }
+            // one file that cannot be read never stops the others: said, tried again next time
+            match self.read(&name).await {
+                Ok(body) => {
+                    bytes += body.len() as u64;
+                    items.push(Item {
+                        name,
+                        body,
+                        cursor: None,
+                    });
+                }
+                Err(Failed::Never(e)) | Err(Failed::Again(e)) => problems.push(e),
+                Err(e) => return Err(e),
+            }
         }
         Ok(items)
     }

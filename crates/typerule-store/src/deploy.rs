@@ -64,7 +64,14 @@ pub struct Catalog {
     pub traits: BTreeMap<String, Vec<String>>,
     /// entity → every stored field it ever had (a field added again may have a history)
     pub ever: BTreeMap<String, BTreeSet<String>>,
+    /// `Entity.field` of every stored field → what its values are (`ty_sig`: the type with its
+    /// currency, unit, variants): a change needs a `convert` of the existing values. Empty in a
+    /// catalog written before (nothing to compare with: checked from the next deploy on)
+    #[serde(default)]
+    pub types: BTreeMap<String, String>,
 }
+
+pub(crate) use crate::deploy_types::{ty_sig, type_changes};
 
 fn sha(s: &str) -> String {
     Sha256::digest(s.as_bytes())
@@ -327,6 +334,11 @@ impl Catalog {
                     .map(|f| f.name.clone())
                     .collect();
                 c.ever.insert(e.name.clone(), fields);
+                for f in m.all_fields(e).iter().filter(|f| f.formula.is_none()) {
+                    if let Some(t) = &f.ty {
+                        c.types.insert(format!("{}.{}", e.name, f.name), ty_sig(m, t));
+                    }
+                }
             }
         }
         for (ent, field) in materialized_formulas(schema) {
@@ -375,6 +387,10 @@ impl Catalog {
 // ---- the plan ---------------------------------------------------------------------------------
 
 /// `rename E.old -> E.new` of the pending migrations, per concrete entity, in order.
+pub(crate) fn pending_renames_pub(m: &Model, pending: &[&Block]) -> Vec<(String, String, String)> {
+    pending_renames(m, pending)
+}
+
 fn pending_renames(m: &Model, pending: &[&Block]) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     for b in pending {
@@ -2667,8 +2683,15 @@ pub(crate) fn deploy(
         .iter()
         .filter(|m| !applied.contains(&format!("migration:{}", m.name)))
         .collect();
+    // nothing to do only when the rules and the formulas are the same too: a changed formula
+    // must be computed again for every record, a new rule checked on them
+    // (`typerule db migrate` as a deploy)
+    let schema = db.schema.clone();
     if status.schema_current && pending.is_empty() && !always {
-        return Ok(Ok(Done::Nothing));
+        let now = Catalog::of(model, &schema, Some(&old));
+        if now.rules == old.rules && now.formulas == old.formulas {
+            return Ok(Ok(Done::Nothing));
+        }
     }
     let (added, removed) = db.plan()?;
     let mut out = MigrateReport {
@@ -2681,8 +2704,14 @@ pub(crate) fn deploy(
     };
     let renames = pending_renames(model, &pending);
     let (col_renames, renamed_tables) = rename_catalog(&mut old, &renames);
-    let schema = db.schema.clone();
     let new = Catalog::of(model, &schema, Some(&old));
+    let refused = type_changes(&old, &new, &pending, &renames);
+    if !refused.is_empty() {
+        return Err(format!(
+            "the existing data does not fit the new model:\n  {}",
+            refused.join("\n  ")
+        ));
+    }
     let mut plan = match make_plan(model, &schema, &old, &new) {
         Ok(p) => p,
         Err(f) => return Ok(Err(f)),

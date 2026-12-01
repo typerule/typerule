@@ -169,7 +169,7 @@ the record, the fields, the reason and who (`["e", …]` in the commit's hash).
 | the log of the server (its segments and snapshots) | a snapshot follows at once, and the segments before it are dropped |
 | a copy of an earlier moment rebuilt from the log | the erasures that came after are applied to it |
 | the archives of the history | the values taken out, within the hour |
-| the files of `File` fields | removed from the store once no value names them, within the hour |
+| the files of `File` fields | removed from the store 30 days after no value names them any more: not the history in use, nor a cold record, an archive of the history, the trash or the outbox |
 | backups made outside TypeRule | they keep what they copied until they are themselves deleted: keep them for a bounded time (30 days is common), and a backup restored gets the erasures again from the log |
 
 ## Exporting a person's data

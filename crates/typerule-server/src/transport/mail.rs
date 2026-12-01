@@ -419,7 +419,11 @@ impl Job<'_> {
         uids.truncate(self.limit.max(1));
         let mut items = Vec::new();
         if uids.is_empty() {
-            return Ok(Fetched { items, settled });
+            return Ok(Fetched {
+                items,
+                settled,
+                problems: Vec::new(),
+            });
         }
         let sizes: BTreeMap<u32, u32> = {
             let st = s
@@ -467,7 +471,11 @@ impl Job<'_> {
                 cursor: Some(format!("{validity:010}:{uid:010}")),
             });
         }
-        Ok(Fetched { items, settled })
+        Ok(Fetched {
+            items,
+            settled,
+            problems: Vec::new(),
+        })
     }
 }
 

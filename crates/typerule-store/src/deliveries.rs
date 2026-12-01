@@ -1153,8 +1153,37 @@ pub fn pull_state(
         .unwrap_or((None, None)))
 }
 
+/// How each pull stands, for the page "Integrations": when it last pulled, when it last worked,
+/// when it pulls next, and the error of the last pull when it failed. By inbound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullStatus {
+    pub inbound: String,
+    pub pulled_at: Option<String>,
+    pub ok_at: Option<String>,
+    pub next_at: Option<String>,
+    pub error: Option<String>,
+}
+
+pub fn pulls(conn: &mut Conn) -> Result<Vec<PullStatus>, String> {
+    Ok(conn
+        .query(
+            "SELECT \"inbound\", \"pulled_at\", \"ok_at\", \"next_at\", \"error\" FROM \"_typerule_cursors\" ORDER BY \"inbound\"",
+            &[],
+        )?
+        .into_iter()
+        .map(|r| PullStatus {
+            inbound: r[0].clone().unwrap_or_default(), // fallback: the primary key is never NULL
+            pulled_at: r[1].clone(),
+            ok_at: r[2].clone(),
+            next_at: r[3].clone(),
+            error: r[4].clone(),
+        })
+        .collect())
+}
+
 /// A pull done at `now`: the next at `next_at`, its new cursor (kept as it was when `None`),
-/// the error if it failed. Written with the messages it brought, in one batch.
+/// the error if it failed (or what failed while the rest came: `worked`). Written with the
+/// messages it brought, in one batch.
 pub fn pulled(
     conn: &mut Conn,
     inbound: &str,
@@ -1163,16 +1192,34 @@ pub fn pulled(
     cursor: Option<&str>,
     error: Option<&str>,
 ) -> Result<(), String> {
+    pulled_with(conn, inbound, now, next_at, cursor, error, error.is_none())
+}
+
+/// `pulled`, saying whether it worked even with an error (some files could not be taken).
+pub fn pulled_with(
+    conn: &mut Conn,
+    inbound: &str,
+    now: &str,
+    next_at: &str,
+    cursor: Option<&str>,
+    error: Option<&str>,
+    worked: bool,
+) -> Result<(), String> {
     let (old, _) = pull_state(conn, inbound)?;
     let cursor = cursor.map(|c| c.to_string()).or(old);
     conn.exec(
-        "INSERT INTO \"_typerule_cursors\" (\"inbound\", \"cursor\", \"pulled_at\", \"next_at\", \"error\") VALUES (?text, ?text, ?text, ?text, ?text) ON CONFLICT (\"inbound\") DO UPDATE SET \"cursor\" = excluded.\"cursor\", \"pulled_at\" = excluded.\"pulled_at\", \"next_at\" = excluded.\"next_at\", \"error\" = excluded.\"error\"",
+        "INSERT INTO \"_typerule_cursors\" (\"inbound\", \"cursor\", \"pulled_at\", \"next_at\", \"error\", \"ok_at\") VALUES (?text, ?text, ?text, ?text, ?text, ?text) ON CONFLICT (\"inbound\") DO UPDATE SET \"cursor\" = excluded.\"cursor\", \"pulled_at\" = excluded.\"pulled_at\", \"next_at\" = excluded.\"next_at\", \"error\" = excluded.\"error\", \"ok_at\" = COALESCE(excluded.\"ok_at\", \"_typerule_cursors\".\"ok_at\")",
         &[
             Sql::Text(inbound.to_string()),
             cursor.map(Sql::Text).unwrap_or(Sql::Null),
             Sql::Text(now.to_string()),
             Sql::Text(next_at.to_string()),
             error.map(|e| Sql::Text(e.to_string())).unwrap_or(Sql::Null),
+            if worked {
+                Sql::Text(now.to_string())
+            } else {
+                Sql::Null
+            },
         ],
     )?;
     if let Some(e) = error {

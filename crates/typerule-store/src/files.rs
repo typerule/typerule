@@ -172,6 +172,162 @@ pub fn remove_uploads(conn: &mut Conn, ids: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// How long a file no value names any more is kept before its bytes go: a reference this
+/// module does not know of yet, or a mistake, still finds it (a backup of the database is
+/// kept as long).
+pub const UNUSED_GRACE_DAYS: i64 = 30;
+
+/// Every `sha256:<hex>` in a text (a value, a record in the trash, the fields of an event).
+pub fn hashes_in(text: &str, out: &mut std::collections::HashSet<String>) {
+    let mut rest = text;
+    while let Some(i) = rest.find("sha256:") {
+        let after = &rest[i + 7..];
+        let n = after.bytes().take_while(|b| b.is_ascii_hexdigit()).count();
+        if n == 64 {
+            out.insert(after[..64].to_ascii_lowercase());
+        }
+        rest = &after[n.min(after.len())..];
+    }
+}
+
+/// The files some value still names, wherever it is kept: the history in use and that of the
+/// cold records (their volumes, attached), the values moved to the archives of the history
+/// (`_typerule_file_pins`, unless erased since), the records in the trash, the events of the
+/// outbox. An error (a volume not on this machine) is an error: nothing may be removed then.
+pub fn referenced(conn: &mut Conn) -> Result<std::collections::HashSet<String>, String> {
+    crate::cold::shadow(conn)?;
+    let r = referenced_shadowed(conn);
+    let _ = crate::cold::unshadow(conn); // fallback: the views are temporary, the connection is dropped after
+    r
+}
+
+fn referenced_shadowed(conn: &mut Conn) -> Result<std::collections::HashSet<String>, String> {
+    let mut out = std::collections::HashSet::new();
+    for sql in [
+        "SELECT \"value\" FROM \"_typerule_history\" WHERE \"value\" LIKE '%sha256:%'",
+        "SELECT \"data\" FROM \"_typerule_trash\" WHERE \"data\" LIKE '%sha256:%'",
+        "SELECT \"fields\" FROM \"_typerule_outbox\" WHERE \"fields\" LIKE '%sha256:%'",
+    ] {
+        for r in conn.query(sql, &[])? {
+            if let Some(v) = &r[0] {
+                hashes_in(v, &mut out);
+            }
+        }
+    }
+    let pins = conn.query(
+        "SELECT CAST(\"tx\" AS TEXT), CAST(\"record_id\" AS TEXT), \"field\", \"entity\", \"value\" FROM \"_typerule_file_pins\"",
+        &[],
+    )?;
+    if pins.is_empty() {
+        return Ok(out);
+    }
+    // the erasures after a value went to an archive take it from there too (archive::redact)
+    let erasures = conn.query(
+        "SELECT CAST(\"tx\" AS TEXT), CAST(\"record_id\" AS TEXT), \"entity\", \"fields\", CAST(\"whole\" AS TEXT) FROM \"_typerule_erasures\"",
+        &[],
+    )?;
+    // tx and record ids are integers of the database
+    let num = |s: &Option<String>| {
+        s.as_deref()
+            .and_then(|v| v.parse::<i64>().ok()) // fallback: an integer column always parses
+            .unwrap_or(0)
+    };
+    for p in pins {
+        let (tx, rec, field, ent) = (num(&p[0]), num(&p[1]), p[2].clone(), p[3].clone());
+        let erased = erasures.iter().any(|e| {
+            if num(&e[0]) <= tx {
+                return false;
+            }
+            let id = num(&e[1]);
+            let whole = matches!(e[4].as_deref(), Some("1" | "true" | "t"));
+            let fields: Vec<String> =
+                serde_json::from_str(e[3].as_deref().unwrap_or("[]")).unwrap_or_default(); // fallback: an erasure whose fields do not read erases none here: the file is kept (the safe side)
+            (id == 0 && e[2] == ent)
+                || (id == rec && (whole || field.as_ref().is_some_and(|f| fields.contains(f))))
+        });
+        if !erased {
+            if let Some(v) = &p[4] {
+                hashes_in(v, &mut out);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What a pass of the pruning of files does: the files found unused now (their grace starts),
+/// those named again (their grace ends), those unused for longer than the grace (their bytes
+/// go, then `forget`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Prune {
+    pub mark: Vec<String>,
+    pub unmark: Vec<String>,
+    pub remove: Vec<String>,
+}
+
+/// The pass of the pruning as of `now`: files kept less than an hour ago are left alone (their
+/// record may not be committed yet).
+pub fn plan_prune(conn: &mut Conn, now: chrono::NaiveDateTime) -> Result<Prune, String> {
+    let stamp = |t: chrono::NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
+    let named = referenced(conn)?;
+    let files = conn.query(
+        "SELECT \"hash\" FROM \"_typerule_files\" WHERE \"created_at\" < ?text",
+        &[Sql::Text(stamp(now - chrono::Duration::hours(1)))],
+    )?;
+    let unused: std::collections::HashMap<String, String> = conn
+        .query(
+            "SELECT \"hash\", \"since\" FROM \"_typerule_files_unused\"",
+            &[],
+        )?
+        .into_iter()
+        .filter_map(|r| Some((r[0].clone()?, r[1].clone().unwrap_or_default()))) // fallback: `since` is NOT NULL; empty would only make the grace end at once
+        .collect();
+    let until = stamp(now - chrono::Duration::days(UNUSED_GRACE_DAYS));
+    let mut p = Prune::default();
+    for r in files {
+        let Some(h) = r[0].clone() else { continue };
+        let is_named = named.contains(&h.to_ascii_lowercase());
+        match (is_named, unused.get(&h)) {
+            (true, Some(_)) => p.unmark.push(h),
+            (true, None) => {}
+            (false, None) => p.mark.push(h),
+            (false, Some(since)) if since.as_str() < until.as_str() => p.remove.push(h),
+            (false, Some(_)) => {}
+        }
+    }
+    Ok(p)
+}
+
+/// The marks of a pass written (`now`: when the grace of those found unused starts).
+pub fn mark_unused(conn: &mut Conn, p: &Prune, now: chrono::NaiveDateTime) -> Result<(), String> {
+    let at = now.format("%Y-%m-%dT%H:%M:%S").to_string();
+    for h in &p.mark {
+        conn.exec(
+            "INSERT INTO \"_typerule_files_unused\" (\"hash\", \"since\") VALUES (?text, ?text) ON CONFLICT DO NOTHING",
+            &[Sql::Text(h.clone()), Sql::Text(at.clone())],
+        )?;
+    }
+    for h in &p.unmark {
+        conn.exec(
+            "DELETE FROM \"_typerule_files_unused\" WHERE \"hash\" = ?text",
+            &[Sql::Text(h.clone())],
+        )?;
+    }
+    Ok(())
+}
+
+/// Files whose bytes are gone: out of `_typerule_files` and of the marks.
+pub fn forget(conn: &mut Conn, hashes: &[String]) -> Result<(), String> {
+    for h in hashes {
+        for t in ["_typerule_files", "_typerule_files_unused"] {
+            conn.exec(
+                &format!("DELETE FROM \"{t}\" WHERE \"hash\" = ?text"),
+                &[Sql::Text(h.clone())],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(all(test, feature = "private-tests"))]
 #[rustfmt::skip]
 #[path = "../../../../core-tests/crates/typerule-store/src/files.tests.rs"]

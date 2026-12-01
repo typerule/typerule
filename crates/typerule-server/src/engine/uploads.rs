@@ -569,14 +569,14 @@ impl Engine {
             Ok(o) if !o.is_empty() => o,
             Ok(_) => return,
             Err(e) => {
-                eprintln!("uploads: the old ones were not read: {e}");
+                crate::ops!("warning", "files", "uploads: the old ones were not read: {e}");
                 return;
             }
         };
         let files = match self.files() {
             Ok(f) => f,
             Err(e) => {
-                eprintln!("uploads: {e}");
+                crate::ops!("warning", "files", "uploads: {e}");
                 return;
             }
         };
@@ -584,67 +584,51 @@ impl Engine {
         for u in old {
             match files.blobs.delete(&typerule_blobs::upload_key(&u.id)) {
                 Ok(()) => gone.push(u.id),
-                Err(e) => eprintln!("uploads: upload:{} not removed: {e}", u.id),
+                Err(e) => crate::ops!("warning", "files", "uploads: upload:{} not removed: {e}", u.id),
             }
         }
         if let Err(e) = self.side(move |c| kept::remove_uploads(c, &gone)) {
-            eprintln!("uploads: the old ones were not removed: {e}");
+            crate::ops!("warning", "files", "uploads: the old ones were not removed: {e}");
         }
     }
 
-    /// The files no value names any more (their values erased, or replaced and taken out of
-    /// the history): removed from the store and from `_typerule_files`. A file kept less than an
-    /// hour ago is left alone (its record may not be committed yet).
+    /// The files no value names any more, anywhere it is kept (`kept::referenced`: the history in
+    /// use, the cold records, the archives, the trash, the outbox): marked unused, and removed
+    /// from the store and from `_typerule_files` once unused for `kept::UNUSED_GRACE_DAYS`. When
+    /// the references cannot all be read (a volume not here), nothing is removed.
     pub(super) fn prune_files(&mut self) {
-        let before = stamp(now() - chrono::Duration::hours(1));
-        let rows = match self.conn.query(
-            "SELECT \"hash\" FROM \"_typerule_files\" WHERE \"created_at\" < ?text",
-            &[typerule_store::conn::Sql::Text(before)],
-        ) {
-            Ok(r) => r,
+        let t = now();
+        let plan = match typerule_store::Conn::open(&self.url)
+            .and_then(|mut c| kept::plan_prune(&mut c, t))
+        {
+            Ok(p) => p,
             Err(e) => {
-                eprintln!("files: not read: {e}");
+                crate::ops!("warning", "files", "files: not pruned, the references were not all read: {e}");
                 return;
             }
         };
-        let mut unused = Vec::new();
-        for r in rows {
-            let Some(h) = r[0].clone() else { continue };
-            let named = self.conn.query(
-                "SELECT 1 FROM \"_typerule_history\" WHERE \"value\" LIKE ?text LIMIT 1",
-                &[typerule_store::conn::Sql::Text(format!("%sha256:{h}%"))],
-            );
-            if matches!(named, Ok(ref v) if v.is_empty()) {
-                unused.push(h);
-            }
-        }
-        if unused.is_empty() {
+        if plan == kept::Prune::default() {
             return;
         }
-        let files = match self.files() {
-            Ok(f) => f,
-            Err(e) => {
-                eprintln!("files: {e}");
-                return;
-            }
-        };
         let mut gone = Vec::new();
-        for h in unused {
-            match files.blobs.delete(&typerule_blobs::file_key(&h)) {
-                Ok(()) => gone.push(h),
-                Err(e) => eprintln!("files: sha256:{h} not removed: {e}"),
+        if !plan.remove.is_empty() {
+            match self.files() {
+                Ok(files) => {
+                    for h in &plan.remove {
+                        match files.blobs.delete(&typerule_blobs::file_key(h)) {
+                            Ok(()) => gone.push(h.clone()),
+                            Err(e) => crate::ops!("warning", "files", "files: sha256:{h} not removed: {e}"),
+                        }
+                    }
+                }
+                Err(e) => crate::ops!("warning", "files", "files: {e}"),
             }
         }
         if let Err(e) = self.side(move |c| {
-            for h in &gone {
-                c.exec(
-                    "DELETE FROM \"_typerule_files\" WHERE \"hash\" = ?text",
-                    &[typerule_store::conn::Sql::Text(h.clone())],
-                )?;
-            }
-            Ok(())
+            kept::mark_unused(c, &plan, t)?;
+            kept::forget(c, &gone)
         }) {
-            eprintln!("files: not removed from the table: {e}");
+            crate::ops!("warning", "files", "files: the marks were not written: {e}");
         }
     }
 }

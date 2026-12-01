@@ -53,13 +53,20 @@ const SYSTEM_DDL: &[&str] = &[
     "CREATE TABLE \"_typerule_inbox\" (\"id\" BIGINT PRIMARY KEY, \"inbound\" TEXT NOT NULL, \"connection\" TEXT NOT NULL, \"key\" TEXT NOT NULL, \"hash\" TEXT NOT NULL, \"body\" TEXT NOT NULL, \"received_at\" TEXT NOT NULL, \"state\" TEXT NOT NULL, \"attempts\" BIGINT NOT NULL DEFAULT 0, \"error\" TEXT, \"done_at\" TEXT, \"tx\" BIGINT, \"response\" TEXT, \"next_at\" TEXT, \"lane\" TEXT, \"latest\" TEXT, \"version\" TEXT, \"origin\" TEXT, \"encoding\" TEXT, \"settled_at\" TEXT, \"report\" TEXT)",
     // where each `inbound … pull` is: its cursor, when it pulled and when it pulls next
     "CREATE TABLE \"_typerule_agents\" (\"name\" TEXT PRIMARY KEY, \"code_hash\" TEXT, \"code_expires\" TEXT, \"key_hash\" TEXT, \"created_at\" TEXT NOT NULL, \"created_by\" TEXT, \"registered_at\" TEXT, \"revoked_at\" TEXT, \"version\" TEXT, \"seen_at\" TEXT)",
-    "CREATE TABLE \"_typerule_cursors\" (\"inbound\" TEXT PRIMARY KEY, \"cursor\" TEXT, \"pulled_at\" TEXT, \"next_at\" TEXT, \"error\" TEXT)",
+    // (`ok_at`: the last pull that worked, shown with the error of the last one when it failed)
+    "CREATE TABLE \"_typerule_cursors\" (\"inbound\" TEXT PRIMARY KEY, \"cursor\" TEXT, \"pulled_at\" TEXT, \"next_at\" TEXT, \"error\" TEXT, \"ok_at\" TEXT)",
     // the tokens of OAuth2 with a user's consent, one row per connection (crate::grants):
     // sealed by the server, with what may be shown of them
     "CREATE TABLE \"_typerule_oauth\" (\"connection\" TEXT PRIMARY KEY, \"sealed\" TEXT, \"scope\" TEXT, \"expires_at\" TEXT, \"connected_at\" TEXT, \"connected_by\" TEXT, \"refreshed_at\" TEXT, \"error\" TEXT)",
     // the files of `File` fields (uploaded, or rendered by `attach`), by their SHA-256
     // (crate::files): what they are, never their bytes (those are in the store of files)
     "CREATE TABLE \"_typerule_files\" (\"hash\" TEXT PRIMARY KEY, \"name\" TEXT NOT NULL, \"type\" TEXT NOT NULL, \"size\" BIGINT NOT NULL, \"created_at\" TEXT NOT NULL)",
+    // the files no value names any more, since when: their bytes go after a grace
+    // (crate::files::UNUSED_GRACE_DAYS)
+    "CREATE TABLE \"_typerule_files_unused\" (\"hash\" TEXT PRIMARY KEY, \"since\" TEXT NOT NULL)",
+    // the values naming files moved by a checkpoint to an archive of the history: what keeps
+    // their files (crate::files::referenced) until they are erased
+    "CREATE TABLE \"_typerule_file_pins\" (\"seq\" BIGINT PRIMARY KEY, \"tx\" BIGINT NOT NULL, \"record_id\" BIGINT NOT NULL, \"field\" TEXT NOT NULL, \"entity\" TEXT NOT NULL, \"value\" TEXT NOT NULL)",
     // the uploads given a signed URL (crate::files): for whom, for which field, until when;
     // `hash` once the server has read and checked the bytes, `used` once a commit names it
     "CREATE TABLE \"_typerule_uploads\" (\"id\" TEXT PRIMARY KEY, \"entity\" TEXT NOT NULL, \"field\" TEXT NOT NULL, \"user_id\" BIGINT NOT NULL, \"name\" TEXT NOT NULL, \"size\" BIGINT NOT NULL, \"created_at\" TEXT NOT NULL, \"expires_at\" TEXT NOT NULL, \"used\" BOOLEAN NOT NULL, \"hash\" TEXT)",
@@ -171,7 +178,9 @@ pub const SYSTEM_INDEXES: &[(&str, &str, &[&str])] = &[
 /// 16: `_typerule_trash`, the records of `deletable, trash …` deleted and not yet for good.
 /// 17: `_typerule_cold`, `_typerule_volumes`: the records gone cold (crate::cold).
 /// 18: `_typerule_comments`, `_typerule_notices`, `_typerule_user_settings` (crate::comments).
-const SYSTEM_VERSION: &str = "18";
+/// 19: `_typerule_files_unused` and `_typerule_file_pins`: the files of archived or cold values
+/// are not pruned, an unused one goes after a grace (crate::files); `_typerule_cursors.ok_at`.
+const SYSTEM_VERSION: &str = "19";
 
 /// The system tables as created on a dialect (SQLite: a `BIGINT PRIMARY KEY` is the table's
 /// rowid, `INTEGER PRIMARY KEY`: one B-tree instead of two).
@@ -689,6 +698,19 @@ impl Database {
         {
             self.conn
                 .batch("ALTER TABLE \"_typerule_outbox\" ADD COLUMN \"lease_until\" TEXT")?;
+        }
+        // the last pull of an inbound that worked (crate::deliveries::pulls)
+        if self.conn.table_exists("_typerule_cursors")?
+            && self
+                .conn
+                .query(
+                    "SELECT t.\"ok_at\" FROM \"_typerule_cursors\" t WHERE 1 = 0",
+                    &[],
+                )
+                .is_err()
+        {
+            self.conn
+                .batch("ALTER TABLE \"_typerule_cursors\" ADD COLUMN \"ok_at\" TEXT")?;
         }
         for s in system_ddl(self.dialect()) {
             let name = s.split('"').nth(1).unwrap_or("").to_string();
@@ -2017,9 +2039,17 @@ impl Database {
             ));
         }
         if let Some(k) = &c.after.checkpoint {
-            // the rows moved to the archive leave the history; the checkpoint names them
+            // the rows moved to the archive leave the history; the checkpoint names them. Those
+            // naming a file keep it (crate::files::referenced)
             for chunk in k.seqs.chunks(500) {
                 let list: Vec<String> = chunk.iter().map(|s| s.to_string()).collect();
+                self.wexec(
+                    format!(
+                        "INSERT INTO \"_typerule_file_pins\" (\"seq\", \"tx\", \"record_id\", \"field\", \"entity\", \"value\") SELECT h.\"seq\", h.\"tx\", h.\"record_id\", h.\"field\", COALESCE(r.\"entity\", x.\"entity\", ''), h.\"value\" FROM \"_typerule_history\" h LEFT JOIN \"_typerule_records\" r ON r.\"id\" = h.\"record_id\" LEFT JOIN \"_typerule_erased\" x ON x.\"id\" = h.\"record_id\" WHERE h.\"seq\" IN ({}) AND h.\"value\" LIKE '%sha256:%' ON CONFLICT DO NOTHING",
+                        list.join(", ")
+                    ),
+                    Vec::new(),
+                )?;
                 self.wexec(
                     format!(
                         "DELETE FROM \"_typerule_history\" WHERE \"seq\" IN ({})",

@@ -8,10 +8,53 @@
 //! by `location = "agent:<name>"` with its own, in the network of the other system. The agent
 //! runs these same functions (`typerule agent`).
 
+#[cfg(feature = "databases")]
 pub mod db;
+#[cfg(feature = "files")]
 pub mod files;
+#[cfg(feature = "imap")]
 pub mod mail;
 pub mod printer;
+
+/// A protocol this build was made without (`cargo build --no-default-features`): its
+/// connections say so instead of trying.
+#[allow(unused_macros)]
+macro_rules! without {
+    ($module:ident, $feature:literal, $what:literal) => {
+        pub mod $module {
+            use super::*;
+            fn missing() -> Failed {
+                Failed::Waiting(format!(
+                    "this build of TypeRule has no {}: it is built with the feature `{}`",
+                    $what, $feature
+                ))
+            }
+            #[allow(dead_code)]
+            pub async fn fetch(_: &Resolved, _: &Ask, _: bool) -> Result<Fetched, Failed> {
+                Err(missing())
+            }
+            #[allow(dead_code)]
+            pub async fn fetch_with(
+                _: &Resolved,
+                _: &Ask,
+                _: bool,
+                _: Option<&crate::oauth::Use>,
+            ) -> Result<Fetched, Failed> {
+                Err(missing())
+            }
+            #[allow(dead_code)]
+            pub async fn put(_: &Resolved, _: &Put, _: bool) -> Result<(), Failed> {
+                Err(missing())
+            }
+        }
+    };
+}
+#[cfg(not(feature = "databases"))]
+without!(db, "databases", "connection to other databases");
+#[cfg(not(feature = "files"))]
+without!(files, "files", "SFTP or FTP");
+#[cfg(not(feature = "imap"))]
+without!(mail, "imap", "IMAP or PEC");
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -150,6 +193,10 @@ pub struct Item {
 pub struct Fetched {
     pub items: Vec<Item>,
     pub settled: Vec<String>,
+    /// what went wrong with some of them, while the others came (a file that cannot be read
+    /// or moved, one too large): shown as the pull's error, the pull goes on
+    #[serde(default)]
+    pub problems: Vec<String>,
 }
 
 /// What an outbound puts on a connection.
@@ -305,7 +352,10 @@ async fn fetch(
         }
         (ConnectionKind::Database { .. }, Ask::Rows { .. }) => db::fetch(c, ask, public_only).await,
         (ConnectionKind::Mail { .. }, Ask::Mail { .. }) => {
-            mail::fetch(c, ask, public_only, consent).await
+            #[cfg(feature = "imap")]
+            return mail::fetch(c, ask, public_only, consent).await;
+            #[cfg(not(feature = "imap"))]
+            return mail::fetch_with(c, ask, public_only, consent).await;
         }
         _ => Err(Failed::Never(format!(
             "`{}` ({}) is not pulled that way",

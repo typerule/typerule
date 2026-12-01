@@ -389,6 +389,117 @@ pub struct MigrateReport {
     pub indexes_dropped: Vec<String>,
     /// indexes that could not be built after the commit (PostgreSQL: retried by the next deploy)
     pub index_errors: Vec<String>,
+    /// what deploying the previous code would not undo by itself (a `convert`: the old values
+    /// are not kept as they were): said before, so that nobody counts on a rollback
+    pub irreversible: Vec<String>,
+    /// the renames given back because the code deployed is one from before them (a rollback)
+    pub reversed: Vec<String>,
+}
+
+/// A field renamed by a migration and named again as it was by the code deployed (an older
+/// deploy, a rollback; or the newer code again after one): the rename given back, as a
+/// migration of its own, so that its values are read under the name the code has (the history
+/// keeps every rename, in order).
+fn reverse_renames(url: &str, model: &Model, report: &Report) -> Result<Option<(Model, Vec<String>)>, String> {
+    let mut db = Database::open(url, model, report)?;
+    if !db.conn.table_exists("_typerule_renames")? {
+        return Ok(None);
+    }
+    let Some(cat) = crate::deploy::Catalog::read(&mut db)? else {
+        return Ok(None);
+    };
+    let stored = |ent: &str, f: &str| -> bool {
+        cat.tables.iter().any(|t| {
+            matches!(&t.source, crate::schema::Source::Entity(e) if e == ent)
+                && t.fields.iter().any(|x| x.field == f && !x.formula)
+        })
+    };
+    let in_model = |ent: &str, f: &str| -> bool {
+        model
+            .entity(ent)
+            .is_some_and(|e| model.all_fields(e).iter().any(|x| x.name == f && x.formula.is_none()))
+    };
+    let mut steps = Vec::new();
+    let mut said = Vec::new();
+    let all = crate::source::load_renames(&mut db.conn)?;
+    // (named after how many renames came before: a rollback, a deploy forward again, another
+    // rollback are each a migration of their own, applied once)
+    let count = all.len();
+    for (ent, old, new, _) in all {
+        if in_model(&ent, &old) && !in_model(&ent, &new) && stored(&ent, &new) && !stored(&ent, &old) {
+            said.push(format!("{ent}.{new} -> {ent}.{old}"));
+            steps.push(typerule_ir::Stmt {
+                kind: typerule_ir::StmtKind::Migration {
+                    keyword: "rename".into(),
+                    paths: vec![vec![ent.clone(), new.clone()], vec![ent.clone(), old.clone()]],
+                    body: Vec::new(),
+                    arms: Vec::new(),
+                },
+                span: typerule_ir::Span {
+                    file: typerule_sema::FileId(0),
+                    range: Default::default(),
+                },
+            });
+        }
+    }
+    if steps.is_empty() {
+        return Ok(None);
+    }
+    let mut m = model.clone();
+    m.migrations.push(Block {
+        name: format!("rename back #{count}: {}", said.join(", ")),
+        extends: None,
+        body: steps,
+        span: typerule_ir::Span {
+            file: typerule_sema::FileId(0),
+            range: Default::default(),
+        },
+    });
+    Ok(Some((m, said)))
+}
+
+/// A refusal of the database itself (`CHECK constraint failed: state`), as the deploy explains
+/// it: which entity, how many records, with which values the new code does not have.
+fn explain_refusal(url: &str, model: &Model, report: &Report, e: String) -> String {
+    let Some(col) = e
+        .split("CHECK constraint failed: ")
+        .nth(1)
+        .and_then(|c| c.split_whitespace().next())
+        .map(|c| c.trim_matches('"').to_string())
+    else {
+        return e;
+    };
+    let Ok(mut db) = Database::open(url, model, report) else {
+        return e;
+    };
+    let mut found = Vec::new();
+    for t in db.schema.tables.clone() {
+        let crate::schema::Source::Entity(ent) = &t.source else { continue };
+        for f in &t.fields {
+            for c in f.columns.iter().filter(|c| c.name == col) {
+                let Some(check) = &c.check else { continue };
+                let q = format!(
+                    "SELECT CAST(\"{col}\" AS TEXT), CAST(COUNT(*) AS TEXT) FROM \"{}\" WHERE NOT ({check}) GROUP BY 1",
+                    t.name
+                );
+                for r in db.conn.query(&q, &[]).unwrap_or_default() { // fallback: the explanation is a help; the refusal stands without it
+                    found.push(format!(
+                        "{} records of {ent} have {} = {}, which the new code does not have",
+                        r[1].clone().unwrap_or_default(), // fallback: COUNT(*) is never NULL
+                        f.field,
+                        r[0].clone().unwrap_or_else(|| "none".into())
+                    ));
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        return e;
+    }
+    format!(
+        "the existing data does not fit the new code: {}. Move those records to a value the code has first, or keep the value in the code",
+        found.join("; ")
+    )
 }
 
 /// Run the pending migrations and validate the data against the new model, in one
@@ -437,21 +548,57 @@ fn migrate_with(
         // the cold records of what changes, back in use first (crate::cold)
         crate::cold::thaw_for_deploy(url, model, report, false)?;
     }
-    let r = match crate::deploy::deploy(url, model, report, root, time, dry, always, label)? {
+    // a rollback to code from before a rename: the rename given back
+    let reversed = reverse_renames(url, model, report)?;
+    let (model, reversed_said) = match &reversed {
+        Some((m, said)) => (m, said.clone()),
+        None => (model, Vec::new()),
+    };
+    let r = match crate::deploy::deploy(url, model, report, root, time, dry, always, label)
+        .map_err(|e| explain_refusal(url, model, report, e))?
+    {
         Ok(crate::deploy::Done::Nothing) => None,
         Ok(crate::deploy::Done::Report(r)) => Some(*r),
         Err(crate::deploy::Fallback(why)) => {
-            let r = migrate_full(url, model, report, root, time, dry, always, label)?;
+            let r = migrate_full(url, model, report, root, time, dry, always, label)
+                .map_err(|e| explain_refusal(url, model, report, e))?;
             r.map(|mut r| {
                 r.rebuilt_because = Some(why);
                 r
             })
         }
     };
+    let r = r.map(|mut r| {
+        r.reversed = reversed_said;
+        r.irreversible = irreversible(model, &r);
+        r
+    });
     if !dry {
         sync_std_units(url, model, report, time)?;
     }
     Ok(r)
+}
+
+/// What the migrations of a deploy do that deploying the code before it would not undo.
+fn irreversible(model: &Model, r: &MigrateReport) -> Vec<String> {
+    let ran: std::collections::BTreeSet<&str> = r.scripts.iter().map(|(n, _)| n.as_str()).collect();
+    let mut out = Vec::new();
+    for b in model.migrations.iter().filter(|b| ran.contains(b.name.as_str())) {
+        for s in &b.body {
+            if let typerule_ir::StmtKind::Migration { keyword, paths, .. } = &s.kind {
+                if keyword == "convert" {
+                    if let Some(p) = paths.first() {
+                        out.push(format!(
+                            "migration {}: convert {}: the old values are not kept as they were; going back to the code before needs a migration that converts them back",
+                            b.name,
+                            p.join(".")
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The units of the standard library brought in step with this version of the engine (new
@@ -510,6 +657,30 @@ fn migrate_full(
     let status = db.status()?;
     if !status.initialized {
         return Err("the database is not initialized (run `typerule db init`)".into());
+    }
+    // the same refusal as an incremental deploy: a type changed with no `convert`
+    if let Some(cat) = crate::deploy::Catalog::read(&mut db)? {
+        let pend: Vec<&Block> = model
+            .migrations
+            .iter()
+            .filter(|m| {
+                !db.conn
+                    .query(
+                        "SELECT 1 FROM \"_typerule_applied\" WHERE \"key\" = ?text",
+                        &[crate::conn::Sql::Text(format!("migration:{}", m.name))],
+                    )
+                    .is_ok_and(|r| !r.is_empty())
+            })
+            .collect();
+        let renames = crate::deploy::pending_renames_pub(model, &pend);
+        let new = crate::deploy::Catalog::of(model, &db.schema.clone(), Some(&cat));
+        let refused = crate::deploy::type_changes(&cat, &new, &pend, &renames);
+        if !refused.is_empty() {
+            return Err(format!(
+                "the existing data does not fit the new model:\n  {}",
+                refused.join("\n  ")
+            ));
+        }
     }
     let mut interp = loaded(&mut db, model, time)?;
     let pending: Vec<&Block> = model
@@ -1400,11 +1571,54 @@ pub fn sweep_with(
     interp.retention_armed = armed_terms(&mut Database::open(url, model, report)?)?;
     interp.system += 1;
     let before = interp.store.tx;
-    interp
-        .with_cause("periodic sweep of time-driven rules".into(), |i| {
-            i.transaction(|_| Ok(()))
-        })
-        .map_err(|e| flow("sweep", e))?;
+    // the records whose own sweep failed before are left out, and tried apart below
+    let parked_before = parked(&mut Database::open(url, model, report)?)?;
+    interp.sweep_skip = parked_before.iter().map(|p| p.id).collect();
+    let mut parked_now: Vec<Parked> = Vec::new();
+    if let Err(e) = sweep_once(&mut interp, None) {
+        // one record's rule, or a reaction of it, fails the sweep of all: the others go on,
+        // that one is parked (with why) and tried again apart at each sweep
+        let candidates = interp.sweep_candidates();
+        if candidates.is_empty() {
+            return Err(e);
+        }
+        isolate(&mut interp, candidates, &mut parked_now, time);
+        if parked_now.is_empty() {
+            // every half went through on its own: the failure was not one record's
+            return Err(e);
+        }
+    }
+    for mut p in parked_before {
+        interp.sweep_skip.remove(&p.id);
+        interp.sweep_unfired = [p.id].into_iter().collect();
+        let r = sweep_once(&mut interp, Some([p.id].into_iter().collect()));
+        interp.sweep_unfired.clear();
+        match r {
+            Ok(()) => {}
+            Err(e) => {
+                p.error = e;
+                p.tries += 1;
+                interp.sweep_skip.insert(p.id);
+                parked_now.push(p);
+            }
+        }
+    }
+    for p in &mut parked_now {
+        if p.entity.is_empty() {
+            p.entity = interp
+                .store
+                .get(p.id)
+                .map(|r| r.ent.to_string())
+                .unwrap_or_default(); // fallback: a parked record deleted since: no entity to show
+        }
+    }
+    let list = serde_json::to_string(&parked_now).map_err(|e| e.to_string())?;
+    match sequencer {
+        Some(s) => s.side(move |c| {
+            c.exec("INSERT INTO \"_typerule_meta\" (\"key\", \"value\") VALUES ('sweep_parked', ?text) ON CONFLICT (\"key\") DO UPDATE SET \"value\" = excluded.\"value\"", &[crate::conn::Sql::Text(list)]).map(|_| ())
+        })?,
+        None => Database::open(url, model, report)?.set_meta("sweep_parked", &list)?,
+    }
     let mut written = if interp.store.tx > before && !interp.store.dirty.is_empty() {
         Some(interp.store.tx)
     } else {
@@ -1458,6 +1672,69 @@ pub fn sweep_with(
         crate::conn::reclaim(&mut c)?;
     }
     Ok(written)
+}
+
+/// A record whose own sweep fails (a rule its wait breaks, a reaction that cannot settle): left
+/// out of the sweeps, tried apart at each one until it goes through. `_typerule_meta`
+/// `sweep_parked`, shown by the server (`/v1/integrations`) for someone to fix the record or
+/// the rule.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Parked {
+    pub id: u64,
+    #[serde(default)]
+    pub entity: String,
+    pub error: String,
+    pub since: String,
+    #[serde(default)]
+    pub tries: u64,
+}
+
+/// The records parked by the last sweep.
+pub fn parked(db: &mut Database) -> Result<Vec<Parked>, String> {
+    Ok(db
+        .meta("sweep_parked")?
+        .and_then(|v| serde_json::from_str(&v).ok()) // fallback: as below
+        .unwrap_or_default()) // fallback: none parked yet, or a list that does not read: the next sweep parks again what fails
+}
+
+/// One sweep transaction, on `only` when given.
+fn sweep_once(
+    interp: &mut Interp,
+    only: Option<std::collections::HashSet<u64>>,
+) -> Result<(), String> {
+    interp.sweep_only = only;
+    let r = interp.with_cause("periodic sweep of time-driven rules".into(), |i| {
+        i.transaction(|_| Ok(()))
+    });
+    interp.sweep_only = None;
+    r.map_err(|e| flow("sweep", e))
+}
+
+/// The sweep of `ids` in halves until each part goes through: a part of one record that fails
+/// is that record, parked.
+fn isolate(interp: &mut Interp, ids: Vec<u64>, out: &mut Vec<Parked>, time: NaiveDateTime) {
+    if ids.is_empty() {
+        return;
+    }
+    match sweep_once(interp, Some(ids.iter().copied().collect())) {
+        Ok(()) => {}
+        Err(e) if ids.len() == 1 => {
+            interp.sweep_skip.insert(ids[0]);
+            out.push(Parked {
+                id: ids[0],
+                entity: String::new(),
+                error: e,
+                since: time.format("%Y-%m-%dT%H:%M:%S").to_string(),
+                tries: 1,
+            });
+        }
+        Err(_) => {
+            let (a, b) = ids.split_at(ids.len() / 2);
+            let (a, b) = (a.to_vec(), b.to_vec());
+            isolate(interp, a, out, time);
+            isolate(interp, b, out, time);
+        }
+    }
 }
 
 /// The reactions to the outcome of an event's delivery (`on OrderShipped delivered as d:`),

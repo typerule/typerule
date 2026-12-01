@@ -427,6 +427,13 @@ pub struct Interp<'m> {
     /// records due then, the only ones (with those the step wrote) the rules on the clock are
     /// read on there
     step_due: Option<HashSet<Id>>,
+    /// a sweep on these records only (`sweep_candidates`: the store isolates one that fails)
+    pub sweep_only: Option<HashSet<Id>>,
+    /// records a sweep leaves alone: their own sweep failed (parked, tried apart)
+    pub sweep_skip: HashSet<Id>,
+    /// parked records tried again: their `becomes` on the clock never fired (the sweep that
+    /// should have fired them failed), so they count as false before
+    pub sweep_unfired: HashSet<Id>,
     /// checking every existing record against a new model (a deploy): the broken rules are
     /// collected with every record that breaks them, since nobody is editing those records
     pub whole_data: bool,
@@ -609,6 +616,9 @@ impl<'m> Interp<'m> {
             last_sweep: None,
             source_sweep: None,
             step_due: None,
+            sweep_only: None,
+            sweep_skip: HashSet::new(),
+            sweep_unfired: HashSet::new(),
             whole_data: false,
             violations: Vec::new(),
             formula_memo: None,
@@ -5726,6 +5736,50 @@ impl<'m> Interp<'m> {
     /// wrote, as after a write: the others have nothing new to tell before the sweep's own
     /// instant (in memory every record is read, as always).
     fn step_candidates(&mut self, ent: &str, deps: &deps::Deps) -> Vec<Id> {
+        let mut ids = self.step_candidates_all(ent, deps);
+        if self.sweep && deps.time {
+            if let Some(only) = &self.sweep_only {
+                ids.retain(|id| only.contains(id));
+            }
+            if !self.sweep_skip.is_empty() {
+                ids.retain(|id| !self.sweep_skip.contains(id));
+            }
+        }
+        ids
+    }
+
+    /// The records whose rules on the clock a sweep reads: those of the entities with an
+    /// automatic transition or a `becomes` reaction on the clock. When a sweep fails, the store
+    /// runs it again on halves of them (`sweep_only`) to find the record that fails it.
+    pub fn sweep_candidates(&mut self) -> Vec<Id> {
+        let mut ents: Vec<String> = Vec::new();
+        let m = self.m;
+        for e in &m.entities {
+            for (fi, flow) in e.flows.iter().enumerate() {
+                for (ti, t) in flow.transitions.iter().enumerate() {
+                    if t.by.is_none() && t.when.is_some() && self.transition_deps(e, fi, ti).time {
+                        ents.push(e.name.to_string());
+                    }
+                }
+            }
+        }
+        for (i, r) in m.reactions.iter().enumerate() {
+            if let Trigger::Becomes(cond) = &r.trigger {
+                if self.deps(&format!("becomes:{i}"), &r.entity, &[cond], &[]).time {
+                    ents.push(r.entity.to_string());
+                }
+            }
+        }
+        ents.sort();
+        ents.dedup();
+        let mut ids: Vec<Id> = ents.iter().flat_map(|e| self.ids(e, None)).collect();
+        ids.sort();
+        ids.dedup();
+        ids.retain(|id| !self.sweep_skip.contains(id));
+        ids
+    }
+
+    fn step_candidates_all(&mut self, ent: &str, deps: &deps::Deps) -> Vec<Id> {
         let due = match &self.step_due {
             Some(due) if deps.time && self.store.lazy() => due.clone(),
             _ => return self.candidates(ent, deps),
@@ -5815,6 +5869,11 @@ impl<'m> Interp<'m> {
         entities.dedup();
         for ent in entities {
             for id in self.ids(ent, None) {
+                if self.sweep_skip.contains(&id)
+                    || self.sweep_only.as_ref().is_some_and(|o| !o.contains(&id))
+                {
+                    continue;
+                }
                 let mut found = std::collections::BTreeSet::new();
                 self.due_instants(&thresholds, id, swept, end, &mut found);
                 if found.is_empty() {
@@ -5926,6 +5985,8 @@ impl<'m> Interp<'m> {
                     }
                     let before = match self.store.becomes.insert((i, id), now) {
                         Some(b) => b,
+                        // a parked record tried again: its wait never fired
+                        None if self.sweep && deps.time && self.sweep_unfired.contains(&id) => false,
                         // first time seen in this working set: the value before this transaction
                         None if self.store.lazy()
                             && self

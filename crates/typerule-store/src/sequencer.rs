@@ -246,6 +246,9 @@ pub struct Options {
     /// the most commits written and not yet kept by the destinations: past it new transactions
     /// are refused until the destinations catch up
     pub max_behind: u64,
+    /// the most bytes of batches waiting for the destinations (they wait in memory): past it,
+    /// as past `max_behind`. A few large commits fill the memory long before 20 000 small ones
+    pub max_behind_bytes: u64,
     /// SQLite: a snapshot once the log since the last one is larger than this and than the
     /// database; the destinations then drop the segments it holds (`DurabilitySink::prune`)
     pub snapshot_bytes: u64,
@@ -268,6 +271,7 @@ impl Default for Options {
             max_batch: 500,
             abandon_after: Duration::from_secs(60),
             max_behind: 20_000,
+            max_behind_bytes: 64 << 20,
             snapshot_bytes: 64 << 20,
             snapshot_segments: 2000,
             destinations: Vec::new(),
@@ -1239,6 +1243,17 @@ impl State {
         if let Some(u) = &self.uploader {
             // the destinations unreachable for long: no more commits only this machine holds
             let kept = u.acked.load(std::sync::atomic::Ordering::SeqCst);
+            let queued = u.queued.load(std::sync::atomic::Ordering::SeqCst);
+            if queued > self.options.max_behind_bytes {
+                self.refused += 1;
+                self.health
+                    .refused
+                    .store(self.refused, std::sync::atomic::Ordering::Relaxed);
+                return Err(f(format!(
+                    "{} MB of commits are not yet kept elsewhere: try again later",
+                    queued >> 20
+                )));
+            }
             if self.durable.saturating_sub(kept) > self.options.max_behind {
                 self.refused += 1;
                 self.health
@@ -1764,6 +1779,7 @@ impl State {
                     hash: self.prev_hash.clone(),
                     statements: Vec::new(),
                     replies: Vec::new(),
+                    bytes: 0,
                 };
                 if let Err(mpsc::SendError(u)) = up.tx.send(u) {
                     if let Some((_, _, file)) = u.snapshot {
@@ -1824,6 +1840,7 @@ impl State {
                 self.snapshot_due = Some(Instant::now());
             }
         }
+        let bytes = statements_bytes(&statements);
         let u = Upload {
             snapshot: None,
             number: self.batch,
@@ -1832,9 +1849,14 @@ impl State {
             hash: self.prev_hash.clone(),
             statements,
             replies,
+            bytes,
         };
         if let Some(up) = &self.uploader {
+            up.queued
+                .fetch_add(bytes, std::sync::atomic::Ordering::SeqCst);
             if let Err(mpsc::SendError(u)) = up.tx.send(u) {
+                up.queued
+                    .fetch_sub(u.bytes, std::sync::atomic::Ordering::SeqCst);
                 for (_, reply) in u.replies {
                     let _ = reply.send(Err(CommitError::Failed("the uploader stopped".into())));
                 }
@@ -2121,6 +2143,25 @@ struct Upload {
     hash: String,
     statements: Vec<(String, Vec<Sql>)>,
     replies: Vec<(u64, Responder)>,
+    /// about how much memory its statements hold (`Uploader::queued`)
+    bytes: u64,
+}
+
+/// About the bytes a batch's statements hold while they wait for the destinations.
+fn statements_bytes(statements: &[(String, Vec<Sql>)]) -> u64 {
+    statements
+        .iter()
+        .map(|(sql, params)| {
+            sql.len() as u64
+                + params
+                    .iter()
+                    .map(|p| match p {
+                        Sql::Text(t) => t.len() as u64 + 8,
+                        _ => 16,
+                    })
+                    .sum::<u64>()
+        })
+        .sum()
 }
 
 /// The thread that keeps batches at the durability destinations, in order. The batches that
@@ -2130,6 +2171,8 @@ struct Uploader {
     tx: mpsc::Sender<Upload>,
     handle: Option<std::thread::JoinHandle<()>>,
     acked: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// the bytes of the batches it was given and has not kept yet (`Options::max_behind_bytes`)
+    queued: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// set while it is told to stop: a batch it cannot keep is then given up
     stopping: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
@@ -2149,6 +2192,8 @@ impl Uploader {
         let shared = acked.clone();
         let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = stopping.clone();
+        let queued = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let waiting = queued.clone();
         let handle = std::thread::Builder::new()
             .name("typerule-uploader".into())
             .spawn(move || {
@@ -2225,7 +2270,8 @@ impl Uploader {
                         if all.is_ok() {
                             shared.store(last_tx, std::sync::atomic::Ordering::SeqCst);
                             health.kept.store(last_tx, std::sync::atomic::Ordering::Relaxed);
-                            queue.drain(..n);
+                            let gone: u64 = queue.drain(..n).map(|u| u.bytes).sum();
+                            waiting.fetch_sub(gone, std::sync::atomic::Ordering::SeqCst);
                         }
                         all
                     };
@@ -2282,6 +2328,7 @@ impl Uploader {
             tx,
             handle: Some(handle),
             acked,
+            queued,
             stopping: stop,
         })
     }
