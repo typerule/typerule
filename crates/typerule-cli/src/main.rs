@@ -5,6 +5,7 @@
 //!     typerule check [path] [--json] [--fix]   names, types, cycles, flows, certified metrics, interface files
 //!     typerule apps pull|push|new …     apps and views as interface files (`interfaces/**/*.tri`)
 //!     typerule trace <Entity.field> [path]   what a value depends on and who writes it
+//!     typerule graph flow|effects|rules|formula <subject> [path] [--format svg|mermaid|json]   a diagram of the code
 //!     typerule certify [name…] [path] [--approved-by login]   record fingerprints of metrics in metrics.lock
 //!     typerule fmt [--check] [path]      format sources (whitespace only)
 //!     typerule test [path] [--filter text] [--db sqlite|postgres://…]   run the tests
@@ -34,6 +35,7 @@ mod bench;
 mod cloud;
 mod deploy;
 mod dev;
+mod graph;
 mod http;
 mod locales;
 mod saved;
@@ -62,6 +64,7 @@ fn main() -> ExitCode {
             ),
             None => usage(),
         },
+        Some("graph") => graph::main(&args[1..]),
         Some("certify") => certify(&args[1..]),
         Some("fmt") => fmt(&args[1..]),
         // on a stack as large as an engine's: a cycle of reactions ends with its error there
@@ -120,6 +123,7 @@ fn usage() -> ExitCode {
          typerule apps new <\"Name\"> [--entity E] [--to interfaces/] [path]   a starting .tri file of an app\n  \
          typerule locales extract|update <language>…|todo <language>|merge <language> <file> [path]   the translations (locales/*.po) in step with the code\n  \
          typerule trace <Entity.field> [path]   what a value depends on and who writes it\n  \
+         typerule graph flow|effects|rules|formula <subject> [path] [--format svg|mermaid|json] [--depth n] [--out file]   a diagram of the code\n  \
          typerule certify [name…] [path] [--approved-by login]   record metric fingerprints in metrics.lock\n  \
          typerule fmt [--check] [path]          format sources\n  \
          typerule test [path] [--filter text] [--db sqlite|postgres://…]   run the tests\n  \

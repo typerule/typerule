@@ -1,0 +1,111 @@
+# Loans, investments and interest (docs/reference/stdlib.md).
+# A rate is the rate of one period: 3% a year paid monthly is `3% / 12`. Amounts are rounded to
+# their currency the way `.round()` rounds; the last installment takes what rounding left over,
+# so that the installments always add up to the principal.
+
+enum DayCount: Act365, Act360, Thirty360
+
+
+# The installment of a loan repaid in equal installments (an annuity): principal · r / (1 − (1 + r)^−n).
+fn annuity_payment(principal: Money, rate: Decimal, periods: Int) -> Money<principal.currency>:
+    require periods > 0, "annuity_payment: the number of periods is at least 1"
+    require rate >= 0, "annuity_payment: the rate is not negative"
+    if rate == 0:
+        return (principal / periods).round()
+    let f = (1 + rate).pow(periods)
+    return (principal * (rate * f / (f - 1))).round()
+
+
+# The schedule of a loan in equal installments: for each period its number, the installment,
+# the interest and the principal it repays, and what is left to repay after it.
+fn amortization(principal: Money, rate: Decimal, periods: Int) -> [(n: Int, payment: Money<principal.currency>, interest: Money<principal.currency>, repaid: Money<principal.currency>, balance: Money<principal.currency>)]:
+    let payment = annuity_payment(principal, rate, periods)
+    let balance = principal
+    let rows = []
+    for n in 1 .. periods:
+        let interest = (balance * rate).round()
+        let repaid = payment - interest
+        if n == periods:
+            repaid = balance
+        balance = balance - repaid
+        rows = rows + [(n: n, payment: repaid + interest, interest: interest, repaid: repaid, balance: balance)]
+    return rows
+
+
+# The schedule of a loan that repays the same principal every period (the installments go down).
+fn amortization_linear(principal: Money, rate: Decimal, periods: Int) -> [(n: Int, payment: Money<principal.currency>, interest: Money<principal.currency>, repaid: Money<principal.currency>, balance: Money<principal.currency>)]:
+    require periods > 0, "amortization_linear: the number of periods is at least 1"
+    let share = (principal / periods).round()
+    let balance = principal
+    let rows = []
+    for n in 1 .. periods:
+        let interest = (balance * rate).round()
+        let repaid = share
+        if n == periods:
+            repaid = balance
+        balance = balance - repaid
+        rows = rows + [(n: n, payment: repaid + interest, interest: interest, repaid: repaid, balance: balance)]
+    return rows
+
+
+# What an amount becomes after `periods` periods at `rate`, the interest added each period.
+fn compound(amount: Money, rate: Decimal, periods: Int) -> Money<amount.currency>:
+    require periods >= 0, "compound: the number of periods is not negative"
+    return (amount * (1 + rate).pow(periods)).round()
+
+
+# Simple interest: amount · rate · fraction of the year (`year_fraction`).
+fn simple_interest(amount: Money, rate: Decimal, years: Decimal) -> Money<amount.currency>:
+    return (amount * (rate * years)).round()
+
+
+# The fraction of a year from `start` to `end` by a day-count convention: Act365 (actual days /
+# 365), Act360 (actual days / 360), Thirty360 (every month of 30 days, the US rule for the 31st).
+fn year_fraction(start: Date, end: Date, convention: DayCount) -> Decimal:
+    if convention is Thirty360:
+        let d1 = min(start.day, 30)
+        let d2 = end.day
+        if d2 == 31 and d1 == 30:
+            d2 = 30
+        let days = 360 * (end.year - start.year) + 30 * (end.month_number - start.month_number) + (d2 - d1)
+        return days / 360
+    let days = start.days_until(end)
+    if convention is Act360:
+        return days / 360
+    return days / 365
+
+
+# The net present value of cash flows, one per period, the first at the end of the first period:
+# Σ flow_t / (1 + rate)^t. With `at_start=true` the first is now (not discounted).
+fn npv(rate: Decimal, flows: [Decimal], at_start: Bool = false) -> Decimal:
+    let total = 0.0
+    let t = 0 if at_start else 1
+    for f in flows:
+        total = total + f * (1 + rate).pow(-t)
+        t = t + 1
+    return total
+
+
+# The internal rate of return of cash flows, one per period, the first now (usually negative):
+# the rate at which their present value is zero; none when there is none between -99% and
+# 1000% per period. Found by bisection, to 10 decimals.
+fn irr(flows: [Decimal]) -> Decimal?:
+    let lo = -0.99
+    let hi = 10.0
+    let f_lo = npv(lo, flows, at_start=true)
+    let f_hi = npv(hi, flows, at_start=true)
+    if f_lo == 0:
+        return lo
+    if (f_lo < 0 and f_hi < 0) or (f_lo > 0 and f_hi > 0):
+        return none
+    for i in 1 .. 200:
+        let mid = (lo + hi) / 2
+        let f_mid = npv(mid, flows, at_start=true)
+        if f_mid == 0 or hi - lo < 0.0000000001:
+            return mid.round(10)
+        if (f_mid < 0) == (f_lo < 0):
+            lo = mid
+            f_lo = f_mid
+        else:
+            hi = mid
+    return ((lo + hi) / 2).round(10)

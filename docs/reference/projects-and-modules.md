@@ -234,6 +234,8 @@ Their names are reserved: declaring an entity, enum or function with one of them
 | `std.money` | `enum Rounding: HalfEven, HalfUp, Up, Down` · `entity Currency` (`code`, `name`, `symbol`, `decimals` default 2, `rounding` default `HalfEven`: how `.round()` rounds its amounts, `active`) · `entity ExchangeRate` (`base`, `quote`, `date`, `rate`) · `fn exchange_rate(src: Currency, dst: Currency, on: Date) -> Decimal` · seeds for EUR, USD, GBP, CHF, JPY (0 decimals) and CNY |
 | `std.uom` | `entity UomCategory` (`name`, `uoms`, `reference`) · `entity Uom` (`code`, `name`, `category`, `factor`, `divisor` default 1, `offset` default 0, `precision` default 0.001) · seeds for the metric units (`kg`, `l`, `m`, `m2`, `s`, `degC`, `km_h`, …); more with `[project] units = [...]`, see [Types](/reference/types#families-of-units) |
 | `std.org` | `entity Company` (`name`, `currency`) · `entity User` (`login`, `name`, `roles`) · `entity Sequence` (`company`, `code`, `pattern` default `"{code}/{year}/{n:05}"`, `gapless`) · `builtin fn next_number(company: Company, code: Code, on: Date = today()) -> Code` |
+| `std.finance` | `enum DayCount: Act365, Act360, Thirty360` · `fn annuity_payment`, `amortization`, `amortization_linear`, `compound`, `simple_interest`, `year_fraction`, `npv`, `irr`: see [The standard library](/reference/stdlib#loans-and-interest-std-finance) |
+| `std.calendar` | `fn due_date`, `installments`: see [The standard library](/reference/stdlib#payment-terms-and-working-days-std-calendar) |
 
 `next_number` gives the next number of a sequence, per company, code and year, filling the
 pattern's `{code}`, `{year}` and `{n}` (with an optional [f-string format](/reference/syntax#f-strings):

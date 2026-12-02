@@ -1,0 +1,161 @@
+# The diagrams of this example as Mermaid (core-tests: typerule-analysis/tests/it/graphs.rs).
+# Regenerate with: UPDATE_GOLDEN=1 cargo test -p typerule-analysis --test it graphs
+
+## graph flow SalesOrder.state
+%% SalesOrder.state
+flowchart LR
+  n0(( ))
+  n1(["Draft"])
+  n2(["Sent"])
+  n3(["Confirmed"])
+  n4(("Locked"))
+  n5(("Cancelled"))
+  n6{{"on enters Confirmed<br/><small>let goods = o.lines.where(l => l.product.type i…</small>"}}
+  n0 --> n1
+  n1 -->|"send()"| n2
+  n1 -->|"confirm()"| n3
+  n2 -->|"confirm()"| n3
+  n3 -->|"lock()"| n4
+  n1 -->|"cancel() unless deliveries.any(t => t.state is …"| n5
+  n2 -->|"cancel() unless deliveries.any(t => t.state is …"| n5
+  n3 -->|"cancel() unless deliveries.any(t => t.state is …"| n5
+  n3 -.-> n6
+
+## graph flow Invoice
+%% Invoice.state
+flowchart LR
+  n0(( ))
+  n1(["Draft"])
+  n2(["Posted"])
+  n3(("Cancelled"))
+  n4{{"on enters Posted<br/><small>let s = inv.sign if (inv.direction is Out) else…</small>"}}
+  n0 --> n1
+  n1 -->|"post()"| n2
+  n1 -->|"cancel()"| n3
+  n2 -->|"cancel() unless paid > 0"| n3
+  n2 -.-> n4
+
+## graph effects SalesOrder.confirm
+%% when SalesOrder.confirm() runs
+flowchart LR
+  n0["SalesOrder.confirm()"]
+  n1[("writes<br/><small>SalesOrder.confirmed_at, SalesOrder.state</small>")]
+  n2(["SalesOrder.state → Confirmed"])
+  n3{{"before SalesOrder.confirm<br/><small>if o.customer.as_customer?.credit_limit: let li…</small>"}}
+  n4{{"on SalesOrder enters Confirmed<br/><small>let goods = o.lines.where(l => l.product.type i…</small>"}}
+  n5[("writes<br/><small>StockMove.dest, StockMove.origin, StockMove.pro…</small>")]
+  n0 -.-> n1
+  n0 --> n2
+  n3 -->|"before"| n0
+  n2 --> n4
+  n4 -.-> n5
+
+## graph effects Invoice.post
+%% when Invoice.post() runs
+flowchart LR
+  n0["Invoice.post()"]
+  n1[("writes<br/><small>Invoice.number, Invoice.rate, Invoice.state</small>")]
+  n2(["Invoice.state → Posted"])
+  n3{{"on Invoice enters Posted<br/><small>let s = inv.sign if (inv.direction is Out) else…</small>"}}
+  n4[("writes<br/><small>JournalEntry.date, JournalEntry.journal, Journa…</small>")]
+  n5["JournalEntry.post()"]
+  n6[("writes<br/><small>JournalEntry.number, JournalEntry.state</small>")]
+  n7(["JournalEntry.state → Posted"])
+  n0 -.-> n1
+  n0 --> n2
+  n2 --> n3
+  n3 -.-> n4
+  n3 --> n5
+  n5 -.-> n6
+  n5 --> n7
+
+## graph rules SalesOrder
+%% the rules of SalesOrder
+flowchart LR
+  n0{"La scadenza dell'offerta precede la data<br/><small>valid_until >= date</small>"}
+  n1[("valid_until")]
+  n2[("date")]
+  n3{"customer where p => (p.as_customer != none) and…"}
+  n4[("customer")]
+  n5{"confirmed_at required<br/><small>when state in {Confirmed, Locked}</small>"}
+  n6[("state")]
+  n7[("confirmed_at")]
+  n8{"frozen when state in {Confirmed, Locked, Cancel…<br/><small>except notes</small>"}
+  n1 -.-> n0
+  n2 -.-> n0
+  n4 --> n3
+  n6 -.-> n5
+  n7 --> n5
+  n6 -.-> n8
+
+## graph formula SalesOrder.total
+%% what SalesOrder.total reads
+flowchart LR
+  n0["SalesOrder.total<br/><small>= untaxed + tax</small>"]
+  n1["SalesOrder.tax<br/><small>= lines.sum(l => l.tax_amount)</small>"]
+  n2["SalesOrder.untaxed<br/><small>= lines.sum(l => l.subtotal)</small>"]
+  n3["SalesLine.tax_amount<br/><small>= (subtotal * tax.rate).round()</small>"]
+  n4[("SalesOrder.lines")]
+  n5["SalesLine.subtotal<br/><small>= ((qty * price) * (1 - discount)).round()</small>"]
+  n6[("SalesLine.tax")]
+  n7[("Tax.rate")]
+  n8[("SalesLine.discount")]
+  n9[("SalesLine.price")]
+  n10[("SalesLine.qty")]
+  n1 -.-> n0
+  n2 -.-> n0
+  n3 -.-> n1
+  n4 -.-> n1
+  n5 -.-> n2
+  n4 -.-> n2
+  n5 -.-> n3
+  n6 -.-> n3
+  n7 -.-> n3
+  n8 -.-> n5
+  n9 -.-> n5
+  n10 -.-> n5
+
+## graph formula Product.on_hand
+%% what Product.on_hand reads
+flowchart LR
+  n0["Product.on_hand<br/><small>= Stock.where(s => (s.product == self) and s.lo…</small>"]
+  n1["Location.is_internal<br/><small>= kind is Internal</small>"]
+  n2["Stock (ledger)"]
+  n3[("Stock.location")]
+  n4[("Stock.product")]
+  n5[("Stock.qty")]
+  n6[("Location.kind")]
+  n7[("LandedCost.company")]
+  n8[("LandedCost.state")]
+  n9[("StockMove.company")]
+  n10[("StockMove.dest")]
+  n11[("StockMove.lot")]
+  n12[("StockMove.product")]
+  n13["StockMove.qty_base<br/><small>= qty.to(product.uom)</small>"]
+  n14[("StockMove.source")]
+  n15[("StockMove.state")]
+  n16["StockMove.value<br/><small>= (qty_base * unit_cost).round()</small>"]
+  n17[("Product.uom")]
+  n18[("StockMove.qty")]
+  n19[("StockMove.unit_cost")]
+  n1 -.-> n0
+  n2 -.-> n0
+  n3 -.-> n0
+  n4 -.-> n0
+  n5 -.-> n0
+  n6 -.-> n1
+  n7 -.-> n2
+  n8 -.-> n2
+  n9 -.-> n2
+  n10 -.-> n2
+  n11 -.-> n2
+  n12 -.-> n2
+  n13 -.-> n2
+  n14 -.-> n2
+  n15 -.-> n2
+  n16 -.-> n2
+  n17 -.-> n13
+  n12 -.-> n13
+  n18 -.-> n13
+  n13 -.-> n16
+  n19 -.-> n16

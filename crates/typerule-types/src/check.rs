@@ -12,6 +12,7 @@ pub const MAX_FORMULA_CHAIN: usize = 64;
 mod documents;
 mod files;
 mod retention;
+mod stdlib;
 
 pub fn check_model(model: &Model) -> Vec<Diagnostic> {
     analyze_model(model).diagnostics
@@ -3892,7 +3893,9 @@ impl<'m> Checker<'m> {
             T::Text(_) if name == "is_provisional" => T::Bool,
             T::Date | T::DateTime if name == "month" => T::YearMonth,
             T::Date | T::DateTime if name == "year" => T::Num(Num::Int),
-            T::Date | T::DateTime if name == "weekday" => T::Num(Num::Int),
+            T::Date | T::DateTime if matches!(name, "weekday" | "day" | "month_number") => {
+                T::Num(Num::Int)
+            }
             T::DateTime if name == "hour" || name == "minute" => T::Num(Num::Int),
             T::DateTime if name == "date" => T::Date,
             T::Current => match name {
@@ -4770,6 +4773,10 @@ impl<'m> Checker<'m> {
         if let Some(f) = self.local(n).and_then(|l| l.func.clone()) {
             return self.call_fn_at(&f, args, span);
         }
+        // sha256, vat_valid, random_code, add_business_days…: check/stdlib.rs
+        if let Some(t) = self.std_call(n, args, span) {
+            return t;
+        }
         match n {
             // a document of a `.trp` file, rendered
             "render" | "zpl" if !self.m.fns.iter().any(|f| f.name == n) => {
@@ -5621,8 +5628,16 @@ impl<'m> Checker<'m> {
             _ => None,
         };
         if let Some((elem, set, facts)) = coll {
+            // median, percentile, variance, stddev: check/stdlib.rs
+            if let Some(t) = self.stats_method(&elem, &facts, name, args, span) {
+                return t;
+            }
             let is_table = matches!(base, T::Table(_));
             return self.coll_method(elem, set, facts, is_table, name, args, span);
+        }
+        // pow, sqrt, ln, exp: check/stdlib.rs
+        if let Some(t) = self.number_method(base, name, args, span) {
+            return t;
         }
         match base {
             T::Ent(en) => {
@@ -6020,8 +6035,15 @@ impl<'m> Checker<'m> {
                 T::opt(r.unopt().clone())
             }
             "avg" => {
-                // the mean of the values that are not none; none for no value
-                let r = if args.is_empty() {
+                // the mean of the values that are not none; none for no value; weighted with
+                // `by=x => w`
+                if args.iter().any(|a| a.name.as_deref() == Some("by")) {
+                    let w = self.lambda(args, 0, Some("by"), std::slice::from_ref(&elem), &facts);
+                    if !matches!(w.unopt(), T::Num(_) | T::Zero | T::Unknown) {
+                        self.error(span, format!("the weights of `avg(by=…)` are numbers, not {w} (the bare number of a quantity: `.raw`)"));
+                    }
+                }
+                let r = if args.iter().all(|a| a.name.is_some()) {
                     elem.clone()
                 } else {
                     self.lambda(args, 0, None, std::slice::from_ref(&elem), &facts)

@@ -9,6 +9,7 @@ typerule dev [path] [--url URL] [--port N] [--fixture name] [--user login] [--re
 typerule check [path]
 typerule test [path] [--filter text] [--db sqlite|postgres://…] [--cold]
 typerule trace <Entity.field> [path]
+typerule graph flow|effects|rules|formula <subject> [path] [--format svg|mermaid|json] [--depth n] [--out file]
 typerule certify [name…] [--approved-by who] [path]
 typerule fmt [--check] [path]
 typerule db init|status|migrate [--dry-run]|verify|provisional|sweep|fixture <name> [path] [--url URL]
@@ -183,6 +184,26 @@ Read by
 The writers listed include actions, reactions, flows (`flow Draft → Confirmed by confirm`),
 migrations and changes, with their location. A ledger appears as `Stock (ledger)` with the
 entities that post to it. Error for an unknown target: `` unknown entity `Foo` ``.
+
+### `typerule graph`
+
+A diagram of the code, one subject at a time: see [Diagrams](/reference/diagrams).
+
+```bash
+typerule graph flow SalesOrder.state examples/extended                 # Mermaid on the terminal
+typerule graph effects SalesOrder.confirm --out confirm.svg            # an SVG image
+typerule graph formula SalesOrder.total --format json                  # the graph, for a program
+```
+
+| Option | Meaning |
+|---|---|
+| `--format svg\|mermaid\|json` | what is written; without it, from the extension of `--out`, else Mermaid |
+| `--out file` | written to the file instead of the terminal |
+| `--depth n` | how far `effects` follows what happens (3 when not given) |
+
+What was left out (past the depth, past 80 boxes) is said on the error output:
+`left out: what follows on Invoice enters Posted (past the depth 3)`. An unknown subject is an
+error: `` `SalesOrder` has no action `fly` ``.
 
 ### `typerule certify`
 

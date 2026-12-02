@@ -61,6 +61,12 @@ The extension looks for the `typerule` binary in this order:
 
 After rebuilding `typerule`, run **Developer: Reload Window** to restart the language server.
 
+Above every entity, flow and action the extension shows a link, **Diagram: the rules**, **Diagram:
+the flow**, **Diagram: what happens**: it opens the [diagram](/reference/diagrams) beside the code,
+redrawn when a file is saved. A box of the diagram goes to its code on a click; **Copy Mermaid**
+copies it as text. Other editors get the same through the language server's request
+`typerule/graph` (`{uri, kind, subject}` → `{svg, mermaid}`) and its code lenses.
+
 The extension also has the colours of this website: **Preferences: Color Theme**
 (<kbd>⌘K</kbd> <kbd>⌘T</kbd>, or <kbd>Ctrl+K</kbd> <kbd>Ctrl+T</kbd>) and choose **TypeRule Dark**
 or **TypeRule Light**. They colour the language server's tokens too (entities, fields,

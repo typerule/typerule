@@ -13,6 +13,7 @@ typerule-ir.workspace = true
 typerule-types.workspace = true
 typerule-tri.workspace = true
 sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
 
 [features]
 # the tests kept in the private repository core-tests, next to core: `q test core`

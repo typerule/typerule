@@ -16,6 +16,7 @@ need the exact syntax of something, the full list of methods, or what an error m
 | [Entities](/reference/entities) | `entity`, `record`, `trait`, `extend`, `enum`, fields and their modifiers, relations, formulas and defaults, temporary entities, seeds, functions, events |
 | [Types](/reference/types) | Every type, with currencies and units: how amounts are added, multiplied, converted, rounded or refused |
 | [Expressions](/reference/expressions) | Operators, `?.` and `??`, `if … else`, `when:`, `match`, lambdas, statements, every collection, text, date and amount method, the built-in functions |
+| [The standard library](/reference/stdlib) | Numbers (`pow`, `sqrt`, `ln`, `exp`), statistics (`median`, `percentile`, `stddev`), loans and interest, payment terms and working days, IBAN and VAT numbers, hashes, random codes |
 | [Rules](/reference/rules) | `check`, `warn`, `unique`, `required when`, `where`, `frozen when … except … live …`, defaults versus formulas |
 | [Flows and actions](/reference/flows-and-actions) | State machines, actions, `require`, `fail`, events, `emit` and the outbox, reactions (`on … enters`, `on … becomes`, `on … created`, `on … changes`, `before …`) |
 | [Variables and connections](/reference/connections) | `[vars]` and `[connections]` in `typerule.toml`, secrets, `env.NAME`, `outbound`: signed webhooks and emails delivered after the commit, attempts and failures |
@@ -31,6 +32,7 @@ need the exact syntax of something, the full list of methods, or what an error m
 | [Metrics](/reference/metrics) | Certified metrics and controls, fingerprints, `metrics.lock` |
 | [Views and boards](/reference/views-and-boards) | Saved views and kanban boards made in the web client: sharing with users, teams, roles or everyone, teams versus roles, moving cards through transitions, what a deploy does to them |
 | [Apps and dashboards](/reference/apps-and-dashboards) | Apps made in the web client: a canvas of components, spreadsheets whose formulas are TypeRule expressions over the database (cell references, ranges, other sheets, spill), Markdown boxes, sharing, Excel export |
+| [Diagrams](/reference/diagrams) | The states of a flow, what happens when an action runs, the rules of an entity, what a formula reads: in the CLI, Studio, the code editors and the sandbox |
 | [CLI](/reference/cli) | Every `typerule` command and flag |
 | [HTTP API](/reference/http-api) | Authentication, queries, transactions, idempotency and conflicts, live events, the code-editor endpoints |
 | [Storage](/reference/storage) | The signed commit log, the SQL tables, loading on demand, optimistic concurrency, SQLite and PostgreSQL |

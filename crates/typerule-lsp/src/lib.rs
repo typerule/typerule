@@ -4,6 +4,7 @@
 //! file is an error in the `.tri` files that use it, at once, and renaming it renames it there.
 
 mod complete;
+mod diagrams;
 mod line_index;
 mod semantic;
 pub mod tri;
@@ -32,7 +33,9 @@ pub fn run_with(extra: Option<Extra>) {
         .build()
         .expect("tokio runtime");
     rt.block_on(async {
-        let (service, socket) = LspService::new(move |client| Backend::new(client, extra));
+        let (service, socket) = LspService::build(move |client| Backend::new(client, extra))
+            .custom_method("typerule/graph", Backend::graph)
+            .finish();
         Server::new(tokio::io::stdin(), tokio::io::stdout(), socket)
             .serve(service)
             .await;
@@ -78,6 +81,41 @@ fn project_root(path: &Path) -> PathBuf {
 }
 
 impl Backend {
+    /// `typerule/graph {uri, kind, subject, depth?, theme?}`: a diagram of the project of the
+    /// document, as `{svg, mermaid}`, or `{error}`.
+    async fn graph(&self, p: serde_json::Value) -> Result<serde_json::Value> {
+        let uri = p["uri"].as_str().and_then(|u| Url::parse(u).ok()); // fallback: a uri that is not one is said as an error just below
+        let Some(path) = uri.as_ref().and_then(path_of) else {
+            return Ok(serde_json::json!({ "error": "not a file of a project" }));
+        };
+        let snap = self.snapshot(&path);
+        let checked = typerule_analysis::check(&snap.project);
+        let Some(model) = &checked.model else {
+            return Ok(
+                serde_json::json!({ "error": "the project has errors: a diagram is drawn from code that checks" }),
+            );
+        };
+        let depth = p["depth"].as_u64().map(|d| d.min(8) as usize);
+        let theme = typerule_analysis::graphs::Theme::named(p["theme"].as_str().unwrap_or("auto"));
+        Ok(
+            match typerule_analysis::graphs::graph(
+                &snap.project,
+                model,
+                &checked.report,
+                p["kind"].as_str().unwrap_or(""),
+                p["subject"].as_str().unwrap_or(""),
+                depth,
+            ) {
+                Ok(g) => serde_json::json!({
+                    "svg": typerule_analysis::graphs::svg_with(&g, theme),
+                    "mermaid": typerule_analysis::graphs::mermaid(&g),
+                    "root": snap.project.root.to_string_lossy(),
+                }),
+                Err(e) => serde_json::json!({ "error": e }),
+            },
+        )
+    }
+
     fn new(client: Client, extra: Option<Extra>) -> Backend {
         Backend {
             client,
@@ -253,6 +291,9 @@ impl LanguageServer for Backend {
                     work_done_progress_options: Default::default(),
                 })),
                 document_symbol_provider: Some(OneOf::Left(true)),
+                code_lens_provider: Some(CodeLensOptions {
+                    resolve_provider: Some(false),
+                }),
                 semantic_tokens_provider: Some(
                     SemanticTokensServerCapabilities::SemanticTokensOptions(
                         SemanticTokensOptions {
@@ -502,6 +543,41 @@ impl LanguageServer for Backend {
             changes: Some(changes),
             ..Default::default()
         }))
+    }
+
+    async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
+        let Some(path) = path_of(&params.text_document.uri) else {
+            return Ok(None);
+        };
+        if path.extension().is_none_or(|x| x != "tr") {
+            return Ok(None);
+        }
+        let text = match self.docs.lock().unwrap().get(&path).cloned() {
+            Some(t) => t,
+            None => match std::fs::read_to_string(&path) {
+                Ok(t) => t,
+                Err(_) => return Ok(None),
+            },
+        };
+        let uri = params.text_document.uri.to_string();
+        Ok(Some(
+            diagrams::lenses(&text)
+                .into_iter()
+                .map(|(line, kind, subject)| CodeLens {
+                    range: Range::new(Position::new(line, 0), Position::new(line, 0)),
+                    command: Some(Command {
+                        title: diagrams::title(kind).into(),
+                        command: "typerule.showDiagram".into(),
+                        arguments: Some(vec![
+                            serde_json::json!(uri),
+                            serde_json::json!(kind),
+                            serde_json::json!(subject),
+                        ]),
+                    }),
+                    data: None,
+                })
+                .collect(),
+        ))
     }
 
     async fn document_symbol(

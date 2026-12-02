@@ -2,7 +2,7 @@
   "name": "typerule",
   "displayName": "TypeRule",
   "description": "TypeRule language support: syntax highlighting, diagnostics, go to definition, hover, references, rename, completion, outline; interface files (.tri) checked with the code; the colour themes of typerule.com (TypeRule Dark, TypeRule Light).",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "typerule-lang",
   "private": true,
   "engines": {
@@ -92,7 +92,21 @@
         "uiTheme": "vs",
         "path": "./themes/typerule-light.json"
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "typerule.showDiagram",
+        "title": "TypeRule: Show diagram"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "typerule.showDiagram",
+          "when": "false"
+        }
+      ]
+    }
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

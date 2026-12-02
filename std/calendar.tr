@@ -1,0 +1,19 @@
+# Due dates and payment terms (docs/reference/stdlib.md). Working days are built in:
+# `is_business_day`, `add_business_days`, `business_days_between`, with the holidays a project
+# keeps (`holidays=Holiday.all().map(h => h.date)`) and its weekend (`weekend=[6, 7]`).
+
+
+# The due date of a payment term: `days` after `start`, then the end of that month when
+# `end_of_month` (30 days end of month), then `day_after` days more (end of month + 10).
+fn due_date(start: Date, days: Int, end_of_month: Bool = false, day_after: Int = 0) -> Date:
+    let d = start + days * 1 day
+    if end_of_month:
+        d = d.end_of_month()
+    return d + day_after * 1 day
+
+
+# An amount split into installments due `days` after `start` (`[30, 60, 90]`), each its share of
+# the amount; what rounding leaves goes to the first ones, so that they add up to the amount.
+fn installments(amount: Money, start: Date, days: [Int], end_of_month: Bool = false) -> [(due: Date, amount: Money<amount.currency>)]:
+    require days.any(), "installments: at least one due date"
+    return days.allocate(amount, by=d => 1).map(s => (due: due_date(start, s.item, end_of_month=end_of_month), amount: s.share))

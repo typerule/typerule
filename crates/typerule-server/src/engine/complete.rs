@@ -105,6 +105,17 @@ const NUMBER_METHODS: &[(&str, &str, &str)] = &[
     ),
     ("abs", "abs()", "the absolute value"),
 ];
+/// Of numbers only (not amounts, quantities or prices).
+const MATH_METHODS: &[(&str, &str, &str)] = &[
+    (
+        "pow",
+        "pow(n)",
+        "to the whole power `n`: `(1 + rate).pow(12)`",
+    ),
+    ("sqrt", "sqrt()", "the square root"),
+    ("ln", "ln()", "the natural logarithm"),
+    ("exp", "exp()", "e to this power"),
+];
 const DATE_METHODS: &[(&str, &str, &str)] = &[
     (
         "start_of_month",
@@ -127,6 +138,81 @@ const BUILTINS: &[(&str, &str, &str)] = &[
         "DateRange",
         "DateRange(from, to)",
         "the dates from `from` to `to`, both included",
+    ),
+    (
+        "sha256",
+        "sha256(text)",
+        "the SHA-256 of the text, in hexadecimal",
+    ),
+    (
+        "hmac_sha256",
+        "hmac_sha256(text, key)",
+        "the HMAC-SHA256 of the text with the key, in hexadecimal",
+    ),
+    (
+        "iban_valid",
+        "iban_valid(text)",
+        "a well-formed IBAN (its check digits)",
+    ),
+    (
+        "luhn_valid",
+        "luhn_valid(text)",
+        "the digits pass the Luhn check (cards and others)",
+    ),
+    (
+        "vat_valid",
+        "vat_valid(country, number)",
+        "a well-formed VAT or tax number of the country (`\"IT\"`, `\"DE\"`, `\"US\"`…)",
+    ),
+    (
+        "random_code",
+        "random_code(length)",
+        "a code of letters and digits drawn at random (not in formulas)",
+    ),
+    (
+        "random_int",
+        "random_int(from, to)",
+        "a whole number drawn at random, both ends included (not in formulas)",
+    ),
+    (
+        "is_business_day",
+        "is_business_day(date, holidays=[…], weekend=[6, 7])",
+        "not a day of the weekend nor a holiday",
+    ),
+    (
+        "add_business_days",
+        "add_business_days(date, n, holidays=[…], weekend=[6, 7])",
+        "`n` working days later",
+    ),
+    (
+        "business_days_between",
+        "business_days_between(from, to, holidays=[…], weekend=[6, 7])",
+        "the working days from `from` (included) to `to` (excluded)",
+    ),
+    (
+        "annuity_payment",
+        "annuity_payment(principal, rate, periods)",
+        "the installment of a loan in equal installments",
+    ),
+    (
+        "amortization",
+        "amortization(principal, rate, periods)",
+        "the schedule of a loan in equal installments",
+    ),
+    (
+        "npv",
+        "npv(rate, flows)",
+        "the net present value of cash flows, one per period",
+    ),
+    (
+        "irr",
+        "irr(flows)",
+        "the internal rate of return of cash flows, one per period",
+    ),
+    (
+        "due_date",
+        "due_date(start, days, end_of_month=false, day_after=0)",
+        "the due date of a payment term",
     ),
 ];
 const KEYWORDS: &[&str] = &[
@@ -1193,6 +1279,7 @@ fn members_of(t: &T, typer: &Typer, perms: &Perms, docs: &Docs, out: &mut Vec<It
         T::Text(_) => methods(TEXT_METHODS, out),
         T::Num(k) => {
             methods(NUMBER_METHODS, out);
+            methods(MATH_METHODS, out);
             if *k != Num::Percent {
                 out.push(
                     Item::new("as_percent", "method", ".as_percent()")
@@ -1237,7 +1324,8 @@ fn method_signature(t: &T, name: &str, model: &Model, docs: &Docs) -> Option<(St
     match unopt(t) {
         T::Table(_) | T::Coll { .. } => find(METHODS),
         T::Text(_) => find(TEXT_METHODS),
-        T::Num(_) | T::Money { .. } | T::Qty { .. } | T::Price { .. } => find(NUMBER_METHODS),
+        T::Num(_) => find(NUMBER_METHODS).or_else(|| find(MATH_METHODS)),
+        T::Money { .. } | T::Qty { .. } | T::Price { .. } => find(NUMBER_METHODS),
         T::Date | T::DateTime => find(DATE_METHODS),
         T::DateRange => find(RANGE_METHODS),
         T::Ent(e) => {

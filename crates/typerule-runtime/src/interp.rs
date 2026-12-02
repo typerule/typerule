@@ -23,6 +23,7 @@ mod query;
 mod retention;
 pub use retention::COLD_FORCE as retention_cold_force;
 mod scripts;
+mod stdlib;
 mod verify;
 mod viewer;
 pub use query::{Groups, KeyVal, Page, Spec};
@@ -377,6 +378,11 @@ pub struct Interp<'m> {
     pub m: &'m Model,
     pub store: Store,
     pub clock: NaiveDateTime,
+    /// What `random_code` and `random_int` draw from: the engine gives each transaction its own
+    /// and keeps it with the transaction, so a replay draws the same values (`stdlib.rs`).
+    pub seed: [u8; 32],
+    /// How many values were drawn from `seed` (> 0: the transaction keeps its seed)
+    pub draws: u64,
     pub user: Option<Id>,
     pub company: Option<Id>,
     pub cause: Rc<Cause>,
@@ -585,6 +591,8 @@ impl<'m> Interp<'m> {
             m,
             store: Store::default(),
             clock,
+            seed: [0; 32],
+            draws: 0,
             user: None,
             company: None,
             cause: Rc::new(Cause {
@@ -1060,6 +1068,8 @@ impl<'m> Interp<'m> {
             V::Date(dt) => Ok(match name {
                 "month" => V::YearMonth(dt.year(), dt.month()),
                 "year" => V::Int(dt.year() as i64),
+                "month_number" => V::Int(dt.month() as i64),
+                "day" => V::Int(dt.day() as i64),
                 "weekday" => V::Int(dt.weekday().number_from_monday() as i64),
                 _ => V::None,
             }),
@@ -1070,6 +1080,8 @@ impl<'m> Interp<'m> {
                     "date" => V::Date(l.date()),
                     "month" => V::YearMonth(l.year(), l.month()),
                     "year" => V::Int(l.year() as i64),
+                    "month_number" => V::Int(l.month() as i64),
+                    "day" => V::Int(l.day() as i64),
                     "hour" => V::Int(l.hour() as i64),
                     "minute" => V::Int(l.minute() as i64),
                     "weekday" => V::Int(l.weekday().number_from_monday() as i64),
@@ -4132,6 +4144,10 @@ impl<'m> Interp<'m> {
             let (pos, _) = self.eval_args(args, ctx)?;
             return self.apply(&f, pos);
         }
+        // sha256, vat_valid, random_code, add_business_days…: stdlib.rs
+        if let Some(v) = self.std_fn(n, args, ctx)? {
+            return Ok(v);
+        }
         // signatures of documents, by a signer of typerule.toml
         if matches!(n, "sign" | "p7m" | "xades" | "pgp_sign" | "pgp_encrypt")
             && !self.m.fns.iter().any(|f| f.name == n)
@@ -4662,6 +4678,10 @@ impl<'m> Interp<'m> {
 
     fn scalar_method(&mut self, base: V, name: &str, pos: Vec<V>, named: Vec<(String, V)>) -> R<V> {
         let arg = |i: usize| pos.get(i).cloned().unwrap_or(V::None);
+        // pow, sqrt, ln, exp: stdlib.rs
+        if let Some(v) = stdlib::number_method(&base, name, &pos)? {
+            return Ok(v);
+        }
         Ok(match (&base, name) {
             (V::Money { amt, cur }, "round") => {
                 match named
@@ -4814,6 +4834,10 @@ impl<'m> Interp<'m> {
         args: &[Arg],
         ctx: &mut Ctx,
     ) -> R<V> {
+        // median, percentile, variance, stddev: stdlib.rs
+        if let Some(v) = self.stats(&items, name, args, ctx)? {
+            return Ok(v);
+        }
         let f = self.lambda_arg(args, ctx, 0, None)?;
         let wrap = |v: Vec<V>| if set { V::Set(Rc::new(v)) } else { list(v) };
         let map = |s: &mut Self, x: &V| -> R<V> {
@@ -4914,6 +4938,35 @@ impl<'m> Interp<'m> {
                 } else {
                     items[items.len() - n..].to_vec()
                 }))
+            }
+            // weighted: `lines.avg(l => l.price, by=l => l.qty.raw)`, Σ v·w / Σ w
+            "avg" if args.iter().any(|a| a.name.as_deref() == Some("by")) => {
+                let Some(by) = self.lambda_arg(args, ctx, 0, Some("by"))? else {
+                    return fail("avg(by=…) takes the weight of each element: `by=l => l.qty.raw`");
+                };
+                let mut acc = V::Int(0);
+                let mut weights = V::Int(0);
+                for x in &items {
+                    let v = map(self, x)?;
+                    let w = self.apply(&by, vec![x.clone()])?;
+                    if v.is_none() || w.is_none() {
+                        return fail(format!("avg: a value or its weight is none (of {x}): give it a default with `??` or leave it out with `where`"));
+                    }
+                    let vw = self.binop(BinOp::Mul, v, w.clone())?;
+                    acc = self.add_sub(true, acc, vw)?;
+                    weights = self.add_sub(true, weights, w)?;
+                }
+                if items.is_empty() {
+                    return Ok(V::None);
+                }
+                if weights.num().is_some_and(|w| w.is_zero()) {
+                    return fail("avg(by=…): the weights add up to zero");
+                }
+                let acc = match acc {
+                    V::Int(i) => V::Dec(Decimal::from(i)),
+                    other => other,
+                };
+                Ok(self.binop(BinOp::Div, acc, weights)?.normalized())
             }
             "avg" => {
                 let mut acc = V::Int(0);

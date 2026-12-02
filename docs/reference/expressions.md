@@ -279,6 +279,7 @@ entity implementing a trait).
 | `.group_by(x => key)` · `.group_by(x => key, x => key2)` | a list of groups `(key, items)` or `(key, key2, items)` | in order of first appearance; read with `g.key`, `g.key2`, `g.items`; [below](#group-by) |
 | `.allocate(total, by=x => w)` | a list of `(item, share)` tuples | see [below](#allocate) |
 | `.is_contiguous()` | whole numbers with no gaps and no duplicates | |
+| `.median()` · `.percentile(p)` · `.variance()` · `.stddev()` · `.avg(x => v, by=x => w)` | statistics | see [The standard library](/reference/stdlib#statistics) |
 | `Entity.all()` | the list of all records of the entity | |
 
 ```typerule
@@ -391,6 +392,7 @@ tree = {self} + self.closure(l => l.children)
 | `.abs()` | `Money`, `Price`, `Qty`, numbers | the absolute value |
 | `.to(unit)` | `Qty`, `Price`, `Duration` | converted ([Types](/reference/types#conversions)) |
 | `.as_percent()` | `Decimal`, `Int`, `Percent` | the same number as a `Percent`: `0.25.as_percent()` is `25%`, `3.as_percent()` is `300%` |
+| `.pow(n)` · `.sqrt()` · `.ln()` · `.exp()` | numbers | see [The standard library](/reference/stdlib#numbers) |
 | `.raw` | `Money`, `Price`, `Qty`, numbers | the bare number |
 | `.currency` | `Money` | the `Currency` record |
 
@@ -399,6 +401,8 @@ tree = {self} + self.closure(l => l.children)
 | Method or field | Applies to | Result |
 |---|---|---|
 | `.year` | `Date`, `DateTime` | `Int` |
+| `.month_number` · `.day` | `Date`, `DateTime` | `Int`: the month (1 to 12) and the day of the month |
+| `.weekday` | `Date`, `DateTime` | `Int`: 1 Monday … 7 Sunday |
 | `.month` | `Date`, `DateTime` | the year and month: `2026-11-21.month == 2026-11` |
 | `.date` | `DateTime` | the `Date` |
 | `.start_of_month()` | `Date`, `DateTime` | the first day of the month (a `DateTime`: at 00:00:00) |
@@ -433,6 +437,7 @@ tree = {self} + self.closure(l => l.children)
 | `affected(Entity)` | how many records of the entity the change created or changed | in the `expect:` block of a change |
 | `add(column=value, …)` | — | only in a `post to` block ([Ledgers](/reference/ledgers)) |
 | a metric | its value | `revenue(company, period)` ([Metrics](/reference/metrics)) |
+| `sha256`, `vat_valid`, `iban_valid`, `random_code`, `add_business_days`, `annuity_payment`, `due_date`… | | the [standard library](/reference/stdlib) |
 
 `today()` and `now()` are forbidden in formulas, because a formula must always give the same
 result from the same data (which is also what lets the engine keep it stored and up to date,

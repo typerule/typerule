@@ -41,6 +41,8 @@ pub const STD_SOURCES: &[(&str, &str)] = &[
     ("uom", include_str!("../../../std/uom.tr")),
     ("org", include_str!("../../../std/org.tr")),
     ("time", include_str!("../../../std/time.tr")),
+    ("finance", include_str!("../../../std/finance.tr")),
+    ("calendar", include_str!("../../../std/calendar.tr")),
 ];
 
 /// The families of units a project may add to those of `std.uom` (`[project] units = ["us"]`

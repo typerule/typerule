@@ -10,6 +10,7 @@ mod certify;
 pub mod clock;
 pub mod deps;
 mod format;
+pub mod graphs;
 mod trace;
 
 pub use certify::{fingerprints, read_lock, verify_lock, write_lock, LockEntry};

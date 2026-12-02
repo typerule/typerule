@@ -117,6 +117,34 @@ pub fn check(files: &str) -> String {
     })())
 }
 
+/// A diagram of the code (`kind`: flow, effects, rules, formula), as SVG and Mermaid, with the
+/// graph itself.
+#[wasm_bindgen]
+pub fn graph(files: &str, kind: &str, subject: &str) -> String {
+    answer((|| {
+        let project = project(files)?;
+        let checked = typerule_analysis::check(&project);
+        let Some(model) = &checked.model else {
+            return Err(
+                "the project has errors: a diagram is drawn from code that checks".to_string(),
+            );
+        };
+        let g = typerule_analysis::graphs::graph(
+            &project,
+            model,
+            &checked.report,
+            kind,
+            subject,
+            None,
+        )?;
+        Ok(json!({
+            "svg": typerule_analysis::graphs::svg(&g),
+            "mermaid": typerule_analysis::graphs::mermaid(&g),
+            "graph": g,
+        }))
+    })())
+}
+
 /// The `test` blocks, each on a fresh in-memory database.
 #[wasm_bindgen]
 pub fn test(files: &str) -> String {

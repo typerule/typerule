@@ -54,6 +54,10 @@ const COLL: &[(&str, &str)] = &[
     ("sort_by", "ordered by a value"),
     ("group_by", "groups by one or two keys: (key, key2, items)"),
     ("avg", "the mean of the values"),
+    ("median", "the middle value"),
+    ("percentile", "the value below which p of them fall"),
+    ("variance", "the variance of a sample"),
+    ("stddev", "the standard deviation of a sample"),
     ("distinct", "without repetitions"),
     ("allocate", "split an amount in proportion, to the cent"),
 ];
@@ -79,9 +83,21 @@ const NUMERIC: &[(&str, &str)] = &[
     ("round", "rounded (to the currency's decimals)"),
     ("abs", "absolute value"),
 ];
+/// Of numbers only, with those of NUMERIC.
+const MATH: &[(&str, &str)] = &[
+    ("round", "rounded (to the currency's decimals)"),
+    ("abs", "absolute value"),
+    ("pow", "to a whole power"),
+    ("sqrt", "square root"),
+    ("ln", "natural logarithm"),
+    ("exp", "e to this power"),
+];
 const DATE: &[(&str, &str)] = &[
     ("month", "year and month"),
     ("year", "the year"),
+    ("month_number", "the month, 1 to 12"),
+    ("day", "the day of the month"),
+    ("weekday", "1 Monday … 7 Sunday"),
     ("end_of_month", "last day of the month"),
 ];
 const MEMBER_KEYWORDS: &[&str] = &[
@@ -154,6 +170,10 @@ impl Engine {
         let path = body["path"].as_str().unwrap_or("");
         let abs = self.root.join(path);
         let state = self.ide_state(&body["buffers"])?;
+        // a diagram of the code: `{op: "graph", kind, subject, depth?, format: svg|mermaid|json}`
+        if op == "graph" {
+            return graph(&self.types_for(&state), body);
+        }
         let Some(file) = state.project.files().find(|f| f.path == abs) else {
             return Err((404, format!("{path}: not a file of the project")));
         };
@@ -521,10 +541,10 @@ impl Engine {
                             || t.starts_with("Qty")
                             || t.starts_with("Price")
                             || t.starts_with("Exact")
-                            || t == "Decimal"
-                            || t == "Int"
                         {
                             NUMERIC
+                        } else if t == "Decimal" || t == "Int" || t == "Percent" {
+                            MATH
                         } else if t.starts_with('[') {
                             COLL
                         } else {
@@ -896,5 +916,37 @@ impl Engine {
                 "distinct": distinct, "top": top, "numeric": numeric, "boolean": boolean,
             }),
         ))
+    }
+}
+
+/// A diagram of the code (typerule_analysis::graphs) of the last project that checked: its SVG,
+/// its Mermaid, and the graph itself, so that a client can make its boxes go to the code.
+fn graph(state: &IdeState, body: &J) -> Result<Reply, Fail> {
+    let Some(model) = &state.checked.model else {
+        return Err((
+            422,
+            "the project has errors: a diagram is drawn from code that checks".into(),
+        ));
+    };
+    let kind = body["kind"].as_str().unwrap_or("");
+    let subject = body["subject"].as_str().unwrap_or("");
+    let depth = body["depth"].as_u64().map(|d| d.min(8) as usize);
+    match typerule_analysis::graphs::graph(
+        &state.project,
+        model,
+        &state.checked.report,
+        kind,
+        subject,
+        depth,
+    ) {
+        Ok(g) => Ok(reply(
+            200,
+            json!({
+                "svg": typerule_analysis::graphs::svg_with(&g, typerule_analysis::graphs::Theme::named(body["theme"].as_str().unwrap_or("auto"))),
+                "mermaid": typerule_analysis::graphs::mermaid(&g),
+                "graph": g,
+            }),
+        )),
+        Err(e) => Err((404, e)),
     }
 }
