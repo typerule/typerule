@@ -11,7 +11,8 @@ typerule test [path] [--filter text] [--explain text] [--json] [--db sqlite|post
 typerule explain <tx> [--replay] [--server URL] [--token T] [--json]
 typerule why-not <Entity#id> [--server URL] [--token T] [--json]
 typerule trace <Entity.field> [path]
-typerule graph flow|effects|rules|formula <subject> [path] [--format svg|mermaid|json] [--depth n] [--out file]
+typerule graph state|sequence|rules|formula <subject> [path] [--format text|json|svg] [--depth n] [--out file]
+typerule graph sequence --test "name" [path]
 typerule certify [name…] [--approved-by who] [path]
 typerule fmt [--check] [path]
 typerule db init|status|migrate [--dry-run]|verify|provisional|sweep|fixture <name> [path] [--url URL]
@@ -192,20 +193,22 @@ entities that post to it. Error for an unknown target: `` unknown entity `Foo` `
 A diagram of the code, one subject at a time: see [Diagrams](/reference/diagrams).
 
 ```bash
-typerule graph flow SalesOrder.state examples/extended                 # Mermaid on the terminal
-typerule graph effects SalesOrder.confirm --out confirm.svg            # an SVG image
-typerule graph formula SalesOrder.total --format json                  # the graph, for a program
+typerule graph state Order.state examples/lifecycle          # a state diagram (Mermaid)
+typerule graph sequence Order.submit examples/lifecycle      # what an action sets in motion
+typerule graph sequence --test "from the cart" examples/lifecycle   # what a test did
+typerule graph rules Order examples/lifecycle                # a table (Markdown)
+typerule graph formula Order.total --out total.svg           # a graph, as SVG
 ```
 
 | Option | Meaning |
 |---|---|
-| `--format svg\|mermaid\|json` | what is written; without it, from the extension of `--out`, else Mermaid |
+| `--format text\|json\|svg` | text: Mermaid (Markdown for the rules), the default; json: the diagram as data; svg: for a formula only, the others Mermaid draws (`mmdc` makes an SVG of the text) |
 | `--out file` | written to the file instead of the terminal |
-| `--depth n` | how far `effects` follows what happens (3 when not given) |
+| `--depth n` | how far a sequence follows the calls (3 when not given) |
+| `--test "name"` | the sequence of what the test whose name contains it did |
 
-What was left out (past the depth, past 80 boxes) is said on the error output:
-`left out: what follows on Invoice enters Posted (past the depth 3)`. An unknown subject is an
-error: `` `SalesOrder` has no action `fly` ``.
+What was left out (past the depth, past the most lines) is said on the error output. An unknown
+subject is an error: `` `SalesOrder` has no action `fly`: its actions are cancel, confirm, … ``.
 
 ### `typerule explain` and `typerule why-not`
 

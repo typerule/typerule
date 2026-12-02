@@ -98,7 +98,7 @@ impl Backend {
         let depth = p["depth"].as_u64().map(|d| d.min(8) as usize);
         let theme = typerule_analysis::graphs::Theme::named(p["theme"].as_str().unwrap_or("auto"));
         Ok(
-            match typerule_analysis::graphs::graph(
+            match typerule_analysis::graphs::diagram(
                 &snap.project,
                 model,
                 &checked.report,
@@ -106,9 +106,10 @@ impl Backend {
                 p["subject"].as_str().unwrap_or(""),
                 depth,
             ) {
-                Ok(g) => serde_json::json!({
-                    "svg": typerule_analysis::graphs::svg_with(&g, theme),
-                    "mermaid": typerule_analysis::graphs::mermaid(&g),
+                Ok(d) => serde_json::json!({
+                    "text": d.text(),
+                    "svg": d.svg(theme),
+                    "diagram": d,
                     "root": snap.project.root.to_string_lossy(),
                 }),
                 Err(e) => serde_json::json!({ "error": e }),

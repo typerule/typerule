@@ -1,13 +1,17 @@
-//! `typerule graph <kind> <subject> [path] [--format svg|mermaid|json] [--depth n] [--out file]`:
-//! a diagram of the code (typerule_analysis::graphs), one subject at a time.
+//! `typerule graph state|sequence|rules|formula <subject> [path] [--format text|svg|json] [--depth n]
+//! [--out file]`: a diagram of the code (typerule_analysis::graphs), one subject at a time.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 pub fn main(args: &[String]) -> ExitCode {
-    let pos = super::positionals(args, &["--format", "--depth", "--out"]);
+    let mut pos = super::positionals(args, &["--format", "--depth", "--out", "--test"]);
+    // `sequence --test "name" [path]`: no subject, the test is
+    if args.iter().any(|a| a == "--test") && pos.len() <= 2 {
+        pos.insert(1, String::new());
+    }
     let (Some(kind), Some(subject)) = (pos.first(), pos.get(1)) else {
-        eprintln!("usage: typerule graph <kind> <subject> [path] [--format svg|mermaid|json] [--depth n] [--out file]");
+        eprintln!("usage: typerule graph <kind> <subject> [path] [--format text|svg|json] [--depth n] [--out file]\n       typerule graph sequence --test \"name\" [path]");
         for (k, what) in typerule_analysis::graphs::KINDS {
             eprintln!("  {k:<8} {what}");
         }
@@ -43,7 +47,39 @@ pub fn main(args: &[String]) -> ExitCode {
         eprintln!("error: the project has errors, run `typerule check`");
         return ExitCode::FAILURE;
     };
-    let g = match typerule_analysis::graphs::graph(
+    // `sequence --test "name"`: what the test did, recorded as it ran
+    if let Some(test) = super::flag(args, "--test") {
+        let results = match typerule_runtime::run_tests_explained(&project, Some(&test), None) {
+            Ok(r) => r,
+            Err(_) => {
+                eprintln!("error: the project has errors, run `typerule check`");
+                return ExitCode::FAILURE;
+            }
+        };
+        let Some(r) = results.first() else {
+            eprintln!("error: no test named like `{test}`");
+            return ExitCode::FAILURE;
+        };
+        let text = typerule_runtime::sequence_of(
+            model,
+            r.explain.as_ref().unwrap_or(&Default::default()),
+            &r.name,
+        );
+        return match out {
+            Some(file) => match std::fs::write(&file, text) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {file}: {e}");
+                    ExitCode::FAILURE
+                }
+            },
+            None => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+        };
+    }
+    let g = match typerule_analysis::graphs::diagram(
         &project,
         model,
         &checked.report,
@@ -58,8 +94,15 @@ pub fn main(args: &[String]) -> ExitCode {
         }
     };
     let text = match format.as_str() {
-        "svg" => typerule_analysis::graphs::svg(&g),
-        "mermaid" => typerule_analysis::graphs::mermaid(&g),
+        // Mermaid for a state, a sequence, a formula; Markdown for the rules
+        "text" | "mermaid" | "markdown" => g.text(),
+        "svg" => match g.svg(typerule_analysis::graphs::Theme::Auto) {
+            Some(s) => s,
+            None => {
+                eprintln!("error: a {} diagram is Mermaid text, drawn by Mermaid (Studio, the code editors, GitHub; `mmdc` makes an SVG of it)", g.kind);
+                return ExitCode::FAILURE;
+            }
+        },
         "json" => match serde_json::to_string_pretty(&g) {
             Ok(t) => t,
             Err(e) => {
@@ -68,7 +111,7 @@ pub fn main(args: &[String]) -> ExitCode {
             }
         },
         other => {
-            eprintln!("error: no format `{other}`: svg, mermaid or json");
+            eprintln!("error: no format `{other}`: text, mermaid, svg or json");
             return ExitCode::FAILURE;
         }
     };

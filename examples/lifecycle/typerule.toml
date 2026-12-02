@@ -1,0 +1,34 @@
+[project]
+name = "lifecycle"
+title = "An order's whole life: approval, payment, warehouse, carrier, refunds, deadlines"
+
+[vars]
+PSP_KEY = { secret = true, description = "the payment provider's API key" }
+PSP_HOOK_SECRET = { secret = true, description = "signs the payment provider's webhooks" }
+WMS_TOKEN = { secret = true, description = "the warehouse system's token" }
+WMS_HOOK_SECRET = { secret = true, description = "signs the warehouse's webhooks" }
+SMTP_PASSWORD = { secret = true }
+
+# The payment provider: we ask for a payment or a refund, it tells us when it is paid.
+[connections.psp]
+kind = "http"
+url = "https://api.psp.example.com/v1"
+api_key = { var = "PSP_KEY" }
+inbound_signature = "hmac"
+inbound_secret = { var = "PSP_HOOK_SECRET" }
+
+# The warehouse system: we send what to pick, it tells us when the parcel left.
+[connections.wms]
+kind = "http"
+url = "https://wms.example.com/api"
+bearer = { var = "WMS_TOKEN" }
+inbound_signature = "hmac"
+inbound_secret = { var = "WMS_HOOK_SECRET" }
+
+# The mail server, for the customer.
+[connections.mail]
+kind = "smtp"
+url = "smtps://smtp.example.com:465"
+user = "orders@shop.example.com"
+password = { var = "SMTP_PASSWORD" }
+from = "Shop <orders@shop.example.com>"

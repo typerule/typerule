@@ -17,7 +17,7 @@ pub mod value;
 
 pub use interp::retention_cold_force as cold_force;
 pub use interp::unique_message;
-pub use interp::{code_fingerprint, Recorder, Request, Step};
+pub use interp::{code_fingerprint, sequence_of, Recorder, Request, Step};
 pub use interp::{expire_terms, term_key, Due};
 pub use interp::{
     ChangeDiff, Commit, CommitError, CommitSink, Conflict, Ctx, Flow, Groups, Interp, KeyVal, Page,

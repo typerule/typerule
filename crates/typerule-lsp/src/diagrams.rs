@@ -34,14 +34,14 @@ pub fn lenses(text: &str) -> Vec<(u32, &'static str, String)> {
             continue;
         }
         if let Some(f) = t.strip_prefix("flow ").and_then(|r| r.split(':').next()) {
-            out.push((n as u32, "flow", format!("{e}.{}", f.trim())));
+            out.push((n as u32, "state", format!("{e}.{}", f.trim())));
         } else if let Some(a) = t.strip_prefix("action ") {
             let name: String = a
                 .chars()
                 .take_while(|c| c.is_alphanumeric() || *c == '_')
                 .collect();
             if !name.is_empty() {
-                out.push((n as u32, "effects", format!("{e}.{name}")));
+                out.push((n as u32, "sequence", format!("{e}.{name}")));
             }
         }
     }
@@ -51,8 +51,8 @@ pub fn lenses(text: &str) -> Vec<(u32, &'static str, String)> {
 /// The title of a lens.
 pub fn title(kind: &str) -> &'static str {
     match kind {
-        "flow" => "Diagram: the flow",
-        "effects" => "Diagram: what happens",
-        _ => "Diagram: the rules",
+        "state" => "Diagram: the states",
+        "sequence" => "Diagram: what happens",
+        _ => "Rules",
     }
 }

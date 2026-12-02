@@ -931,7 +931,30 @@ fn graph(state: &IdeState, body: &J) -> Result<Reply, Fail> {
     let kind = body["kind"].as_str().unwrap_or("");
     let subject = body["subject"].as_str().unwrap_or("");
     let depth = body["depth"].as_u64().map(|d| d.min(8) as usize);
-    match typerule_analysis::graphs::graph(
+    // the sequence of what a test did, recorded as it ran
+    if let Some(test) = body["test"].as_str() {
+        let results = typerule_runtime::run_tests_explained(&state.project, Some(test), None)
+            .map_err(|d| {
+                (
+                    422,
+                    d.first().map_or_else(
+                        || "the project has errors".to_string(),
+                        |d| d.message.clone(),
+                    ),
+                )
+            })?;
+        let Some(r) = results.into_iter().find(|r| r.name.contains(test)) else {
+            return Err((404, format!("no test named like `{test}`")));
+        };
+        let rec = r.explain.unwrap_or_default(); // fallback: never, the run records
+        let text = typerule_runtime::sequence_of(model, &rec, &r.name);
+        return Ok(reply(
+            200,
+            json!({ "text": text, "diagram": { "kind": "sequence", "subject": r.name, "title": r.name, "mermaid": text }, "passed": r.passed, "message": r.message }),
+        ));
+    }
+    let theme = typerule_analysis::graphs::Theme::named(body["theme"].as_str().unwrap_or("auto"));
+    match typerule_analysis::graphs::diagram(
         &state.project,
         model,
         &state.checked.report,
@@ -939,13 +962,9 @@ fn graph(state: &IdeState, body: &J) -> Result<Reply, Fail> {
         subject,
         depth,
     ) {
-        Ok(g) => Ok(reply(
+        Ok(d) => Ok(reply(
             200,
-            json!({
-                "svg": typerule_analysis::graphs::svg_with(&g, typerule_analysis::graphs::Theme::named(body["theme"].as_str().unwrap_or("auto"))),
-                "mermaid": typerule_analysis::graphs::mermaid(&g),
-                "graph": g,
-            }),
+            json!({ "text": d.text(), "svg": d.svg(theme), "diagram": d }),
         )),
         Err(e) => Err((404, e)),
     }

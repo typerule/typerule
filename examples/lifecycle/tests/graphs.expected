@@ -1,0 +1,205 @@
+# The diagrams of the examples (core-tests: typerule-analysis/tests/it/graphs.rs).
+# Regenerate with: UPDATE_GOLDEN=1 cargo test -p typerule-analysis --test it graphs
+
+## lifecycle: graph state Order.state
+%% the states of Order.state
+stateDiagram-v2
+  direction TB
+  [*] --> Draft
+  Draft --> Submitted : user · submit()
+  Submitted --> Approved : when total < 1000.00 EUR
+  Submitted --> WaitingApproval : when total >= 1000.00 EUR
+  WaitingApproval --> Approved : user · approve()
+  WaitingApproval --> Cancelled : user · reject()
+  Approved --> PaymentPending : on entry · request_payment()
+  PaymentPending --> Paid : message PaymentConfirmed · mark_paid()
+  PaymentPending --> Approved : PaymentRequested failed or message PaymentConfirmed · payment_failed() [when payment_attempts < 3]
+  PaymentPending --> Cancelled : PaymentRequested failed or message PaymentConfirmed · payment_failed() [when payment_attempts >= 3]
+  Paid --> Picking : on entry · start_picking()
+  Picking --> Shipped : message ShipmentUpdate · ship()
+  Shipped --> Delivered : message ShipmentUpdate · deliver()
+  Delivered --> Closed : after 14 days · close()
+  PaymentPending --> Cancelled : after 48 hours · cancel() [unless payment_ref != none]
+  Refunding --> Refunded : RefundRequested delivered · refunded()
+  Closed --> [*]
+  Cancelled --> [*]
+  Refunded --> [*]
+  note right of Cancelled : on entry · emit CustomerMail
+  note right of Cancelled : user · cancel() [unless payment_ref != none] from Draft, Submitted, WaitingApproval, Approved
+  note right of Paid : on entry · emit PickingRequested, emit CustomerMail
+  note right of Refunding : on entry · emit RefundRequested
+  note right of Refunding : user · refund() from Paid, Picking, Delivered
+  note right of Shipped : on entry · emit CustomerMail
+  note right of WaitingApproval : after 24 hours · emit CustomerMail
+
+## lifecycle: graph sequence Order.submit
+%% when Order.submit() runs
+sequenceDiagram
+  actor User
+  participant Order
+  participant psp
+  participant mail
+  User->>Order: submit()
+  Note over Order: → Submitted
+  alt total < 1000.00 EUR
+  Note over Order: → Approved
+  Note over Order: on entry Approved
+  Order->>Order: request_payment()
+  Note over Order: → PaymentPending
+  Note over Order: waits in PaymentPending for<br/>after 48 hours → cancel()<br/>message PaymentConfirmed from psp → mark_paid()<br/>PaymentRequested failed → payment_failed()<br/>message PaymentConfirmed from psp → payment_failed()
+  Note over Order: commit
+  Order-)psp: PaymentRequested
+  alt delivered
+  psp--)Order: delivered
+  else failed
+  psp->>Order: payment_failed()
+  alt payment_attempts < 3
+  Note over Order: → Approved (again  as above)
+  else payment_attempts >= 3
+  Note over Order: → Cancelled
+  Note over Order: on entry Cancelled
+  Note over Order: commit
+  Order-)mail: CustomerMail
+  end
+  end
+  else total >= 1000.00 EUR
+  Note over Order: → WaitingApproval
+  Note over Order: waits in WaitingApproval for<br/>a user · approve(), cancel(), reject()
+  end
+
+## lifecycle: graph sequence Order.mark_paid
+%% when Order.mark_paid() runs
+sequenceDiagram
+  actor User
+  participant Order
+  participant wms
+  participant mail
+  User->>Order: mark_paid()
+  Note over Order: → Paid
+  Note over Order: on entry Paid
+  Order->>Order: start_picking()
+  Note over Order: → Picking
+  Note over Order: waits in Picking for<br/>message ShipmentUpdate from wms → ship()<br/>a user · refund()
+  Note over Order: commit
+  Order-)wms: PickingRequested
+  alt failed
+  wms--)Order: failed
+  end
+  Order-)mail: CustomerMail
+
+## lifecycle: graph rules Order
+| Kind | Rule | Condition | Reads | At |
+|---|---|---|---|---|
+| check | An order cannot be negative | total >= 0.00 EUR | total | orders.tr:28 |
+| check | The customer is blocked | (not customer.blocked) or (state in {Draft, Cancelled}) | customer, state | orders.tr:29 |
+| frozen | frozen, except notes | when state in {Closed, Refunded} | state | orders.tr:30 |
+| guard | payment_failed() takes PaymentPending → Approved | when payment_attempts < 3 | payment_attempts | orders.tr:40 |
+| guard | payment_failed() takes PaymentPending → Cancelled | when payment_attempts >= 3 | payment_attempts | orders.tr:41 |
+| guard | cancel() refused from Draft \| Submitted \| WaitingApproval \| Approved \| PaymentPending | while payment_ref != none | payment_ref | orders.tr:46 |
+
+## lifecycle: graph formula Order.total
+%% what Order.total reads
+flowchart LR
+  n0["Order.total<br/><small>= lines.sum(l => l.amount)</small>"]
+  n1[("Order.lines")]
+  n2["OrderLine.amount<br/><small>= (product.price * qty).round()</small>"]
+  n3[("OrderLine.product")]
+  n4[("OrderLine.qty")]
+  n5[("Product.price")]
+  n1 -.-> n0
+  n2 -.-> n0
+  n3 -.-> n2
+  n4 -.-> n2
+  n5 -.-> n2
+
+## extended: graph state SalesOrder.state
+%% the states of SalesOrder.state
+stateDiagram-v2
+  direction TB
+  [*] --> Draft
+  Draft --> Sent : user · send()
+  Draft --> Confirmed : user · confirm()
+  Sent --> Confirmed : user · confirm()
+  Confirmed --> Locked : user · lock()
+  Locked --> [*]
+  Cancelled --> [*]
+  Cancelled
+  note right of Cancelled : user · cancel() [unless deliveries.any(t => t.state is Done)] from Draft, Sent, Confirmed
+
+## extended: graph state Invoice
+%% the states of Invoice.state
+stateDiagram-v2
+  direction TB
+  [*] --> Draft
+  Draft --> Posted : user · post()
+  Draft --> Cancelled : user · cancel()
+  Posted --> Cancelled : user · cancel() [unless paid > 0]
+  Cancelled --> [*]
+  note right of Posted : on entry · JournalEntry.post()
+
+## extended: graph sequence Invoice.post
+%% when Invoice.post() runs
+sequenceDiagram
+  actor User
+  participant Invoice
+  participant JournalEntry
+  User->>Invoice: post()
+  Note over Invoice: → Posted
+  Note over Invoice: on entry Posted
+  Invoice->>JournalEntry: post()
+  Note over JournalEntry: → Posted
+  Note over Invoice: waits in Posted for<br/>a user · cancel()
+
+## extended: graph rules SalesOrder
+| Kind | Rule | Condition | Reads | At |
+|---|---|---|---|---|
+| check | La scadenza dell'offerta precede la data | valid_until >= date | valid_until, date | sales.tr:41 |
+| where | customer where p => (p.as_customer != none) and (not p.as_customer.blocked) | p => (p.as_customer != none) and (not p.as_customer.blocked) | customer | sales.tr:13 |
+| required | confirmed_at is required | when state in {Confirmed, Locked} | state | sales.tr:27 |
+| frozen | frozen, except notes | when state in {Confirmed, Locked, Cancelled} | state | sales.tr:42 |
+| guard | cancel() refused from Draft \| Sent \| Confirmed | while deliveries.any(t => t.state is Done) | deliveries, state | sales.tr:48 |
+
+## extended: graph formula Product.on_hand
+%% what Product.on_hand reads
+flowchart LR
+  n0["Product.on_hand<br/><small>= Stock.where(s => (s.product == self) and s.lo…</small>"]
+  n1["Location.is_internal<br/><small>= kind is Internal</small>"]
+  n2["Stock (ledger)"]
+  n3[("Stock.location")]
+  n4[("Stock.product")]
+  n5[("Stock.qty")]
+  n6[("Location.kind")]
+  n7[("LandedCost.company")]
+  n8[("LandedCost.state")]
+  n9[("StockMove.company")]
+  n10[("StockMove.dest")]
+  n11[("StockMove.lot")]
+  n12[("StockMove.product")]
+  n13["StockMove.qty_base<br/><small>= qty.to(product.uom)</small>"]
+  n14[("StockMove.source")]
+  n15[("StockMove.state")]
+  n16["StockMove.value<br/><small>= (qty_base * unit_cost).round()</small>"]
+  n17[("Product.uom")]
+  n18[("StockMove.qty")]
+  n19[("StockMove.unit_cost")]
+  n1 -.-> n0
+  n2 -.-> n0
+  n3 -.-> n0
+  n4 -.-> n0
+  n5 -.-> n0
+  n6 -.-> n1
+  n7 -.-> n2
+  n8 -.-> n2
+  n9 -.-> n2
+  n10 -.-> n2
+  n11 -.-> n2
+  n12 -.-> n2
+  n13 -.-> n2
+  n14 -.-> n2
+  n15 -.-> n2
+  n16 -.-> n2
+  n17 -.-> n13
+  n12 -.-> n13
+  n18 -.-> n13
+  n13 -.-> n16
+  n19 -.-> n16

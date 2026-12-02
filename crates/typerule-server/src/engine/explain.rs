@@ -184,6 +184,7 @@ impl Engine {
             "same_code": kept["same_code"],
             "ended": match r { Ok(()) => "the same as committed".to_string(), Err(e) => format!("differently: {e:?}") },
             "text": rec.text(),
+            "sequence": typerule_runtime::sequence_of(model, &rec, &format!("transaction {tx}, run again")),
             "steps": rec.steps,
         }))
     }

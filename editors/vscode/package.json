@@ -109,6 +109,7 @@
     }
   },
   "dependencies": {
+    "mermaid": "11.4.1",
     "vscode-languageclient": "^9.0.1"
   }
 }

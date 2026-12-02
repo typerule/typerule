@@ -25,7 +25,7 @@ pub use retention::COLD_FORCE as retention_cold_force;
 mod explain;
 mod scripts;
 mod stdlib;
-pub use explain::{code_fingerprint, Recorder, Step};
+pub use explain::{code_fingerprint, sequence_of, Recorder, Step};
 mod verify;
 mod viewer;
 pub use query::{Groups, KeyVal, Page, Spec};

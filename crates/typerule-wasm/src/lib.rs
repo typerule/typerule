@@ -129,7 +129,7 @@ pub fn graph(files: &str, kind: &str, subject: &str) -> String {
                 "the project has errors: a diagram is drawn from code that checks".to_string(),
             );
         };
-        let g = typerule_analysis::graphs::graph(
+        let d = typerule_analysis::graphs::diagram(
             &project,
             model,
             &checked.report,
@@ -137,11 +137,9 @@ pub fn graph(files: &str, kind: &str, subject: &str) -> String {
             subject,
             None,
         )?;
-        Ok(json!({
-            "svg": typerule_analysis::graphs::svg(&g),
-            "mermaid": typerule_analysis::graphs::mermaid(&g),
-            "graph": g,
-        }))
+        Ok(
+            json!({ "text": d.text(), "svg": d.svg(typerule_analysis::graphs::Theme::Auto), "diagram": d }),
+        )
     })())
 }
 

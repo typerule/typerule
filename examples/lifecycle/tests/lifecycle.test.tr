@@ -1,0 +1,29 @@
+test "from the cart to closed: approval, payment by webhook, warehouse, carrier, return period":
+    clock 2026-03-01 09:00
+    let c = Customer(name="Anna", email="anna@example.com")
+    let p = Product(sku="TV-55", name="Television", price=600.00 EUR)
+    let o = Order(customer=c, lines=[OrderLine(product=p, qty=2)])
+    o.submit()
+    expect o.state is WaitingApproval
+    o.approve()
+    expect o.state is PaymentPending
+    expect o.payment_attempts == 1
+    receive PaymentConfirmed f"{{\"kind\": \"paid\", \"reference\": \"pay-1\", \"order\": {o.id}}}"
+    expect o.state is Picking
+    receive ShipmentUpdate f"{{\"order\": {o.id}, \"status\": \"shipped\", \"tracking\": \"TRK1\"}}"
+    expect o.state is Shipped
+    expect o.tracking == "TRK1"
+    receive ShipmentUpdate f"{{\"order\": {o.id}, \"status\": \"delivered\"}}"
+    expect o.state is Delivered
+    clock 2026-03-16 09:00
+    expect o.state is Closed
+
+test "a payment that does not come in two days cancels the order":
+    clock 2026-03-01 09:00
+    let c = Customer(name="Bruno", email="bruno@example.com")
+    let p = Product(sku="MUG", name="Mug", price=8.00 EUR)
+    let o = Order(customer=c, lines=[OrderLine(product=p, qty=1)])
+    o.submit()
+    expect o.state is PaymentPending
+    clock 2026-03-03 10:00
+    expect o.state is Cancelled

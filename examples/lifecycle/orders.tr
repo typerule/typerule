@@ -1,0 +1,178 @@
+# An order from the cart to its end: approval over a threshold, a payment by an external
+# provider (with its webhook and a deadline), picking by an external warehouse, the carrier's
+# tracking, the refund of a paid order, and closing after the return period.
+
+entity Customer:
+    name: Text
+    email: Email
+    blocked: Bool default false
+
+entity Product:
+    sku: Code unique
+    name: Text
+    price: Money<EUR>
+
+entity Order:
+    customer: Customer
+    lines: [OrderLine]
+    total: Money<EUR> = lines.sum(l => l.amount)
+    state: enum(Draft, Submitted, WaitingApproval, Approved, PaymentPending, Paid, Picking, Shipped, Delivered, Closed, Cancelled, Refunding, Refunded) default Draft
+    submitted_at: DateTime?
+    payment_requested_at: DateTime?
+    payment_ref: Text?
+    payment_attempts: Int default 0
+    tracking: Text?
+    delivered_at: DateTime?
+    notes: Text?
+
+    check total >= 0.00 EUR, "An order cannot be negative"
+    check not customer.blocked or state in {Draft, Cancelled}, "The customer is blocked"
+    frozen when state in {Closed, Refunded} except notes
+
+    flow state:
+        Draft -> Submitted                                  by submit
+        Submitted -> Approved                               when total < 1000.00 EUR
+        Submitted -> WaitingApproval                        when total >= 1000.00 EUR
+        WaitingApproval -> Approved                         by approve
+        WaitingApproval -> Cancelled                        by reject
+        Approved -> PaymentPending                          by request_payment
+        PaymentPending -> Paid                              by mark_paid
+        PaymentPending -> Approved                          by payment_failed  when payment_attempts < 3
+        PaymentPending -> Cancelled                         by payment_failed  when payment_attempts >= 3
+        Paid -> Picking                                     by start_picking
+        Picking -> Shipped                                  by ship
+        Shipped -> Delivered                                by deliver
+        Delivered -> Closed                                 by close
+        Draft | Submitted | WaitingApproval | Approved | PaymentPending -> Cancelled   by cancel  unless payment_ref != none
+        Paid | Picking | Delivered -> Refunding             by refund
+        Refunding -> Refunded                               by refunded
+
+    action submit:
+        require lines.count() > 0, "An order without lines"
+        submitted_at = now()
+
+    action request_payment:
+        payment_requested_at = now()
+        payment_attempts += 1
+        emit PaymentRequested(order=self, amount=total, attempt=payment_attempts)
+
+    action payment_failed(reason: Text):
+        notes = f"payment failed: {reason}"
+
+    action mark_paid(reference: Text):
+        payment_ref = reference
+
+    action ship(code: Text):
+        tracking = code
+
+    action deliver:
+        delivered_at = now()
+
+entity OrderLine:
+    order: Order parent
+    product: Product
+    qty: Int where > 0
+    amount: Money<EUR> = (product.price * qty).round()
+
+
+# ---- events and where they go ----------------------------------------------------------
+
+event PaymentRequested(order: Order, amount: Money<EUR>, attempt: Int)
+event PickingRequested(order: Order)
+event RefundRequested(order: Order, amount: Money<EUR>)
+event CustomerMail(to: Email, subject: Text, body: Text)
+
+record PspPayment from json:
+    reference: Text
+    amount: Decimal
+
+record PspReceipt from json:
+    id: Text
+
+outbound PaymentRequested via psp path "/payments" as e:
+    reply PspReceipt
+    retry for 1 hours
+    post("/payments", PspPayment(reference=f"order-{e.order.id}-{e.attempt}", amount=e.amount.raw))
+
+on PaymentRequested delivered as d:
+    d.event.order.notes = f"payment session {d.reply?.id}"
+
+on PaymentRequested failed as f:
+    f.event.order.payment_failed(f"the provider refused the request: {f.error}")
+
+outbound PickingRequested via wms path "/pickings"
+
+on PickingRequested failed as f:
+    f.event.order.notes = f"the warehouse did not take the order: {f.error}"
+
+outbound RefundRequested via psp path "/refunds"
+
+on RefundRequested delivered as d:
+    d.event.order.refunded()
+
+outbound CustomerMail via mail as e:
+    email(to=e.to, subject=e.subject, body=e.body)
+
+
+# ---- what each state brings ------------------------------------------------------------
+
+on Order enters Approved as o:
+    o.request_payment()
+
+on Order enters Paid as o:
+    emit PickingRequested(order=o)
+    emit CustomerMail(to=o.customer.email, subject="Payment received", body=f"We are preparing your order of {o.total}.")
+    o.start_picking()
+
+on Order enters Shipped as o:
+    emit CustomerMail(to=o.customer.email, subject="On its way", body=f"Tracking: {o.tracking}")
+
+on Order enters Refunding as o:
+    emit RefundRequested(order=o, amount=o.total)
+
+on Order enters Cancelled as o:
+    emit CustomerMail(to=o.customer.email, subject="Order cancelled", body=o.notes ?? "")
+
+
+# ---- what time does --------------------------------------------------------------------
+
+# a payment not made in two days: the order goes
+on Order becomes state is PaymentPending and now() >= (payment_requested_at ?? now()) + 48 hours as o:
+    o.notes = "the payment did not come in two days"
+    o.cancel()
+
+# an order waiting for approval for a day: the manager is told again
+on Order becomes state is WaitingApproval and now() >= (submitted_at ?? now()) + 24 hours as o:
+    emit CustomerMail(to="manager@shop.example.com", subject="An order waits for approval", body=f"Order {o.id}: {o.total}")
+
+# fourteen days after delivery the return period is over
+on Order becomes state is Delivered and now() >= (delivered_at ?? now()) + 14 days as o:
+    o.close()
+
+
+# ---- what other systems tell us --------------------------------------------------------
+
+record PspWebhook from json:
+    kind: Text
+    reference: Text
+    order: Int
+
+record WmsUpdate from json:
+    order: Int
+    status: Text
+    tracking: Text?
+
+inbound PaymentConfirmed via psp path "/webhooks/payments" as m: PspWebhook:
+    key m.reference
+    let o = Order.where(x => x.id == m.order).first() ?? fail f"no order {m.order}"
+    if m.kind == "paid":
+        o.mark_paid(m.reference)
+    else:
+        o.payment_failed(m.kind)
+
+inbound ShipmentUpdate via wms path "/webhooks/shipments" as m: WmsUpdate:
+    let o = Order.where(x => x.id == m.order).first() ?? fail f"no order {m.order}"
+    if m.status == "shipped":
+        o.ship(m.tracking ?? "")
+    else if m.status == "delivered":
+        o.deliver()

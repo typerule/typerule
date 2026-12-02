@@ -288,3 +288,217 @@ impl Step {
         }
     }
 }
+
+/// What a recorded run did (`Recorder`), as a Mermaid sequence diagram: a lane for the user, one
+/// for each entity, one for each connection; each action called (by the user, a message
+/// received, a reaction, the outcome of a delivery), each state entered, each event delivered,
+/// how each transaction ended. The diagram of one run, where `typerule_analysis::graphs` draws
+/// what can happen.
+pub fn sequence_of(model: &Model, rec: &Recorder, title: &str) -> String {
+    const MAX: usize = 150;
+    let clean = |s: &str| {
+        s.replace([':', ';'], " ")
+            .replace('#', " nº ")
+            .replace('"', "'")
+    };
+    let mut parts: Vec<(String, bool)> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    let add = |parts: &mut Vec<(String, bool)>, p: &str, actor: bool| {
+        if !parts.iter().any(|(x, _)| x == p) {
+            parts.push((p.to_string(), actor));
+        }
+    };
+    let conn_of_event = |ev: &str| {
+        model
+            .outbounds
+            .iter()
+            .find(|o| o.event == ev)
+            .map(|o| o.connection.clone())
+    };
+    let flow_field = |ent: &str, f: &str| {
+        model
+            .entity(ent)
+            .is_some_and(|e| e.flows.iter().any(|fl| fl.field == f))
+    };
+    // the lane each depth runs in, the caller of the transaction, what it was called with
+    let mut lane: Vec<String> = Vec::new();
+    let mut caller = "User".to_string();
+    let mut message: Option<String> = None;
+    let mut last = String::new();
+    for s in &rec.steps {
+        if lines.len() >= MAX {
+            lines.push(format!(
+                "  Note over {}: … (more than {MAX} steps)",
+                if last.is_empty() { "User" } else { &last }
+            ));
+            break;
+        }
+        let parent = |lane: &Vec<String>, caller: &str| -> String {
+            if s.depth >= 1 {
+                lane.get(s.depth - 1)
+                    .cloned()
+                    .unwrap_or_else(|| caller.to_string())
+            } else {
+                caller.to_string()
+            }
+        };
+        lane.truncate(s.depth);
+        match s.kind {
+            "transaction" => {
+                message = None;
+                if let Some(rest) = s.text.strip_prefix("inbound:") {
+                    let name = rest.split('#').next().unwrap_or(rest).to_string();
+                    caller = model
+                        .inbounds
+                        .iter()
+                        .find(|i| i.name == name)
+                        .map_or_else(|| name.clone(), |i| i.connection.clone());
+                    add(&mut parts, &caller, false);
+                    message = Some(name);
+                } else if let Some(at) = s.text.strip_prefix("time-driven rules at clock ") {
+                    caller = "clock".into();
+                    let over = if last.is_empty() {
+                        "User".to_string()
+                    } else {
+                        last.clone()
+                    };
+                    lines.push(format!(
+                        "  Note over {over}: the clock moves ({})",
+                        clean(at)
+                    ));
+                } else {
+                    caller = "User".into();
+                    add(&mut parts, "User", true);
+                }
+                lane.push(caller.clone());
+            }
+            "action" => {
+                let (ent, act) = s.text.split_once('.').unwrap_or(("?", &s.text));
+                add(&mut parts, ent, false);
+                let from = parent(&lane, &caller);
+                let label = match message.take() {
+                    Some(m) if from != ent => format!("{m} → {act}"),
+                    _ => act.to_string(),
+                };
+                if from == "clock" {
+                    lines.push(format!(
+                        "  Note over {ent}: on the clock · {}",
+                        clean(&label)
+                    ));
+                } else {
+                    add(&mut parts, &from, from == "User");
+                    lines.push(format!("  {from}->>{ent}: {}", clean(&label)));
+                }
+                lane.push(ent.to_string());
+                last = ent.to_string();
+            }
+            "reaction" => {
+                let words: Vec<&str> = s.text.split_whitespace().collect();
+                let subject = words.get(1).copied().unwrap_or("?");
+                let w = words.get(2).copied().unwrap_or("");
+                if matches!(w, "delivered" | "failed" | "expired" | "skipped") {
+                    let conn = conn_of_event(subject).unwrap_or_else(|| subject.to_string());
+                    add(&mut parts, &conn, false);
+                    let to = if last.is_empty() {
+                        conn.clone()
+                    } else {
+                        last.clone()
+                    };
+                    lines.push(format!("  {conn}--){to}: {subject} {w}"));
+                    lane.push(conn);
+                } else {
+                    let ent = if model.entity(subject).is_some() {
+                        subject.to_string()
+                    } else {
+                        parent(&lane, &caller)
+                    };
+                    add(&mut parts, &ent, false);
+                    let text = match words.as_slice() {
+                        [_, _, "enters", st, ..] => format!("→ {st} · on entry"),
+                        [_, _, "becomes", ..] => {
+                            let cond = s.text.splitn(4, ' ').nth(3).unwrap_or("");
+                            let cond: String = cond.chars().take(70).collect();
+                            format!("on {subject} becomes {cond}")
+                        }
+                        _ => s.text.clone(),
+                    };
+                    // (the state written just before is this one)
+                    if let [_, _, "enters", st, ..] = words.as_slice() {
+                        if lines.last() == Some(&format!("  Note over {ent}: → {st}")) {
+                            lines.pop();
+                        }
+                    }
+                    lines.push(format!("  Note over {ent}: {}", clean(&text)));
+                    lane.push(ent.clone());
+                    last = ent;
+                }
+            }
+            // (the cause an automatic transition runs as: its state is written under it)
+            "automatic" if !s.text.contains('#') => {}
+            // (the reaction that follows says it)
+            "becomes" => {}
+            "automatic" => {
+                let ent = s.text.split('#').next().unwrap_or("?").to_string();
+                let what = s.text.split_once(": ").map_or(s.text.as_str(), |x| x.1);
+                let what = format!("automatic · {}", what.replace('`', ""));
+                add(&mut parts, &ent, false);
+                lines.push(format!("  Note over {ent}: {}", clean(&what)));
+            }
+            "emit" => {
+                let ev = s
+                    .text
+                    .trim_start_matches("emit ")
+                    .split('(')
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let from = lane.last().cloned().unwrap_or_else(|| last.clone());
+                match conn_of_event(&ev) {
+                    Some(conn) => {
+                        add(&mut parts, &conn, false);
+                        lines.push(format!("  {from}-){conn}: {ev} (after the commit)"));
+                    }
+                    None => lines.push(format!("  Note over {from}: emit {ev}")),
+                }
+            }
+            "error" => {
+                let over = if last.is_empty() {
+                    "User".to_string()
+                } else {
+                    last.clone()
+                };
+                lines.push(format!("  Note over {over}: ✕ {}", clean(&s.text)));
+            }
+            _ => {}
+        }
+        // the states entered, under the step that wrote them
+        for w in &s.writes {
+            let Some((target, change)) = w.split_once(": ") else {
+                continue;
+            };
+            let Some((rec_id, field)) = target.rsplit_once('.') else {
+                continue;
+            };
+            let ent = rec_id.split('#').next().unwrap_or("");
+            if flow_field(ent, field) {
+                let to = change.rsplit(" → ").next().unwrap_or(change);
+                add(&mut parts, ent, false);
+                lines.push(format!("  Note over {ent}: → {}", clean(to)));
+            }
+        }
+    }
+    let mut out = format!("%% {}\nsequenceDiagram\n", clean(title));
+    for (p, actor) in &parts {
+        if p != "clock" {
+            out.push_str(&format!(
+                "  {} {p}\n",
+                if *actor { "actor" } else { "participant" }
+            ));
+        }
+    }
+    for l in lines {
+        out.push_str(&l);
+        out.push('\n');
+    }
+    out
+}
