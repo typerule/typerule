@@ -1720,6 +1720,19 @@ async fn dev_ide(
     }
 }
 
+async fn explain(
+    State(app): State<Shared>,
+    Ten(t): Ten,
+    method: Method,
+    headers: HeaderMap,
+    Json(body): Json<J>,
+) -> Response {
+    match authenticate(&app, &t, &method, &headers).await {
+        Ok(who) => call(&t, who, Req::Explain { body }).await,
+        Err(r) => r,
+    }
+}
+
 async fn dev_schema(
     State(app): State<Shared>,
     Ten(t): Ten,
@@ -3434,6 +3447,7 @@ impl Host {
             .route("/v1/dev/diff", get(dev_diff))
             .route("/v1/dev/commit", post(dev_commit))
             .route("/v1/dev/ide", post(dev_ide))
+            .route("/v1/explain", post(explain))
             .route("/v1/dev/rename", post(dev_rename))
             .route("/v1/dev/schema", post(dev_schema))
             .route("/v1/dev/live", get(dev_live))

@@ -2102,6 +2102,9 @@ impl<'m> Run<'m> {
         let store = std::mem::take(&mut self.interp.store);
         let empty = Store::default();
         let commit = Commit {
+            summary: None,
+            params: None,
+            target: None,
             tx,
             base: tx - 1,
             before: &empty,

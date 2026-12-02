@@ -6,6 +6,7 @@
 //!     typerule apps pull|push|new …     apps and views as interface files (`interfaces/**/*.tri`)
 //!     typerule trace <Entity.field> [path]   what a value depends on and who writes it
 //!     typerule graph flow|effects|rules|formula <subject> [path] [--format svg|mermaid|json]   a diagram of the code
+//!     typerule explain <tx> [--replay] | why-not <Entity#id> [--server URL]   why the data is what it is
 //!     typerule certify [name…] [path] [--approved-by login]   record fingerprints of metrics in metrics.lock
 //!     typerule fmt [--check] [path]      format sources (whitespace only)
 //!     typerule test [path] [--filter text] [--db sqlite|postgres://…]   run the tests
@@ -35,6 +36,7 @@ mod bench;
 mod cloud;
 mod deploy;
 mod dev;
+mod explain;
 mod graph;
 mod http;
 mod locales;
@@ -65,6 +67,8 @@ fn main() -> ExitCode {
             None => usage(),
         },
         Some("graph") => graph::main(&args[1..]),
+        Some("explain") => explain::explain(&args[1..]),
+        Some("why-not") => explain::why_not(&args[1..]),
         Some("certify") => certify(&args[1..]),
         Some("fmt") => fmt(&args[1..]),
         // on a stack as large as an engine's: a cycle of reactions ends with its error there
@@ -124,9 +128,11 @@ fn usage() -> ExitCode {
          typerule locales extract|update <language>…|todo <language>|merge <language> <file> [path]   the translations (locales/*.po) in step with the code\n  \
          typerule trace <Entity.field> [path]   what a value depends on and who writes it\n  \
          typerule graph flow|effects|rules|formula <subject> [path] [--format svg|mermaid|json] [--depth n] [--out file]   a diagram of the code\n  \
+         typerule explain <tx> [--replay] [--server URL] [--token T] [--json]   who asked what in a transaction, who wrote each field\n  \
+         typerule why-not <Entity#id> [--server URL] [--token T] [--json]   why a reaction or an automatic transition has not run\n  \
          typerule certify [name…] [path] [--approved-by login]   record metric fingerprints in metrics.lock\n  \
          typerule fmt [--check] [path]          format sources\n  \
-         typerule test [path] [--filter text] [--db sqlite|postgres://…]   run the tests\n  \
+         typerule test [path] [--filter text] [--explain name] [--json] [--db sqlite|postgres://…]   run the tests (--explain: what each transaction did)\n  \
          typerule db init|status|migrate [--dry-run]|verify|provisional|sweep|fixture <name> [path] [--url URL]\n  \
          typerule db import <dir> [path] [--url URL] [--commit-size 250000]   bulk load of <Entity>.csv files\n  \
          typerule db views export <file> | import <file> [path] [--url URL]   saved views, apps, folders and teams as JSON\n  \
@@ -332,9 +338,12 @@ fn fmt(args: &[String]) -> ExitCode {
 }
 
 fn test(args: &[String]) -> ExitCode {
-    let filter = flag(args, "--filter");
+    // `--explain "name"`: the tests whose name contains it, with what each transaction did
+    let explain = flag(args, "--explain");
+    let json = args.iter().any(|a| a == "--json");
+    let filter = flag(args, "--filter").or_else(|| explain.clone());
     let target = flag(args, "--db");
-    let path = positional(args, &["--filter", "--db"]);
+    let path = positional(args, &["--filter", "--db", "--explain"]);
     let (_, project) = match load(&path) {
         Ok(x) => x,
         Err(c) => return c,
@@ -362,7 +371,12 @@ fn test(args: &[String]) -> ExitCode {
             }
         );
     }
-    match typerule_runtime::run_tests_with(&project, filter.as_deref(), backend_ref) {
+    let run = if explain.is_some() {
+        typerule_runtime::run_tests_explained(&project, filter.as_deref(), backend_ref)
+    } else {
+        typerule_runtime::run_tests_with(&project, filter.as_deref(), backend_ref)
+    };
+    match run {
         Err(diags) => {
             for d in diags
                 .iter()
@@ -373,9 +387,29 @@ fn test(args: &[String]) -> ExitCode {
             eprintln!("✗ the project has errors: run `typerule check`");
             ExitCode::FAILURE
         }
+        Ok(results) if json => {
+            let out: Vec<serde_json::Value> = results
+                .iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "name": r.name, "location": r.location, "passed": r.passed,
+                        "message": r.message, "steps": r.explain.as_ref().map(|e| &e.steps),
+                    })
+                })
+                .collect();
+            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default()); // fallback: never, values made here
+            if results.iter().all(|r| r.passed) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
         Ok(results) => {
             let failed = results.iter().filter(|r| !r.passed).count();
             for r in &results {
+                if let Some(e) = &r.explain {
+                    println!("── {}  ({})\n{}", r.name, r.location, e.text());
+                }
                 if r.passed {
                     println!("✓ {}", r.name);
                 } else {

@@ -66,6 +66,10 @@ const SYSTEM_DDL: &[&str] = &[
     "CREATE TABLE \"_typerule_files_unused\" (\"hash\" TEXT PRIMARY KEY, \"since\" TEXT NOT NULL)",
     // the values naming files moved by a checkpoint to an archive of the history: what keeps
     // their files (crate::files::referenced) until they are erased
+    // what explains each transaction (typerule_runtime::Interp::summary): who wrote each field,
+    // what was asked, its seed and code, in the commit's hash; `params`, the values asked, out
+    // of it (their digest is in the summary), emptied when the record `target` is erased
+    "CREATE TABLE \"_typerule_requests\" (\"tx\" BIGINT PRIMARY KEY, \"summary\" TEXT NOT NULL, \"target\" BIGINT, \"params\" TEXT)",
     "CREATE TABLE \"_typerule_file_pins\" (\"seq\" BIGINT PRIMARY KEY, \"tx\" BIGINT NOT NULL, \"record_id\" BIGINT NOT NULL, \"field\" TEXT NOT NULL, \"entity\" TEXT NOT NULL, \"value\" TEXT NOT NULL)",
     // the uploads given a signed URL (crate::files): for whom, for which field, until when;
     // `hash` once the server has read and checked the bytes, `used` once a commit names it
@@ -180,7 +184,9 @@ pub const SYSTEM_INDEXES: &[(&str, &str, &[&str])] = &[
 /// 18: `_typerule_comments`, `_typerule_notices`, `_typerule_user_settings` (crate::comments).
 /// 19: `_typerule_files_unused` and `_typerule_file_pins`: the files of archived or cold values
 /// are not pruned, an unused one goes after a grace (crate::files); `_typerule_cursors.ok_at`.
-const SYSTEM_VERSION: &str = "19";
+/// 20: `_typerule_requests`, what explains each transaction (who wrote each field, what was
+/// asked, its seed, its code), in the commit's hash as `["r", summary]`.
+const SYSTEM_VERSION: &str = "20";
 
 /// The system tables as created on a dialect (SQLite: a `BIGINT PRIMARY KEY` is the table's
 /// rowid, `INTEGER PRIMARY KEY`: one B-tree instead of two).
@@ -342,6 +348,11 @@ pub(crate) const ERASE: &str = "/* erase */ ";
 /// kept for the engine to read back from, outside the chain of commits (no digest, not in a
 /// commit's hash; a write deletes the row before it, an erasure deletes it).
 pub(crate) const UNTRACKED: &str = "";
+
+/// The entry of what explains a transaction in its commit's hash (`_typerule_requests.summary`).
+pub(crate) fn request_entry(summary: &str) -> J {
+    json!(["r", summary])
+}
 
 /// The entry of an erasure in its commit's hash.
 pub(crate) fn erasure_entry(id: u64, ent: &str, fields: &str, whole: bool, reason: &str) -> J {
@@ -1679,6 +1690,7 @@ impl Database {
     ) -> Result<(), String> {
         let mut payload = self.write_effects(model, c, tx, None)?;
         self.write_scripts(c, &mut payload, &|t: u64| if t == c.tx { tx } else { t })?;
+        self.write_request(c, tx, &mut payload)?;
         self.flush()?;
         let state = json!({ "next_id": stored_next.max(c.after.next_id), "tx": tx }).to_string();
         self.wexec("INSERT INTO \"_typerule_meta\" (\"key\", \"value\") VALUES ('state', ?text) ON CONFLICT (\"key\") DO UPDATE SET \"value\" = excluded.\"value\"".into(), vec![Sql::Text(state)])?;
@@ -2249,7 +2261,9 @@ impl Database {
         self.recording = Some(Vec::new());
         self.delta_ops.clear();
         self.seq = r.seq;
-        let res = self.write_effects(model, c, r.tx, Some(r.outbox));
+        let res = self
+            .write_effects(model, c, r.tx, Some(r.outbox))
+            .and_then(|mut p| self.write_request(c, r.tx, &mut p).map(|()| p));
         let statements = self.recording.take().unwrap_or_default();
         let deltas = std::mem::take(&mut self.delta_ops);
         let payload = res?;
@@ -2265,10 +2279,34 @@ impl Database {
     /// history (value and salt removed, the digest kept: the chain stays valid), the records
     /// taken away moved to `_typerule_erased` and their rows deleted, and each erasure logged
     /// (`["e", record, entity, fields, whole, reason]` in the commit's hash).
+    /// What explains the transaction (`Commit::summary`): its row of `_typerule_requests`, and
+    /// `["r", summary]` last in its hash. Nothing when it has nothing to say.
+    fn write_request(&mut self, c: &Commit, tx: u64, payload: &mut Vec<J>) -> Result<(), String> {
+        let Some(summary) = c.summary.as_deref().filter(|s| *s != "{}") else {
+            return Ok(());
+        };
+        payload.push(request_entry(summary));
+        self.wexec(
+            "INSERT INTO \"_typerule_requests\" (\"tx\", \"summary\", \"target\", \"params\") VALUES (?bigint, ?text, ?bigint, ?text)".into(),
+            vec![
+                Sql::Int(tx as i64),
+                Sql::Text(summary.to_string()),
+                c.target.map(|t| Sql::Int(t as i64)).unwrap_or(Sql::Null),
+                c.params.clone().map(Sql::Text).unwrap_or(Sql::Null),
+            ],
+        )
+    }
+
     fn write_erasures(&mut self, c: &Commit, tx: u64, payload: &mut Vec<J>) -> Result<(), String> {
         let at = c.time.format("%Y-%m-%dT%H:%M:%S").to_string();
         for (n, er) in c.after.erasures.iter().enumerate() {
             let id = er.id as i64;
+            // what was asked about the record goes with it (the shape stays: it has no values)
+            self.wexec(
+                "UPDATE \"_typerule_requests\" SET \"params\" = NULL WHERE \"target\" = ?bigint"
+                    .into(),
+                vec![Sql::Int(id)],
+            )?;
             if er.before.is_some() || er.last.is_some() {
                 match (er.before, er.last) {
                     (Some(before), _) => self.compact_history(er, before, tx)?,
@@ -2825,6 +2863,9 @@ impl Database {
                 self.project_row(row)?;
             }
             let commit = Commit {
+                summary: None,
+                params: None,
+                target: None,
                 tx: after.tx,
                 base: before.tx,
                 before,
@@ -2838,6 +2879,9 @@ impl Database {
                 let mut only_new = before.clone();
                 only_new.materialized = after.materialized.clone();
                 let commit = Commit {
+                    summary: None,
+                    params: None,
+                    target: None,
                     before: &only_new,
                     ..commit
                 };
@@ -2890,6 +2934,7 @@ impl Database {
             }
         }
         self.write_scripts(c, &mut payload, &|t| t)?;
+        self.write_request(c, tx, &mut payload)?;
         self.write_outbox(c, tx, None)?;
         let state = json!({ "next_id": c.after.next_id, "tx": c.after.tx }).to_string();
         self.set_meta("state", &state)?;
@@ -3013,6 +3058,15 @@ impl Database {
         for r in self.conn.query("SELECT CAST(\"tx\" AS TEXT), \"entity\", \"old_name\", \"new_name\" FROM \"_typerule_renames\" ORDER BY \"_typerule_renames\".\"seq\"", &[])? {
             by_tx.entry(num(&r[0])).or_default().push(json!(["n", r[1], r[2], r[3]]));
         }
+        let mut requests: HashMap<i64, J> = HashMap::new();
+        if self.conn.table_exists("_typerule_requests")? {
+            for r in self.conn.query(
+                "SELECT CAST(\"tx\" AS TEXT), \"summary\" FROM \"_typerule_requests\"",
+                &[],
+            )? {
+                requests.insert(num(&r[0]), request_entry(r[1].as_deref().unwrap_or("")));
+            }
+        }
         let mut keys = crate::signing::Keys::read(&mut self.conn)?;
         let checkpoints = crate::archive::checkpoints(&mut self.conn)?;
         let volumes = crate::cold::entries(&mut self.conn)?;
@@ -3038,6 +3092,9 @@ impl Database {
             if let Some(c) = checkpoints.iter().find(|c| c.tx as i64 == tx) {
                 payload.push(crate::archive::entry(c));
             }
+            if let Some(e) = requests.remove(&tx) {
+                payload.push(e);
+            }
             let h = commit_hash(&prev, tx as u64, r[1].as_deref().unwrap_or(""), user, r[3].as_deref().unwrap_or(""), &payload);
             // (some rows of the commits up to a checkpoint are in an archive)
             if tx > archived_to && r[5].as_deref() != Some(h.as_str()) {
@@ -3051,7 +3108,7 @@ impl Database {
         if let Some(p) = keys.last(crate::signing::expected().as_deref()) {
             problems.push(p);
         }
-        for tx in by_tx.keys() {
+        for tx in by_tx.keys().chain(requests.keys()) {
             problems.push(format!("writes of transaction {tx} have no commit row"));
         }
         // 2. projections against the truth

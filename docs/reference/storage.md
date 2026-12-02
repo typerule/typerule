@@ -61,7 +61,7 @@ Every transaction of the engine is one database transaction, which writes its hi
 ledger rows and a commit row with
 
 ```text
-hash = sha256(prev_hash | tx | at | user | cause | the digests of the values, the ledger rows written)
+hash = sha256(prev_hash | tx | at | user | cause | the digests of the values, the ledger rows written, what explains it)
 ```
 
 The ledger rows of a commit come in the order of their ids. Ids are reserved in blocks by
@@ -72,6 +72,28 @@ The digest of a value is `sha256(salt | value)`, with a random salt per value: a
 keeps its digest, and the chain stays valid ([The digests in the chain](/reference/retention#the-digests-in-the-chain)).
 With a signing key, each commit also carries an Ed25519 signature of its hash
 ([Signed commits](/reference/retention#signed-commits)).
+
+### Why a value is what it is
+
+Each transaction also keeps what explains it, in `_typerule_requests` and in its hash (as its
+last entry, `["r", summary]`):
+
+| In the summary | Is |
+|---|---|
+| `origins` | who wrote each field: the request itself (`API request <key>`), an action (`Order.ship`), a reaction (`on Order enters Shipped`), a default (`default Order.total`), an automatic transition (`Order.state → Ready (automatic)`), a sweep, a migration. `{"all": …}` when one cause wrote everything |
+| `request` | what was asked, without its values: each operation, its entity and record, the fields it set, the action and the names of its arguments |
+| `params` | the digest of the values asked; the values themselves are in the column `params`, out of the hash, emptied when the record the request was about is [erased](/reference/retention) |
+| `seed` | the seed of the values drawn (`random_code`, `random_int`), when some were |
+| `code` | the fingerprint of the code that ran |
+
+With them a transaction can be explained (who asked what, who wrote each value, old → new) and
+run again as it was, on the data before it, with its clock and its seed: see
+[Explaining a transaction](/reference/testing#explaining-a-transaction). A transaction refused
+writes nothing in the database: it is an event of the tenant's log, kept 30 days
+(`refused: user 7 asked [{"op":"action",…}]: Not enough stock`).
+
+The cost is a row per transaction, a few hundred bytes, and a value per write that the engine
+keeps in memory until the commit.
 
 Each commit includes the hash of the previous one, so altering, removing or reordering
 anything in the past breaks the chain. `typerule db verify` recomputes the chain and reports,

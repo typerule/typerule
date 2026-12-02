@@ -7,7 +7,9 @@ language server.
 typerule init [path] [--name n] [--db sqlite|postgres|postgres://…] [--yes] [--no-git]
 typerule dev [path] [--url URL] [--port N] [--fixture name] [--user login] [--reset] [--web dir]
 typerule check [path]
-typerule test [path] [--filter text] [--db sqlite|postgres://…] [--cold]
+typerule test [path] [--filter text] [--explain text] [--json] [--db sqlite|postgres://…] [--cold]
+typerule explain <tx> [--replay] [--server URL] [--token T] [--json]
+typerule why-not <Entity#id> [--server URL] [--token T] [--json]
 typerule trace <Entity.field> [path]
 typerule graph flow|effects|rules|formula <subject> [path] [--format svg|mermaid|json] [--depth n] [--out file]
 typerule certify [name…] [--approved-by who] [path]
@@ -204,6 +206,12 @@ typerule graph formula SalesOrder.total --format json                  # the gra
 What was left out (past the depth, past 80 boxes) is said on the error output:
 `left out: what follows on Invoice enters Posted (past the depth 3)`. An unknown subject is an
 error: `` `SalesOrder` has no action `fly` ``.
+
+### `typerule explain` and `typerule why-not`
+
+Asked to a running server (`--server`, `http://localhost:8080` when not given) with an API token
+(`--token`, or `TYPERULE_TOKEN`): what a transaction did and why a rule of a record has not run.
+See [Explaining a transaction](/reference/testing#explaining-a-transaction).
 
 ### `typerule certify`
 

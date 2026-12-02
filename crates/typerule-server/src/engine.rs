@@ -24,6 +24,7 @@ mod comments;
 mod complete;
 mod consent;
 mod dev;
+mod explain;
 mod ide;
 mod interfaces;
 mod local;
@@ -99,6 +100,51 @@ fn marks_of(
         latest: i.latest.as_ref().and_then(|(k, _)| eval(k)),
         version: i.latest.as_ref().and_then(|(_, u)| eval(u)),
         ..Default::default()
+    }
+}
+
+/// A transaction refused, as an event of the tenant's log (docs/reference/logs: 30 days, never
+/// in its database): who, what was asked (without its values), why. What did not happen leaves
+/// no history; this is where it can be found.
+fn refused(user: u64, ops: &[J], how: &str, why: &str) {
+    let shape = request_of(ops).shape;
+    crate::ops!("warning", "tx", "{how}: user {user} asked {shape}: {why}");
+}
+
+/// What a transaction of `/v1/tx` was asked, as the commit keeps it (typerule_runtime::Request):
+/// each operation without its values (what, on which record, which fields), and the whole.
+fn request_of(ops: &[J]) -> typerule_runtime::Request {
+    let shape: Vec<J> = ops
+        .iter()
+        .map(|o| {
+            let mut s = serde_json::Map::new();
+            for k in ["op", "entity", "id", "action", "ref"] {
+                if !o[k].is_null() {
+                    s.insert(k.into(), o[k].clone());
+                }
+            }
+            if let Some(v) = o["values"].as_object() {
+                let mut fields: Vec<&String> = v.keys().collect();
+                fields.sort();
+                s.insert("fields".into(), json!(fields));
+            }
+            if let Some(a) = o["args"].as_object() {
+                let mut names: Vec<&String> = a.keys().collect();
+                names.sort();
+                s.insert("args".into(), json!(names));
+            }
+            J::Object(s)
+        })
+        .collect();
+    // the record an action is about, when the request is one action
+    let target = match ops {
+        [o] if o["op"] == "action" => o["id"].as_u64(),
+        _ => None,
+    };
+    typerule_runtime::Request {
+        shape: json!(shape),
+        params: json!(ops),
+        target,
     }
 }
 
@@ -434,6 +480,10 @@ pub enum Req {
     DevIde {
         body: J,
     },
+    /// `POST /v1/explain` (engine/explain.rs)
+    Explain {
+        body: J,
+    },
     DevRename {
         from: String,
         to: String,
@@ -737,6 +787,10 @@ pub fn now() -> chrono::NaiveDateTime {
 pub struct Engine {
     root: PathBuf,
     files: Vec<(PathBuf, String)>,
+    /// the fingerprint of `files`, kept with each transaction (typerule_runtime::code_fingerprint)
+    code: Rc<str>,
+    /// what the seeds of the transactions are made from: secret, new at each start
+    seed_key: [u8; 32],
     /// the record views of the interface files (`record of Order:`), as JSON definitions
     records: Vec<J>,
     /// the translations of the project's names and texts (`locales/it.po`), by language
@@ -956,10 +1010,22 @@ impl Engine {
             crate::ops!("info", "engine", "cache: {n} recent records loaded");
         }
         let seen = files.clone();
+        let code: Rc<str> = Rc::from(
+            typerule_runtime::code_fingerprint(
+                files
+                    .iter()
+                    .map(|(p, t)| (p.to_str().unwrap_or(""), t.as_str())), // fallback: a path that is not UTF-8 counts by its text alone
+            )
+            .as_str(),
+        );
+        let mut seed_key = [0u8; 32];
+        getrandom::fill(&mut seed_key).map_err(|e| format!("system random generator: {e}"))?;
         let mut engine = Engine {
             env: cfg.outside.env.clone(),
             root: cfg.root.clone(),
             files,
+            code,
+            seed_key,
             records: record_views(&project),
             locales: locales(&project),
             checked: Rc::new(checked),
@@ -3599,6 +3665,7 @@ impl Engine {
             Req::DevDiff => self.dev_diff(&who),
             Req::DevCommit { message } => self.dev_commit(&who, &message),
             Req::DevIde { body } => self.dev_ide(&who, &body),
+            Req::Explain { body } => self.explain(&who, &body),
             Req::DevRename { from, to } => self.dev_rename(&who, &from, &to),
             Req::DevMkdir { path } => self.dev_mkdir(&who, &path),
             Req::DevRmdir { path } => self.dev_rmdir(&who, &path),
@@ -3687,6 +3754,8 @@ impl Engine {
         i.statics = self.statics_of(model);
         i.set_clock(now());
         i.store = Store::over(Rc::new(RefCell::new(src)));
+        i.code = Some(self.code.clone());
+        i.seed_key = self.seed_key;
         match (&self.units, current) {
             (Some((u, company, _)), true) => {
                 i.set_units(u);
@@ -4922,6 +4991,7 @@ impl Engine {
                 Some(staff) => format!("support:{staff}, as user {user}: API request {key}"),
                 None => format!("API request {key}"),
             };
+            i.request = Some(request_of(ops));
             let r = i.with_cause(cause, |i| {
                 i.transaction(|i| {
                     *created.borrow_mut() = typerule_api::apply_ops(i, model, ops)?;
@@ -4974,8 +5044,15 @@ impl Engine {
                     self.tx(who, body, key)
                 }
                 // a permission refused: by its kind, never by what a message says
-                Err(Flow::Denied(m)) => Err((403, m)),
-                Err(other) => Err((422, describe(other))),
+                Err(Flow::Denied(m)) => {
+                    refused(who.user_id, ops, "denied", &m);
+                    Err((403, m))
+                }
+                Err(other) => {
+                    let m = describe(other);
+                    refused(who.user_id, ops, "refused", &m);
+                    Err((422, m))
+                }
             };
         }
     }

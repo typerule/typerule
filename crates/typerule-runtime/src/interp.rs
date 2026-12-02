@@ -22,8 +22,10 @@ mod grouping;
 mod query;
 mod retention;
 pub use retention::COLD_FORCE as retention_cold_force;
+mod explain;
 mod scripts;
 mod stdlib;
+pub use explain::{code_fingerprint, Recorder, Step};
 mod verify;
 mod viewer;
 pub use query::{Groups, KeyVal, Page, Spec};
@@ -321,7 +323,7 @@ impl Ctx {
         }
     }
 
-    fn for_record(r: &V, entity: &str) -> Ctx {
+    pub fn for_record(r: &V, entity: &str) -> Ctx {
         Ctx {
             this: Some(r.clone()),
             entity: Some(entity.to_string()),
@@ -343,6 +345,27 @@ pub struct Commit<'a> {
     pub user: Option<Id>,
     pub cause: String,
     pub time: NaiveDateTime,
+    /// What explains the transaction (`Interp::summary`): who wrote each field, what was asked
+    /// (without its values), the seed of the values drawn, the code that ran. In the commit's
+    /// hash; none for a commit of the engine itself (a deploy, an import).
+    pub summary: Option<String>,
+    /// The values of what was asked (`Interp::request`), out of the hash (its digest is in the
+    /// summary): emptied when the record it was about is erased.
+    pub params: Option<String>,
+    /// The record the request was about (an action's), for that erasure.
+    pub target: Option<Id>,
+}
+
+/// What a client asked of a transaction, as the engine gives it to the interpreter before
+/// running it (`Interp::request`): its shape (what, on which record, which fields) and its values.
+#[derive(Clone, Debug, Default)]
+pub struct Request {
+    /// `{"op": "action", "entity": "Order", "id": 12, "action": "ship"}`, `{"op": "update",
+    /// "entity": "Order", "id": 12, "fields": ["qty"]}`… one per operation
+    pub shape: serde_json::Value,
+    /// the request as it came, values included
+    pub params: serde_json::Value,
+    pub target: Option<Id>,
 }
 
 /// Persistence: called after the engine has accepted a transaction. An error rolls the
@@ -383,6 +406,19 @@ pub struct Interp<'m> {
     pub seed: [u8; 32],
     /// How many values were drawn from `seed` (> 0: the transaction keeps its seed)
     pub draws: u64,
+    /// What the seed of each transaction is made from, with its number and clock: the engine
+    /// sets a secret one when it starts (zero in tests: the same values at every run).
+    pub seed_key: [u8; 32],
+    /// What the next transaction was asked by a client: set by the engine, taken by the commit.
+    pub request: Option<Request>,
+    /// The code running: a fingerprint of the project's sources (`code_fingerprint`), kept with
+    /// each transaction so that a replay knows whether it runs the same code.
+    pub code: Option<Rc<str>>,
+    /// What each transaction does, step by step, when set (`typerule test --explain`, a replay):
+    /// see `explain::Recorder`. None: nothing is recorded, nothing costs.
+    pub recorder: Option<Recorder>,
+    /// The seed the next transaction draws from instead of a new one: a replay's, as it was.
+    pub seed_again: Option<[u8; 32]>,
     pub user: Option<Id>,
     pub company: Option<Id>,
     pub cause: Rc<Cause>,
@@ -593,6 +629,11 @@ impl<'m> Interp<'m> {
             clock,
             seed: [0; 32],
             draws: 0,
+            seed_key: [0; 32],
+            request: None,
+            code: None,
+            recorder: None,
+            seed_again: None,
             user: None,
             company: None,
             cause: Rc::new(Cause {
@@ -705,14 +746,24 @@ impl<'m> Interp<'m> {
 
     pub fn with_cause<T>(&mut self, desc: String, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let parent = self.cause.clone();
+        let origin = std::mem::replace(&mut self.store.writer, Rc::from(desc.as_str()));
         self.cause = Rc::new(Cause {
             desc,
             user: self.user_name(),
             time: self.clock,
             parent: Some(parent.clone()),
         });
+        let recording = self.recorder.is_some();
+        if recording {
+            let d = self.cause.desc.clone();
+            self.record_enter(&d);
+        }
         let r = f(self);
+        if recording {
+            self.record_leave();
+        }
         self.cause = parent;
+        self.store.writer = origin;
         r
     }
 
@@ -1379,7 +1430,12 @@ impl<'m> Interp<'m> {
         } else {
             name.to_string()
         };
+        let writer = std::mem::replace(
+            &mut self.store.writer,
+            Rc::from(format!("default {ent}.{name}").as_str()),
+        );
         self.store.write(id, &key, v.clone());
+        self.store.writer = writer;
         Ok(v)
     }
 
@@ -5467,6 +5523,7 @@ impl<'m> Interp<'m> {
                     return fail(format!("`emit` cannot run here ({why})"));
                 }
                 let v = self.eval(e, ctx)?;
+                self.record("emit", |_| format!("emit {v}"));
                 self.store.outbox.push(v);
             }
             StmtKind::Receive { .. } | StmtKind::Deliver { .. } | StmtKind::ExpectSent { .. } => {
@@ -5997,6 +6054,13 @@ impl<'m> Interp<'m> {
                             }
                             let mut ctx = Ctx::for_record(&rec, &e.name);
                             if self.eval(t.when.as_ref().unwrap(), &mut ctx)?.truthy() {
+                                self.record("automatic", |_| {
+                                    format!(
+                                        "{}#{id}: `when {}` holds",
+                                        e.name,
+                                        print::expr(t.when.as_ref().unwrap())
+                                    )
+                                });
                                 self.system += 1;
                                 let r = self.with_cause(
                                     format!("{}.{} → {} (automatic)", e.name, flow.field, t.to),
@@ -6077,6 +6141,13 @@ impl<'m> Interp<'m> {
                     };
                     if now && !before && !self.store.fired.contains(&(i, id)) {
                         self.store.fired.insert((i, id));
+                        self.record("becomes", |_| {
+                            format!(
+                                "{}#{id}: `{}` was false, is true",
+                                r.entity,
+                                print::expr(cond)
+                            )
+                        });
                         // caused by whatever was changed last
                         let last = if self.store.lazy() {
                             let dirty: Vec<Id> = self.store.dirty.iter().copied().collect();
@@ -7236,6 +7307,22 @@ impl<'m> Interp<'m> {
         self.store.dirty.clear();
         self.store.wlog.clear();
         self.store.wlog_gen += 1;
+        self.store.origins.clear();
+        self.store.writer = Rc::from(self.cause.desc.as_str());
+        self.seed = self.seed_again.take().unwrap_or_else(|| self.next_seed());
+        self.draws = 0;
+        if self.recorder.is_some() {
+            let what = self.cause.desc.clone();
+            if let Some(r) = &mut self.recorder {
+                // (a statement's cause entered just before is this transaction's step)
+                match r.steps.last_mut() {
+                    Some(last) if last.text == what && last.writes.is_empty() => {
+                        last.kind = "transaction"
+                    }
+                    _ => r.steps.push(explain::Step::transaction(what)),
+                }
+            }
+        }
         self.reset_incremental();
         self.store.posted.clear();
         self.store.posted_rows.clear();
@@ -7289,6 +7376,7 @@ impl<'m> Interp<'m> {
                 self.store.outbox.clear();
                 return Ok(v);
             }
+            self.record_end(None);
             if self.sink.is_some() {
                 self.materialize_formulas();
                 let mut sink = self.sink.take().unwrap();
@@ -7300,6 +7388,9 @@ impl<'m> Interp<'m> {
                     user: self.user,
                     cause: self.cause.chain().join(" ← "),
                     time: self.clock,
+                    summary: Some(self.summary()),
+                    params: self.request.as_ref().map(|r| r.params.to_string()),
+                    target: self.request.as_ref().and_then(|r| r.target),
                 };
                 let res = sink.commit(&commit);
                 self.sink = Some(sink);
@@ -7326,6 +7417,16 @@ impl<'m> Interp<'m> {
                 sent.extend(self.store.outbox.iter().map(|v| (v.clone(), true)));
             }
         }
+        if let Err(e) = &r {
+            if self.recorder.is_some() {
+                let why = match e {
+                    Flow::Fail(m) | Flow::Denied(m) => m.clone(),
+                    Flow::Conflict(_) => "refused: others changed what it read".into(),
+                    _ => "ended".into(),
+                };
+                self.record_end(Some(&why));
+            }
+        }
         if r.is_err() {
             self.reset_incremental();
             // ids are never reused, even after a rollback (as with a database sequence)
@@ -7334,6 +7435,8 @@ impl<'m> Interp<'m> {
             self.store.next_id = next;
             self.store.set_id_block(block);
         }
+        // what was asked was this transaction's
+        self.request = None;
         r
     }
 

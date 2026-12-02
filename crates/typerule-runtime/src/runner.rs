@@ -13,6 +13,8 @@ pub struct TestResult {
     pub location: String,
     pub passed: bool,
     pub message: Option<String>,
+    /// what each of its transactions did, step by step (`run_tests_explained`)
+    pub explain: Option<crate::Recorder>,
 }
 
 fn location(project: &Project, span: Span) -> String {
@@ -68,8 +70,21 @@ pub fn run_tests_with(
     backend: Option<&mut dyn TestBackend>,
 ) -> Result<Vec<TestResult>, Vec<Diagnostic>> {
     match backend {
-        None => crate::limits::on_job_stack(|| run_tests_here(project, filter, None)),
-        Some(b) => run_tests_here(project, filter, Some(b)),
+        None => crate::limits::on_job_stack(|| run_tests_here(project, filter, None, false)),
+        Some(b) => run_tests_here(project, filter, Some(b), false),
+    }
+}
+
+/// The tests whose name contains `filter`, each with what its transactions did, step by step
+/// (`typerule test --explain`).
+pub fn run_tests_explained(
+    project: &Project,
+    filter: Option<&str>,
+    backend: Option<&mut dyn TestBackend>,
+) -> Result<Vec<TestResult>, Vec<Diagnostic>> {
+    match backend {
+        None => crate::limits::on_job_stack(|| run_tests_here(project, filter, None, true)),
+        Some(b) => run_tests_here(project, filter, Some(b), true),
     }
 }
 
@@ -77,6 +92,7 @@ fn run_tests_here(
     project: &Project,
     filter: Option<&str>,
     mut backend: Option<&mut dyn TestBackend>,
+    explain: bool,
 ) -> Result<Vec<TestResult>, Vec<Diagnostic>> {
     let checked = typerule_analysis::check(project);
     if checked
@@ -103,6 +119,9 @@ fn run_tests_here(
             bindings: HashMap::new(),
             received: Default::default(),
         };
+        if explain {
+            runner.interp.recorder = Some(crate::Recorder::default());
+        }
         let mut outcome = Ok(());
         if let Some(b) = runner.backend.as_deref_mut() {
             outcome = b
@@ -140,6 +159,7 @@ fn run_tests_here(
             location: location(project, test.span),
             passed: outcome.is_ok(),
             message: outcome.err(),
+            explain: interp.recorder.take(),
         });
     }
     Ok(results)

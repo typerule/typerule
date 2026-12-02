@@ -284,6 +284,7 @@ else its default, and the events with an `outbound` are not sent
 typerule test                         # every test of the project in the current folder
 typerule test examples/extended       # a project elsewhere
 typerule test --filter invoice        # tests whose name contains "invoice"
+typerule test --explain invoice       # and what each of their transactions did, step by step
 typerule test --db sqlite             # each test on a fresh SQLite database
 typerule test --db sqlite --cold      # and before each statement, what is closed goes cold
 typerule test --db postgres://me@localhost:5432/typerule_test
@@ -310,6 +311,52 @@ With `--db`, every test gets a new database (a temporary SQLite file, or a new s
 PostgreSQL), statements load what they need from it as an API request would, and at the end
 the data is reloaded from the database, compared with the engine's, and verified
 (`typerule db verify`).
+
+## Explaining a transaction
+
+`typerule test --explain "name"` runs the tests whose name contains it and prints what each of
+their transactions did, step by step: the actions and reactions, the automatic transitions and
+the conditions that turned true, the events emitted, every field written (old → new) under the
+code that wrote it, and how it ended.
+
+```bash
+typerule test examples/extended --explain "il fido blocca"
+```
+
+```text
+── il fido blocca la conferma e la transazione si annulla  (tests/order_to_cash.test.tr:88)
+test statement at tests/order_to_cash.test.tr:90
+    SalesLine#89.order = SalesOrder#90
+    SalesLine#89.qty = 450 pcs
+    SalesOrder#90.customer = Partner#78
+  defaults
+      SalesLine#89.price = 10.00 EUR/pcs
+      SalesOrder#90.number = SO/2026/00001
+      SalesOrder#90.state = Draft
+  ✓ committed
+test statement at tests/order_to_cash.test.tr:93
+  SalesOrder.confirm()
+    before SalesOrder.confirm
+  ✕ Fido superato: esposizione 5490.00 EUR, fido 5000.00 EUR
+```
+
+With `--json` the same steps come as data (`{"name", "passed", "message", "steps": [{"depth",
+"kind", "text", "writes"}]}`), for a program or an AI agent that fixes the code: run the test,
+read the steps, change the code, run it again. The seeds and fixtures a test starts from are
+left out. Without `--explain` nothing is recorded and nothing costs.
+
+On data in use, the same comes from the server, for who may see the integrations or edit the
+code:
+
+| | |
+|---|---|
+| `typerule explain 812 [--replay]` | transaction 812: who asked what, every value it wrote under the cause that wrote it; with `--replay`, run again on the data before it, with its clock and seed, step by step, nothing committed (said when the code changed since) |
+| `typerule why-not Order#12` | each `on … becomes` of the record and each automatic transition from its state: its condition now, with the values of the fields it reads, and whether the sweep parked the record |
+| Studio | in the history of a record, **Explain this change**; under **Why it is like this**, **Why has a rule not run?** |
+| `POST /v1/explain` | [HTTP API](/reference/http-api#post-v1-explain) |
+
+A transaction made before the engine kept what explains it (system version 20) has no origins:
+its writes are listed without them, and it cannot be run again.
 
 ## Golden files for analyses
 

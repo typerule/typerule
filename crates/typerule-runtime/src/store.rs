@@ -464,6 +464,12 @@ pub struct Store {
     /// (`Interp::stale`); `wlog_gen` changes when it starts again.
     pub wlog: Vec<(Id, Rc<str>)>,
     pub wlog_gen: u64,
+    /// What is writing now: the cause of the code running (`API request …`, `Order.ship`, `on
+    /// Order enters Shipped`, `default Order.total`…), set by `Interp::with_cause`.
+    pub writer: Rc<str>,
+    /// Who wrote each field this transaction: (record, field) → origin, the last write's. The
+    /// commit keeps them (`Interp::summary`): the history then says why a value is what it is.
+    pub origins: rustc_hash::FxHashMap<(Id, Rc<str>), Rc<str>>,
     /// Which working set this is (0 in memory): what the interpreter keeps about the
     /// working set (values of formulas computed) is for this one only.
     pub uid: u64,
@@ -1040,7 +1046,9 @@ impl Store {
             self.writes += 1;
             self.epoch += 1;
             if !self.untracked {
-                self.wlog.push((id, Rc::from(key)));
+                let k: Rc<str> = Rc::from(key);
+                self.origins.insert((id, k.clone()), self.writer.clone());
+                self.wlog.push((id, k));
             }
             if self.src.is_some() || !self.ref_index.is_empty() {
                 self.note_written(&ent, id, key, old.as_ref(), Some(&v));

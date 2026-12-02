@@ -359,6 +359,19 @@ fn chain(
     for r in conn.query("SELECT CAST(\"tx\" AS TEXT), \"entity\", \"old_name\", \"new_name\" FROM \"_typerule_renames\" ORDER BY \"_typerule_renames\".\"seq\"", &[])? {
         renames.entry(num(&r[0])).or_default().push(json!(["n", r[1], r[2], r[3]]).to_string());
     }
+    // what explains each transaction: last in its hash
+    let mut requests: BTreeMap<i64, String> = BTreeMap::new();
+    if conn.table_exists("_typerule_requests")? {
+        for r in conn.query(
+            "SELECT CAST(\"tx\" AS TEXT), \"summary\" FROM \"_typerule_requests\"",
+            &[],
+        )? {
+            requests.insert(
+                num(&r[0]),
+                crate::db::request_entry(r[1].as_deref().unwrap_or("")).to_string(),
+            );
+        }
+    }
     let mut keys = crate::signing::Keys::read(conn)?;
     let mut orphans: BTreeSet<i64> = BTreeSet::new();
     let mut prev = "0".repeat(64);
@@ -420,6 +433,9 @@ fn chain(
             if let Some(c) = checkpoints.iter().find(|c| c.tx as i64 == tx) {
                 h.entry(&crate::archive::entry(c).to_string());
             }
+            if let Some(e) = requests.remove(&tx) {
+                h.entry(&e);
+            }
             let computed = h.finish();
             // (a commit some of whose rows are in an archive: computed with `--full` only)
             if (full || tx > archived_to) && r[5].as_deref() != Some(computed.as_str()) {
@@ -436,7 +452,7 @@ fn chain(
         hist.buf.pop_front();
     }
     ledger.rest(conn, &mut orphans)?;
-    orphans.extend(applied.keys().chain(renames.keys()));
+    orphans.extend(applied.keys().chain(renames.keys()).chain(requests.keys()));
     for tx in orphans {
         problems.push(format!("writes of transaction {tx} have no commit row"));
     }

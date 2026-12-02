@@ -7513,6 +7513,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "rust_decimal",
  "rustc-hash 1.1.0",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "typerule-analysis",

@@ -304,6 +304,18 @@ entries (oldest first among them) and `before`: pass it as `?before=` for the ol
 history ([Archives](/reference/retention#archives-typerule-db-archive)) come back with the last
 page, marked `"archived": true`.
 
+### `POST /v1/explain`
+
+Why the data is what it is, for who may edit `User.roles` or the code (`403` otherwise):
+
+| Body | Answer |
+|---|---|
+| `{"op": "tx", "tx": 812}` | `{"tx", "at", "user", "cause", "request", "params_kept", "seed", "code", "same_code", "writes": [{"origin", "writes": [{"record", "field", "old", "new"}]}], "more"}`: the first 500 writes, by the cause that made each |
+| `{"op": "tx", "tx": 812, "replay": true}` | the same, and `"replay": {"text", "steps", "ended", "same_code"}`: the transaction run again on the data before it (its user, clock, seed and request), nothing committed; `{"error"}` when it kept no request (made by the engine, or before version 20, or its record erased) |
+| `{"op": "why-not", "entity": "Order", "id": 12}` | `{"record", "conditions": [{"rule", "now", "reads": [{"field", "value"}]}], "parked": [{"error", "since", "tries"}]}` |
+
+See [Explaining a transaction](/reference/testing#explaining-a-transaction).
+
 ### `GET /v1/records/{Entity}/{id}/files/{field}`
 
 The file a `File` field holds (`sha256:<hex>`, [Files](/reference/entities#files)); for a list,

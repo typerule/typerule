@@ -17,13 +17,16 @@ pub mod value;
 
 pub use interp::retention_cold_force as cold_force;
 pub use interp::unique_message;
+pub use interp::{code_fingerprint, Recorder, Request, Step};
 pub use interp::{expire_terms, term_key, Due};
 pub use interp::{
     ChangeDiff, Commit, CommitError, CommitSink, Conflict, Ctx, Flow, Groups, Interp, KeyVal, Page,
     RuleSel, ScriptMeta, Spec, Statics, Units,
 };
 pub use interp::{FORMULAS_BY_DELTA, FORMULAS_COMPUTED, FORMULAS_STORED};
-pub use runner::{run_session, run_tests, run_tests_with, TestBackend, TestResult};
+pub use runner::{
+    run_session, run_tests, run_tests_explained, run_tests_with, TestBackend, TestResult,
+};
 pub use store::{Cause, LedgerRow, ReadSet, Record, SharedSource, Source, Store};
 pub use value::V;
 pub use value::{Closure, Id};
