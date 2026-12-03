@@ -40,6 +40,7 @@ mod explain;
 mod graph;
 mod http;
 mod locales;
+mod paint;
 mod saved;
 mod stress;
 mod upgrade;
@@ -406,22 +407,29 @@ fn test(args: &[String]) -> ExitCode {
         }
         Ok(results) => {
             let failed = results.iter().filter(|r| !r.passed).count();
+            let color = paint::on(false);
             for r in &results {
                 if let Some(e) = &r.explain {
                     println!("── {}  ({})\n{}", r.name, r.location, e.text());
                 }
                 if r.passed {
-                    println!("✓ {}", r.name);
+                    println!("{} {}", paint::green("✓", color), r.name);
                 } else {
                     println!(
-                        "✗ {}  ({})\n    {}",
-                        r.name,
-                        r.location,
+                        "{}  {}\n    {}",
+                        paint::red(&format!("✗ {}", r.name), color),
+                        paint::dim(&format!("({})", r.location), color),
                         r.message.as_deref().unwrap_or("").replace('\n', "\n    ")
                     );
                 }
             }
-            println!("\n{} passed, {failed} failed", results.len() - failed);
+            println!(
+                "\n{}",
+                paint::line(
+                    &format!("{} passed, {failed} failed", results.len() - failed),
+                    color
+                )
+            );
             if failed == 0 {
                 ExitCode::SUCCESS
             } else {

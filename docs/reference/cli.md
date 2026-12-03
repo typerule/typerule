@@ -38,6 +38,7 @@ typerule --version
 | Flags | Flags may come before or after the path; a flag's value follows it (`--url sqlite:x.db`). |
 | Database | `--url`, else `[database] url` in `typerule.toml`, else `sqlite:<root>/.typerule/data.db`. See [Storage](/reference/storage#database-urls). |
 | Errors in the project | The commands that need a model (`trace`, `certify`, `db`, `change`, `token`, `outbox`) stop with ``error: the project has errors, run `typerule check` ``. |
+| Colours | On a terminal, what passed is green, what failed red, what to look at yellow, the times dimmed (`typerule test`, the log of `typerule cloud deploy`). Not with `NO_COLOR` set, `TERM=dumb`, or into a file or a pipe: the text is the same. |
 | Exit code | `0` on success, `1` on failure, `2` for a wrong command line (the usage is printed). |
 
 ## Projects: `typerule init` and `typerule dev`

@@ -276,17 +276,27 @@ fn follow(token: &str, id: &str, url: &str) -> Result<()> {
             Ok(v) => v,
             Err(r) => return Err(refusal(r)),
         };
+        let color = crate::paint::on(true);
         for l in v["lines"].as_array().into_iter().flatten() {
             after = l["seq"].as_i64().unwrap_or(after);
-            eprintln!("  {}", l["line"].as_str().unwrap_or(""));
+            eprintln!(
+                "  {}",
+                crate::paint::line(l["line"].as_str().unwrap_or(""), color)
+            );
         }
         let _ = std::io::stderr().flush();
         if v["done"].as_bool() == Some(true) {
             let status = v["status"].as_str().unwrap_or("");
             return if status == "active" {
                 eprintln!(
-                    "\n✓ Online in {:.0} s: {url}",
-                    started.elapsed().as_secs_f64()
+                    "\n{}",
+                    crate::paint::line(
+                        &format!(
+                            "✓ Online in {:.0} s: {url}",
+                            started.elapsed().as_secs_f64()
+                        ),
+                        crate::paint::on(true)
+                    )
                 );
                 Ok(())
             } else {
