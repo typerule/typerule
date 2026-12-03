@@ -33,7 +33,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+mod http;
 mod inbound;
+pub use http::{
+    json_path_ok, oauth2_placeholders, Assertion, Aws, AzureSas, ClientAuth, Grant, HttpAuth,
+    JwtAlg, Login, OAuth1, OAuth1Method, OAuth2, RequestSignature, Scheme, SignAlg, Signature,
+    TimeFormat, TokenExtras, Userinfo, OUTBOUND_SIGNED_PIECES,
+};
 pub use inbound::{
     Check, Digest, Format, Handshake, InboundAuth, Jwt, KeyAlg, Reply, SecretEncoding, Signed,
     INBOUND_PRESETS, SIGNED_PIECES,
@@ -202,38 +208,6 @@ pub fn template(text: &str) -> Vec<Piece> {
     out
 }
 
-/// How an HTTP connection authenticates its requests.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HttpAuth {
-    None,
-    /// `Authorization: Bearer <token>`
-    Bearer(String),
-    /// `<header>: <key>`
-    ApiKey {
-        header: String,
-        key: String,
-    },
-    /// `Authorization: Basic …`
-    Basic {
-        user: Setting,
-        password: String,
-    },
-    /// OAuth2 client credentials: a token asked of `token_url` (kept until it expires), sent
-    /// as `Authorization: Bearer …`
-    OAuth2 {
-        token_url: Setting,
-        client_id: Setting,
-        client_secret: String,
-        scope: Option<String>,
-        /// the client's id and secret in the form (`client_auth = "body"`) rather than as
-        /// basic authentication
-        in_body: bool,
-    },
-    /// OAuth2 with a user's consent (`oauth2_grant = "authorization_code"`): an admin grants
-    /// it once in the provider's page, the server keeps the tokens and refreshes them
-    Consent(Consent),
-}
-
 /// OAuth2 with the consent of a user (the *authorization code* grant, with PKCE), as an app of
 /// a shop or a mailbox of Gmail or Microsoft 365 asks it: an admin opens
 /// `/v1/connections/<name>/authorize`, agrees in the provider's page, and the server keeps the
@@ -245,41 +219,36 @@ pub struct Consent {
     pub authorize_url: Setting,
     pub token_url: Setting,
     pub client_id: Setting,
-    /// a secret variable
-    pub client_secret: String,
+    /// a secret variable, or a template of one
+    pub client_secret: Setting,
     pub scope: Option<String>,
     /// the client's id and secret in the form rather than as basic authentication
     pub in_body: bool,
     /// the header the access token goes in, as it is (`oauth2_token_header =
     /// "X-Shopify-Access-Token"`); none: `Authorization: Bearer <token>`
     pub token_header: Option<String>,
-}
-
-/// How the signature of a request (`signing_secret`) is written. Without `header`, TypeRule's
-/// own: `TypeRule-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Signature {
-    pub header: Option<String>,
-    /// base64 rather than hex
-    pub base64: bool,
-    /// written before the signature (`sha256=`)
-    pub prefix: String,
-    /// the header that carries the unix seconds signed with the body (`"<t>.<body>"`); none:
-    /// the body alone is signed
-    pub timestamp_header: Option<String>,
+    /// HTTP: the fields added to the token url's form, the header and prefix of the token, the
+    /// values kept with the tokens
+    pub extras: TokenExtras,
 }
 
 /// What a connection talks to.
+// one per connection, read once: the HTTP kind's size costs nothing worth an indirection
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionKind {
     /// HTTPS (HTTP only with `insecure = true`): events go as signed JSON webhooks
     Http {
         url: Setting,
         auth: HttpAuth,
-        /// the secret variable whose value signs each request (HMAC-SHA256)
-        signing_secret: Option<String>,
+        /// the secret whose value signs each request (an HMAC)
+        signing_secret: Option<Setting>,
+        /// or the private key (PEM) that does
+        signing_key: Option<Setting>,
         /// how the signature is written
         signature: Signature,
+        /// a signature of the request in a standard of its own (HTTP Message Signatures)
+        request_signature: Option<Box<RequestSignature>>,
         /// the secret variable with the client's certificate and private key, PEM (mutual TLS)
         client_certificate: Option<String>,
         /// the variable with the certificate (PEM) of the authority the server's certificate is
@@ -287,9 +256,11 @@ pub enum ConnectionKind {
         server_ca: Option<String>,
         timeout_s: u64,
         insecure: bool,
-        /// headers sent with every request, written in typerule.toml (`headers = {
-        /// "Stripe-Version" = "2026-01-28" }`): an API's version, pinned
-        headers: Vec<(String, String)>,
+        /// headers sent with every request (`headers = { "Stripe-Version" = "2026-01-28" }`):
+        /// an API's version pinned, or a key of a variable
+        headers: Vec<(String, Setting)>,
+        /// the header of the idempotency key (`Idempotency-Key`); none: not sent
+        idempotency_header: Option<String>,
     },
     /// an SMTP server (`smtps://` on 465, `smtp://` with STARTTLS on 587)
     Smtp {
@@ -516,44 +487,8 @@ impl Connection {
         }
         let mut out = Vec::new();
         match &self.kind {
-            ConnectionKind::Http {
-                url,
-                auth,
-                signing_secret,
-                client_certificate,
-                server_ca,
-                ..
-            } => {
-                setting(url, &mut out);
-                match auth {
-                    HttpAuth::None => {}
-                    HttpAuth::Bearer(v) => out.push(v),
-                    HttpAuth::ApiKey { key, .. } => out.push(key),
-                    HttpAuth::Basic { user, password } => {
-                        setting(user, &mut out);
-                        out.push(password);
-                    }
-                    HttpAuth::OAuth2 {
-                        token_url,
-                        client_id,
-                        client_secret,
-                        ..
-                    } => {
-                        setting(token_url, &mut out);
-                        setting(client_id, &mut out);
-                        out.push(client_secret);
-                    }
-                    HttpAuth::Consent(c) => c.vars(&mut out),
-                }
-                if let Some(s) = signing_secret {
-                    out.push(s);
-                }
-                if let Some(c) = client_certificate {
-                    out.push(c);
-                }
-                if let Some(c) = server_ca {
-                    out.push(c);
-                }
+            ConnectionKind::Http { .. } => {
+                Connection::http_vars(&self.kind, &mut out);
                 if let Some(i) = &self.inbound {
                     out.extend(i.vars());
                 }
@@ -636,10 +571,14 @@ impl Connection {
 
 impl Consent {
     fn vars<'a>(&'a self, out: &mut Vec<&'a str>) {
-        for s in [&self.authorize_url, &self.token_url, &self.client_id] {
+        for s in [
+            &self.authorize_url,
+            &self.token_url,
+            &self.client_id,
+            &self.client_secret,
+        ] {
             out.extend(s.vars());
         }
-        out.push(&self.client_secret);
     }
 }
 
@@ -1389,9 +1328,9 @@ fn of_connector(
             },
         })
         .collect();
-    let mut out = toml::Table::new();
-    for (k, v) in &p.connection {
-        let v = match v {
+    // a setting written here is its value; one not written, its variable
+    let value = |v: &toml::Value| -> toml::Value {
+        match v {
             toml::Value::Table(s) if s.contains_key("setting") => {
                 let setting = s.get("setting").and_then(|s| s.as_str()).unwrap_or(""); // fallback: read_package checked it
                 match written.get(setting) {
@@ -1428,6 +1367,15 @@ fn of_connector(
                 }
             }
             other => other.clone(),
+        }
+    };
+    let mut out = toml::Table::new();
+    for (k, v) in &p.connection {
+        let v = match v {
+            toml::Value::Table(t) if connectors::TABLES.contains(&k.as_str()) => {
+                toml::Value::Table(t.iter().map(|(k, v)| (k.clone(), value(v))).collect())
+            }
+            other => value(other),
         };
         out.insert(k.clone(), v);
     }
@@ -1790,7 +1738,7 @@ fn consent(m: &Manifest, at: &str, t: &toml::Table, insecure: bool) -> Result<Co
         t.get("client_id")
             .ok_or(format!("{at}: OAuth2 needs client_id"))?,
     )?;
-    let client_secret = credential(
+    let client_secret = http::secret(
         m,
         at,
         "client_secret",
@@ -1845,6 +1793,7 @@ fn consent(m: &Manifest, at: &str, t: &toml::Table, insecure: bool) -> Result<Co
         scope,
         in_body,
         token_header,
+        extras: TokenExtras::default(),
     })
 }
 
@@ -1924,37 +1873,7 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
         });
     }
     let allowed: &[&str] = match kind {
-        "http" => &[
-            "kind",
-            "url",
-            "bearer",
-            "api_key",
-            "api_key_header",
-            "user",
-            "password",
-            "signing_secret",
-            "signature_header",
-            "signature_encoding",
-            "signature_prefix",
-            "signature_timestamp_header",
-            "oauth2_token_url",
-            "oauth2_grant",
-            "oauth2_authorize_url",
-            "oauth2_token_header",
-            "client_id",
-            "client_secret",
-            "scope",
-            "client_auth",
-            "client_certificate",
-            "server_ca",
-            "timeout",
-            "insecure",
-            "rate",
-            "concurrency",
-            "pause_after",
-            "location",
-            "headers",
-        ],
+        "http" => http::KEYS,
         "smtp" => &[
             "kind",
             "url",
@@ -2001,7 +1920,8 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
         _ if insecure => &["smtps://", "smtp://"],
         _ => &["smtps://", "smtp://"],
     };
-    if let Some(u) = url.known_prefix() {
+    // a url from a value of the sign-in (`{oauth2.instance_url}`) is checked when it is known
+    if let Some(u) = url.known_prefix().filter(|u| !u.starts_with("{oauth2.")) {
         if !schemes.iter().any(|s| u.starts_with(s)) {
             return Err(format!(
                 "{at}: url starts with {}{}",
@@ -2014,258 +1934,17 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
             ));
         }
     }
-    let user = t
-        .get("user")
-        .map(|v| setting(m, &at, "user", v))
-        .transpose()?;
-    let password = t
-        .get("password")
-        .map(|v| credential(m, &at, "password", v))
-        .transpose()?;
     let kind = if kind == "http" {
-        let bearer = t
-            .get("bearer")
-            .map(|v| credential(m, &at, "bearer", v))
-            .transpose()?;
-        let api_key = t
-            .get("api_key")
-            .map(|v| credential(m, &at, "api_key", v))
-            .transpose()?;
-        let header = match t.get("api_key_header") {
-            None => "X-Api-Key".to_string(),
-            Some(v) => v
-                .as_str()
-                .filter(|h| {
-                    !h.is_empty()
-                        && h.bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                })
-                .ok_or(format!("{at}: api_key_header is the name of a header"))?
-                .to_string(),
-        };
-        let grant = match t.get("oauth2_grant").map(|v| v.as_str()) {
-            None | Some(Some("client_credentials")) => false,
-            Some(Some("authorization_code")) => true,
-            _ => {
-                return Err(format!(
-                    "{at}: oauth2_grant is \"client_credentials\" (the default) or \"authorization_code\" (the user's consent)"
-                ))
-            }
-        };
-        for k in ["oauth2_authorize_url", "oauth2_token_header"] {
-            if !grant && t.contains_key(k) {
-                return Err(format!(
-                    "{at}: {k} is for the user's consent: oauth2_grant = \"authorization_code\""
-                ));
-            }
-        }
-        let oauth = match t.get("oauth2_token_url") {
-            _ if grant => Some(HttpAuth::Consent(consent(m, &at, t, insecure)?)),
-            None => {
-                for k in ["client_id", "client_secret", "scope", "client_auth"] {
-                    if t.contains_key(k) {
-                        return Err(format!("{at}: {k} is for OAuth2: with oauth2_token_url"));
-                    }
-                }
-                None
-            }
-            Some(u) => {
-                let token_url = setting(m, &at, "oauth2_token_url", u)?;
-                if let Setting::Literal(u) = &token_url {
-                    if !(u.starts_with("https://") || insecure && u.starts_with("http://")) {
-                        return Err(format!("{at}: oauth2_token_url starts with https://"));
-                    }
-                }
-                let client_id = setting(
-                    m,
-                    &at,
-                    "client_id",
-                    t.get("client_id")
-                        .ok_or(format!("{at}: OAuth2 needs client_id"))?,
-                )?;
-                let client_secret = credential(
-                    m,
-                    &at,
-                    "client_secret",
-                    t.get("client_secret")
-                        .ok_or(format!("{at}: OAuth2 needs client_secret"))?,
-                )?;
-                let scope = match t.get("scope") {
-                    None => None,
-                    Some(v) => Some(
-                        v.as_str()
-                            .ok_or(format!(
-                                "{at}: scope is text (\"orders.read orders.write\")"
-                            ))?
-                            .to_string(),
-                    ),
-                };
-                let in_body = match t.get("client_auth").map(|v| v.as_str()) {
-                    None | Some(Some("basic")) => false,
-                    Some(Some("body")) => true,
-                    _ => {
-                        return Err(format!(
-                            "{at}: client_auth is \"basic\" (the default) or \"body\""
-                        ))
-                    }
-                };
-                Some(HttpAuth::OAuth2 {
-                    token_url,
-                    client_id,
-                    client_secret,
-                    scope,
-                    in_body,
-                })
-            }
-        };
-        let others = bearer.is_some() || api_key.is_some() || user.is_some() || password.is_some();
-        let auth = match (bearer, api_key, user, password) {
-            _ if oauth.is_some() && others => {
-                return Err(format!(
-                    "{at}: one authentication only: bearer, api_key, user and password, or OAuth2"
-                ))
-            }
-            _ if oauth.is_some() => oauth.expect("checked"),
-            (None, None, None, None) => HttpAuth::None,
-            (Some(b), None, None, None) => HttpAuth::Bearer(b),
-            (None, Some(k), None, None) => HttpAuth::ApiKey { header, key: k },
-            (None, None, Some(u), Some(p)) => HttpAuth::Basic {
-                user: u,
-                password: p,
-            },
-            (None, None, Some(_), None) | (None, None, None, Some(_)) => {
-                return Err(format!(
-                    "{at}: basic authentication needs user and password"
-                ))
-            }
-            _ => {
-                return Err(format!(
-                    "{at}: one authentication only: bearer, api_key, or user and password"
-                ))
-            }
-        };
-        let signing_secret = t
-            .get("signing_secret")
-            .map(|v| credential(m, &at, "signing_secret", v))
-            .transpose()?;
-        let header_name = |k: &str| -> Result<Option<String>, String> {
-            match t.get(k) {
-                None => Ok(None),
-                Some(v) => v
-                    .as_str()
-                    .filter(|h| {
-                        !h.is_empty()
-                            && h.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                    })
-                    .map(|h| Some(h.to_string()))
-                    .ok_or(format!("{at}: {k} is the name of a header")),
-            }
-        };
-        let signature = Signature {
-            header: header_name("signature_header")?,
-            base64: match t.get("signature_encoding").map(|v| v.as_str()) {
-                None | Some(Some("hex")) => false,
-                Some(Some("base64")) => true,
-                _ => {
-                    return Err(format!(
-                        "{at}: signature_encoding is \"hex\" (the default) or \"base64\""
-                    ))
-                }
-            },
-            prefix: match t.get("signature_prefix") {
-                None => String::new(),
-                Some(v) => v
-                    .as_str()
-                    .filter(|p| p.len() <= 40 && !p.chars().any(|c| c.is_control()))
-                    .ok_or(format!(
-                        "{at}: signature_prefix is short text (\"sha256=\")"
-                    ))?
-                    .to_string(),
-            },
-            timestamp_header: header_name("signature_timestamp_header")?,
-        };
-        if signing_secret.is_none() && t.keys().any(|k| k.starts_with("signature_")) {
-            return Err(format!(
-                "{at}: the signature_… settings say how signing_secret signs: it is needed"
-            ));
-        }
-        if signature.header.is_none()
-            && (signature.base64
-                || !signature.prefix.is_empty()
-                || signature.timestamp_header.is_some())
-        {
-            return Err(format!(
-                "{at}: a signature of your own has a signature_header (without it, TypeRule-Signature as TypeRule writes it)"
-            ));
-        }
-        let client_certificate = t
-            .get("client_certificate")
-            .map(|v| credential(m, &at, "client_certificate", v))
-            .transpose()?;
-        let server_ca = match t.get("server_ca") {
-            None => None,
-            Some(v) => match setting(m, &at, "server_ca", v)? {
-                Setting::Var(name) => Some(name),
-                Setting::Literal(_) | Setting::Template(_) => {
-                    return Err(format!(
-                        "{at}: server_ca is `{{ var = \"NAME\" }}`, a variable with the certificate (PEM)"
-                    ))
-                }
-            },
-        };
-        let timeout_s = match t.get("timeout") {
-            None => 10,
-            Some(v) => v
-                .as_str()
-                .and_then(parse_seconds)
-                .filter(|s| (1..=120).contains(s))
-                .ok_or(format!(
-                    "{at}: timeout is a duration from 1 to 120 seconds (\"10s\")"
-                ))?,
-        };
-        let mut headers = Vec::new();
-        if let Some(h) = t.get("headers") {
-            let h = h.as_table().ok_or(format!(
-                "{at}: headers is a table of headers (`headers = {{ \"Stripe-Version\" = \"2026-01-28\" }}`)"
-            ))?;
-            for (k, v) in h {
-                let name_ok = !k.is_empty()
-                    && k.bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-                let reserved = [
-                    "authorization",
-                    "content-type",
-                    "content-length",
-                    "host",
-                    "idempotency-key",
-                ]
-                .contains(&k.to_ascii_lowercase().as_str())
-                    || k.to_ascii_lowercase().starts_with("typerule-");
-                if !name_ok || reserved {
-                    return Err(format!("{at}: headers: `{k}` is not a header a connection may set (the authentication, the type of the body and TypeRule's own are set by TypeRule)"));
-                }
-                let value = v
-                    .as_str()
-                    .filter(|v| !v.chars().any(|c| c.is_control()))
-                    .ok_or(format!(
-                        "{at}: headers: the value of {k} is text written here (a credential goes in bearer, api_key, …)"
-                    ))?;
-                headers.push((k.clone(), value.to_string()));
-            }
-        }
-        ConnectionKind::Http {
-            url,
-            auth,
-            signing_secret,
-            signature,
-            client_certificate,
-            server_ca,
-            timeout_s,
-            insecure,
-            headers,
-        }
+        http::read(m, &at, t, insecure, url)?
     } else {
+        let user = t
+            .get("user")
+            .map(|v| setting(m, &at, "user", v))
+            .transpose()?;
+        let password = t
+            .get("password")
+            .map(|v| credential(m, &at, "password", v))
+            .transpose()?;
         let from = setting(
             m,
             &at,
@@ -2300,13 +1979,10 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
 /// `10s`, `2m`: seconds.
 fn parse_seconds(s: &str) -> Option<u64> {
     let s = s.trim();
-    if let Some(n) = s.strip_suffix('s') {
-        n.trim().parse().ok()
-    } else if let Some(n) = s.strip_suffix('m') {
-        n.trim().parse::<u64>().ok().map(|n| n * 60)
-    } else {
-        None
-    }
+    let (n, unit) = [('s', 1), ('m', 60), ('h', 3600), ('d', 86_400)]
+        .iter()
+        .find_map(|(c, u)| Some((s.strip_suffix(*c)?, *u)))?;
+    n.trim().parse::<u64>().ok().map(|n| n * unit)
 }
 
 /// The values of a `.env` file: `NAME=value` lines, `#` comments, values optionally in quotes.

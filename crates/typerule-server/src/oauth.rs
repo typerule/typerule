@@ -30,7 +30,7 @@
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as J;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -138,6 +138,10 @@ pub struct Tokens {
     pub expires_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
+    /// what came with the sign-in (`oauth2_values`, `oauth2_userinfo_values`): the url of the
+    /// tenant's instance, an account's id
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, String>,
 }
 
 impl std::fmt::Debug for Tokens {
@@ -176,12 +180,12 @@ impl Tokens {
     }
 }
 
-/// How a request of a connection with consent gets its token: the provider's token url and
 /// Where the host gives the access tokens of some connections: `POST url` with
 /// `Authorization: Bearer <key>` and `{"connection": …, "refused"?: …}` (the fingerprint of a token
-/// the other side refused, [`fingerprint`]), answered with `{"access_token", "expires_at"?}` (Unix
-/// seconds), or an error `{"error"}`: 409 for one only a person can solve (sign in again), any
-/// other to try again later.
+/// the other side refused, [`fingerprint`]), answered with `{"access_token", "expires_at"?,
+/// "values"?}` (Unix seconds; the values of the sign-in by the names of `oauth2_values` and
+/// `oauth2_userinfo_values`), or an error `{"error"}`: 409 for one only a person can solve (sign
+/// in again), any other to try again later.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Source {
     pub url: String,
@@ -206,6 +210,8 @@ pub struct Use {
     pub client_id: String,
     pub client_secret: String,
     pub in_body: bool,
+    /// the fields added to the token url's form, the values kept with the tokens
+    pub extra: Extra,
     /// as the database has them
     pub stored: Option<Tokens>,
     /// why there are none to use (not connected, revoked, no key)
@@ -221,6 +227,135 @@ impl std::fmt::Debug for Use {
             .field("token_url", &self.token_url)
             .finish_non_exhaustive()
     }
+}
+
+/// What a connection asks of its provider besides the tokens.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Extra {
+    /// fields added to the token url's form (`resource`, `audience`)
+    pub params: Vec<(String, String)>,
+    /// fields of the token's answer kept with it (`instance_url`)
+    pub values: Vec<String>,
+    /// a url asked with the access token, and the values read from its answer (name, path)
+    pub userinfo: Option<(String, Vec<(String, String)>)>,
+    /// the header the token goes in and its prefix (`oauth2_token_header`, `_prefix`); none:
+    /// `Authorization: Bearer`
+    pub token_at: Option<(String, String)>,
+}
+
+/// The text at `path` of a JSON value (`accounts[0].base_uri`): a string as it is, a number or
+/// a boolean as written.
+pub fn at_path(j: &J, path: &str) -> Option<String> {
+    let mut cur = j;
+    for part in path.split('.') {
+        let (name, idx) = match part.split_once('[') {
+            Some((n, rest)) => (n, Some(rest)),
+            None => (part, None),
+        };
+        if !name.is_empty() {
+            cur = cur.get(name)?;
+        }
+        if let Some(rest) = idx {
+            for i in rest.split('[') {
+                cur = cur.get(i.strip_suffix(']')?.parse::<usize>().ok()?)?; // fallback: not an index, no value
+            }
+        }
+    }
+    match cur {
+        J::String(s) => Some(s.clone()),
+        J::Number(n) => Some(n.to_string()),
+        J::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// The values a provider's answer has, of those named.
+pub fn values_of(j: &J, names: &[String]) -> BTreeMap<String, String> {
+    names
+        .iter()
+        .filter_map(|n| Some((n.clone(), at_path(j, n)?)))
+        .collect()
+}
+
+/// The values asked of `userinfo` with the access token (DocuSign's `base_uri`): those not had
+/// yet. One that cannot be asked leaves them out: the request that needs them says so.
+pub async fn userinfo(
+    extra: &Extra,
+    tokens: &mut Tokens,
+    client: &reqwest::Client,
+    public_only: bool,
+    timeout: Duration,
+) {
+    let Some((url, names)) = &extra.userinfo else {
+        return;
+    };
+    if names.iter().all(|(n, _)| tokens.values.contains_key(n)) {
+        return;
+    }
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return;
+    };
+    if public_only {
+        let host = parsed.host_str().unwrap_or("").to_string();
+        if host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok()
+            && crate::deliver::addresses(&host, 0, true).await.is_err()
+        {
+            return;
+        }
+    }
+    let (header, prefix) = extra
+        .token_at
+        .clone()
+        .unwrap_or_else(|| ("Authorization".into(), "Bearer ".into()));
+    let resp = client
+        .get(parsed)
+        .timeout(timeout)
+        .header(header, format!("{prefix}{}", tokens.access_token))
+        .header("Accept", "application/json")
+        .header("User-Agent", "TypeRule")
+        .send()
+        .await;
+    let resp = match resp {
+        Ok(r) => r,
+        Err(e) => {
+            crate::ops!(
+                "warning",
+                "connection",
+                "oauth2_userinfo_url: {}",
+                e.without_url()
+            );
+            return;
+        }
+    };
+    if !resp.status().is_success() {
+        crate::ops!(
+            "warn",
+            "connection",
+            "oauth2_userinfo_url answered {}",
+            resp.status().as_u16()
+        );
+        return;
+    }
+    let j: J = serde_json::from_str(&resp.text().await.unwrap_or_default()).unwrap_or(J::Null); // fallback: no values, said by the request that needs them
+    for (name, path) in names {
+        if let Some(v) = at_path(&j, path) {
+            tokens.values.insert(name.clone(), v);
+        }
+    }
+}
+
+/// The values kept with the tokens of a connection with consent, as this process has them now.
+pub fn values(u: &Use) -> BTreeMap<String, String> {
+    let all = entries().lock().unwrap();
+    match all.get(&u.key) {
+        Some(e) if e.version > 0 => e.tokens.as_ref().map(|t| t.values.clone()),
+        _ => u.stored.as_ref().map(|t| t.values.clone()),
+    }
+    .unwrap_or_default() // fallback: no tokens, no values; the request that needs them says so
 }
 
 /// The key under which a tenant's connection keeps its tokens in this process.
@@ -407,11 +542,20 @@ async fn from_source(
         .ok_or_else(|| {
             Failed::Again(format!("the tokens of `{}`: no access token", u.connection))
         })?;
+    let values = j["values"]
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default(); // fallback: none given
     let tokens = Tokens {
         access_token: access.to_string(),
         refresh_token: None,
         expires_at: j["expires_at"].as_i64(),
         scope: None,
+        values,
     };
     replace(&u.key, &u.connection, Some(tokens));
     Ok(access.to_string())
@@ -481,6 +625,7 @@ async fn refresh(
         client_id: u.client_id.clone(),
         client_secret: u.client_secret.clone(),
         in_body: u.in_body,
+        extra: u.extra.clone(),
     };
     match token_request(
         &client_side,
@@ -499,6 +644,11 @@ async fn refresh(
             if new.scope.is_none() {
                 new.scope = t.scope.clone();
             }
+            // a refresh's answer may not repeat what came with the sign-in
+            for (k, v) in &t.values {
+                new.values.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+            userinfo(&u.extra, &mut new, client, public_only, timeout).await;
             let access = new.access_token.clone();
             set(u, Some(new), None);
             Ok(access)
@@ -522,6 +672,7 @@ pub struct Client {
     pub client_id: String,
     pub client_secret: String,
     pub in_body: bool,
+    pub extra: Extra,
 }
 
 #[derive(Debug)]
@@ -576,6 +727,12 @@ async fn token_request(
         .iter()
         .map(|(k, v)| format!("{k}={}", enc(v)))
         .collect();
+    form.extend(
+        c.extra
+            .params
+            .iter()
+            .map(|(k, v)| format!("{k}={}", enc(v))),
+    );
     let mut req = client
         .post(parsed)
         .timeout(timeout)
@@ -636,6 +793,7 @@ async fn token_request(
         refresh_token: j["refresh_token"].as_str().map(str::to_string),
         expires_at: lasts.map(|s| chrono::Utc::now().timestamp() + s.max(0)),
         scope: j["scope"].as_str().map(str::to_string),
+        values: values_of(&j, &c.extra.values),
     })
 }
 
@@ -736,7 +894,7 @@ pub async fn exchange(
     client: &reqwest::Client,
     public_only: bool,
 ) -> Result<Tokens, String> {
-    token_request(
+    let mut tokens = token_request(
         c,
         &[
             ("grant_type", "authorization_code"),
@@ -749,7 +907,16 @@ pub async fn exchange(
         Duration::from_secs(20),
     )
     .await
-    .map_err(|e| e.text().to_string())
+    .map_err(|e| e.text().to_string())?;
+    userinfo(
+        &c.extra,
+        &mut tokens,
+        client,
+        public_only,
+        Duration::from_secs(20),
+    )
+    .await;
+    Ok(tokens)
 }
 
 /// A step of the callback, for the engine that holds the connection's settings and the database.
@@ -768,7 +935,7 @@ pub enum Step {
 /// What the engine answers to a [`Step`].
 #[derive(Debug)]
 pub enum Next {
-    Exchange { client: Client, state: State },
+    Exchange { client: Box<Client>, state: State },
     Kept,
 }
 

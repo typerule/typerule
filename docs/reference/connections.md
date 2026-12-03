@@ -126,8 +126,8 @@ of the repository.
 
 `[connections.<name>]`, the name in lower case letters, digits and `_`. Each setting is
 written as text or taken from a variable with `{ var = "NAME" }`; a credential (`bearer`,
-`api_key`, `password`, `client_secret`, `signing_secret`, `client_certificate`) must come from
-a **secret** variable:
+`api_key`, `password`, `client_secret`, `signing_secret`, `signing_key`, `client_certificate`,
+and the other keys of a secret below) must come from a **secret** variable:
 
 ```text
 typerule.toml, [connections.shop]: bearer is a credential: not written in typerule.toml (it is in the repository) but `{ var = "NAME" }`, a secret variable
@@ -135,7 +135,10 @@ typerule.toml, [connections.shop]: bearer is a credential: not written in typeru
 
 A setting that is not a credential may also be text with variables in it, each in braces:
 `url = { template = "https://{SHOP_STORE}.myshopify.com/admin/api/2026-10" }` (never a secret
-one: a secret goes only where a credential goes).
+one: a secret goes only where a credential goes). A credential of an HTTP connection may be a
+template too, with at least one secret variable in it: Qonto's raw `Authorization:
+login:secret` is `api_key = { template = "{QONTO_LOGIN}:{QONTO_SECRET}" }` with
+`api_key_header = "Authorization"`. Text written in typerule.toml is never a credential.
 
 A connection of a [connector](/reference/connectors) (`connector = "stripe"`) takes its keys
 from the connector: here go only its settings that are not secret and the limits of the other
@@ -145,29 +148,39 @@ side; the others are variables `<NAME>__<SETTING>`.
 
 | Key | Meaning |
 |---|---|
-| `url` | the base address, `https://` (plain `http://` only with `insecure = true`) |
+| `url` | the base address, `https://` (plain `http://` only with `insecure = true`); it may start with a value of the sign-in, `"{oauth2.instance_url}/services/data/v60.0"` ([below](#values-that-come-with-a-sign-in)) |
 | `bearer` | sends `Authorization: Bearer <value>` |
-| `api_key`, `api_key_header` | sends the key in a header (`X-Api-Key` when not given) |
+| `api_key`, `api_key_header`, `api_key_prefix`, `api_key_query` | sends the key in a header (`X-Api-Key` when not given), after a prefix (`api_key_prefix = "apikey "`: `Authorization: apikey <key>`), or as a query parameter of every request (`api_key_query = "token"`) |
 | `user`, `password` | HTTP basic authentication |
+| `login_url`, `login_…` | a login that returns a token ([below](#a-login-that-returns-a-token)) |
 | `oauth2_token_url`, `client_id`, `client_secret`, `scope`, `client_auth` | OAuth2 client credentials (below) |
-| `oauth2_grant = "authorization_code"`, `oauth2_authorize_url` | OAuth2 with the consent of a user instead ([below](#oauth2-with-the-users-consent)) |
-| `signing_secret` | signs every request (see [Webhooks](#webhooks)); `signature_…` say how (below) |
+| `oauth2_grant` | `"password"`, `"jwt_bearer"` ([below](#more-grants-of-oauth2)), or `"authorization_code"` with `oauth2_authorize_url`: the consent of a user ([below](#oauth2-with-the-users-consent)) |
+| `oauth2_token_header`, `oauth2_token_prefix`, `oauth2_token_params`, `oauth2_values`, `oauth2_userinfo_url`, `oauth2_userinfo_values` | for any grant: where the token goes, the fields added to the token url's form, the values kept with the token ([below](#more-grants-of-oauth2)) |
+| `oauth1_…` | OAuth 1.0a ([below](#oauth-10a)) |
+| `aws_…` | AWS Signature Version 4 ([below](#aws-signature-version-4)) |
+| `azure_sas_…` | an Azure shared access signature ([below](#azure-shared-access-signature)) |
+| `signing_secret`, `signing_key` | signs every request (see [Webhooks](#webhooks)); `signature_…` say how ([below](#signing-each-request)) |
+| `request_signature`, `request_signing_…`, `request_signed_…` | a signature of the whole request: HTTP Message Signatures (draft cavage, RFC 9421) or Soldo's fingerprint ([below](#http-message-signatures)) |
 | `inbound_signature`, `inbound_…` | how the messages it sends in prove who sent them, its handshake, what they are answered ([`inbound`](#who-sent-it-inbound_signature)) |
 | `client_certificate` | the client's certificate and its private key, PEM, for servers that ask for one (mutual TLS) |
 | `server_ca` | the certificate (PEM) of the authority that signed the server's, when it is a private one (an ERP of the company's network): then only it is trusted |
 | `timeout` | from `"1s"` to `"120s"`; `"10s"` when not given |
 | `insecure` | `true` allows `http://`: for a test receiver on your machine |
-| `headers` | headers sent with every request, written here: `headers = { "Stripe-Version" = "2025-09-30.clover" }`, the version of an API pinned. Not the authentication, the type of the body, `Idempotency-Key` nor `TypeRule-…`, which are TypeRule's |
+| `headers` | headers sent with every request: `headers = { "Stripe-Version" = "2025-09-30.clover" }`, the version of an API pinned; a value may be a variable, secret ones too (`{ var = "FABRICK_KEY" }`), a template (`{ template = "dev:{DEV_TOKEN}" }`) or use a value of the sign-in (`"{oauth2.account_id}"`). Not the authentication, the type of the body, the idempotency key nor `TypeRule-…`, which are TypeRule's |
+| `idempotency_header` | the header the idempotency key goes in: `Idempotency-Key` when not given, `"PayPal-Request-Id"`, or `false` to send none ([below](#idempotency)) |
 
-One authentication at most: `bearer`, `api_key`, `user` and `password`, or OAuth2. A
-certificate and a signature go with any of them.
+One authentication at most: `bearer`, `api_key`, `user` and `password`, OAuth2 (any grant), a
+login, OAuth 1.0a, AWS or Azure; two are refused (`one authentication only: bearer, login_url`).
+A signature (`signing_secret`, `signing_key`, `request_signature`), a certificate and `headers`
+go with any of them.
 
 **OAuth2.** With `oauth2_token_url`, TypeRule asks the token itself (the *client credentials*
 grant: `grant_type=client_credentials`, with `scope` when given), keeps it until a minute
 before it expires (`expires_in`, an hour when not said), and sends it as
 `Authorization: Bearer <token>`. The client's id and secret go as basic authentication, or in
 the form with `client_auth = "body"`. A request refused with 401 gets a new token and is sent
-again once, in the same attempt; refused again, it is a failed attempt like any other.
+again once, in the same attempt; refused again, it is a failed attempt like any other. One
+token is asked at a time per connection: the requests that need it meanwhile wait for it.
 
 ```toml
 [connections.erp]
@@ -180,16 +193,271 @@ scope = "orders.write"
 client_certificate = { var = "ERP_CLIENT_PEM" }    # if the ERP asks for one
 ```
 
-**A signature in the receiver's format.** Without `signature_header`, `signing_secret` writes
-TypeRule's own `TypeRule-Signature` ([Webhooks](#webhooks)). A receiver that checks a signature of
-its own says how it wants it:
+### API keys and headers
+
+```toml
+[connections.axerve]
+kind = "http"
+url = "https://ecomms2s.sella.it/api/v1"
+api_key = { var = "AXERVE_KEY" }
+api_key_prefix = "apikey "                   # Authorization: apikey <key>
+
+[connections.atoka]
+kind = "http"
+url = "https://api.atoka.io/v2"
+api_key = { var = "ATOKA_TOKEN" }
+api_key_query = "token"                      # ?token=<key> on every request and pull
+
+[connections.fabrick]
+kind = "http"
+url = "https://api.fabrick.com"
+headers = { "Auth-Schema" = "S2S", "Api-Key" = { var = "FABRICK_KEY" }, "X-Time-Zone" = "Europe/Rome" }
+```
+
+A key in the query is added as the request goes out: it is never in the log, an error or a
+captured request, which show the host only. A header whose value is a secret is hidden in a
+captured request like the authentication.
+
+### A login that returns a token
+
+Some APIs give a token to whoever logs in with a user and a password, or with a key: Aruba
+Fatturazione Elettronica (`/auth/signin`), Creditsafe (`/authenticate`), Cassa in Cloud (an API
+key exchanged for a token). TypeRule logs in, keeps the token until a minute before it
+expires, sends it with each request, and logs in again once when a request is refused with
+401. One login at a time per connection.
+
+```toml
+[connections.creditsafe]
+kind = "http"
+url = "https://connect.creditsafe.com/v1"
+login_url = "https://connect.creditsafe.com/v1/authenticate"
+login_body = { template = "{\"username\": \"{CS_USER}\", \"password\": \"{CS_PASSWORD}\"}" }
+login_token = "token"
+login_lasts = "55m"
+
+[connections.cassa]
+kind = "http"
+url = "https://api.cassanova.com"
+login_url = "https://api.cassanova.com/apikey/token"
+login_body = { template = "{\"apiKey\": \"{CASSA_KEY}\"}" }
+login_expires = "expires_in"
+headers = { "X-Requested-With" = "*" }
+```
 
 | Key | Meaning |
 |---|---|
-| `signature_header` | the header with the HMAC-SHA256 (`X-Signature`) |
+| `login_url` | where it logs in |
+| `login_method` | `"POST"` (the default), `"GET"` or `"PUT"` |
+| `login_body` | the body, text or a template whose variables may be secret; each value is written escaped for the body's type |
+| `login_content_type` | `"json"` (the default) or `"form"` |
+| `login_user`, `login_password` | basic authentication on the login request, if it wants one (Openapi.it's token API: the account's email and API key) |
+| `login_token` | where the token is in the answer, a path (`data.token`, `items[0].value`); `access_token` when not given. An answer that is a JSON string is the token itself (Magento's admin token) |
+| `login_expires` | where its expiry is: seconds to live (`expires_in`) or a time (unix seconds or milliseconds, or ISO 8601) |
+| `login_lasts` | how long a token lasts when the answer does not say: from `"1m"` to `"30d"`, `"1h"` when not given |
+| `login_header`, `login_prefix` | where the token goes: `Authorization` with `Bearer ` when not given; another header with no prefix |
+
+An answer of the login that is not a 2xx is said by its status only (it may echo the
+credentials); the event is tried again.
+
+### More grants of OAuth2
+
+`oauth2_grant` says how the token is asked of `oauth2_token_url`:
+
+| `oauth2_grant` | The token is asked with |
+|---|---|
+| `"client_credentials"` (the default) | the client's id and secret |
+| `"password"` | a user's `username` and `password` (a secret), with the client's: `grant_type=password&username=…&password=…` (Aruba's `/auth/signin`) |
+| `"jwt_bearer"` | a JWT signed with `oauth2_assertion_key` (RFC 7523): `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=…`. A Google service account, DocuSign's JWT grant, Salesforce's |
+| `"authorization_code"` | the consent of a user ([below](#oauth2-with-the-users-consent)) |
+
+The JWT of `jwt_bearer`: `iss` is `oauth2_assertion_issuer` (or `client_id`), `sub`
+`oauth2_assertion_subject` when given (the user impersonated, DocuSign's user id, a Workspace
+user), `aud` `oauth2_assertion_audience` (the token url when not given), `scope` the
+connection's `scope` (Google and DocuSign read it in the JWT, not in the form), `iat`, `exp` an
+hour later and a `jti`; signed RS256 (`oauth2_assertion_algorithm = "ES256"` for a P-256 key),
+with `kid` = `oauth2_assertion_key_id` when given. The client may be left out (a Google
+service account has none).
+
+```toml
+[connections.docusign]
+kind = "http"
+url = "{oauth2.base_uri}/restapi/v2.1/accounts/{oauth2.account_id}"
+oauth2_grant = "jwt_bearer"
+oauth2_token_url = "https://account-d.docusign.com/oauth/token"
+oauth2_assertion_key = { var = "DOCUSIGN_RSA_KEY" }       # PEM, a secret
+oauth2_assertion_issuer = { var = "DOCUSIGN_INTEGRATION_KEY" }
+oauth2_assertion_subject = { var = "DOCUSIGN_USER_ID" }
+oauth2_assertion_audience = "account-d.docusign.com"      # account.docusign.com in production
+scope = "signature impersonation"
+oauth2_userinfo_url = "https://account-d.docusign.com/oauth/userinfo"
+oauth2_userinfo_values = { base_uri = "accounts[0].base_uri", account_id = "accounts[0].account_id" }
+
+[connections.analytics]
+kind = "http"
+url = "https://analyticsdata.googleapis.com/v1beta"
+oauth2_grant = "jwt_bearer"
+oauth2_token_url = "https://oauth2.googleapis.com/token"
+oauth2_assertion_key = { var = "GA_SERVICE_ACCOUNT_KEY" }
+oauth2_assertion_issuer = "reports@acme.iam.gserviceaccount.com"
+scope = "https://www.googleapis.com/auth/analytics.readonly"
+```
+
+| Key | Meaning |
+|---|---|
+| `client_auth` | `"basic"` (the default), `"body"`, or `"private_key_jwt"`: the client proves itself with a JWT signed with `oauth2_assertion_key` (`client_assertion`, RFC 7523 section 2.2: `iss` and `sub` the client's id, `aud` the token url), for open banking and Microsoft's certificates; no `client_secret` then |
+| `oauth2_assertion_key` | the private key, PEM (PKCS#8, `BEGIN RSA PRIVATE KEY` or `BEGIN EC PRIVATE KEY`), a secret |
+| `oauth2_assertion_algorithm` | `"RS256"` (the default) or `"ES256"` |
+| `oauth2_assertion_issuer`, `oauth2_assertion_subject`, `oauth2_assertion_audience`, `oauth2_assertion_key_id` | the JWT's `iss`, `sub`, `aud` and `kid` |
+| `oauth2_assertion_certificate` | the key's certificate (PEM): its thumbprints as `x5t` and `x5t#S256` in the JWT's header, as Microsoft Entra ID wants |
+| `oauth2_token_params` | fields added to the token url's form: `{ resource = "https://org.crm4.dynamics.com" }` (Azure AD v1), `{ audience = "https://api.example.com" }` (Auth0), `{ "scope[]" = "product_read" }` (PrestaShop); not the grant's own fields |
+| `oauth2_token_header` | the header the token goes in (`X-Shopify-Access-Token`, `x-amz-access-token`); `Authorization` when not given |
+| `oauth2_token_prefix` | before the token: `Bearer ` in `Authorization` when not given, nothing in another header; `"Zoho-oauthtoken "` |
+
+These keys (but `client_auth = "private_key_jwt"` and the assertion) are those of a consent too.
+
+### Values that come with a sign-in
+
+Some providers say with the token where the tenant's API is: Salesforce's `instance_url`,
+Pipedrive's `api_domain`, Concur's `geolocation`; others say it at another url, asked with the
+token (DocuSign's `base_uri` at `/oauth/userinfo`). The connection names them:
+
+| Key | Meaning |
+|---|---|
+| `oauth2_values` | fields of the token's answer kept with the token: `["instance_url"]` |
+| `oauth2_userinfo_url`, `oauth2_userinfo_values` | a url asked with the token once it is got (in the token's header, with its prefix), and the values read from its answer by name and path: `{ base_uri = "accounts[0].base_uri" }`; an answer that is a list starts with its index (Xero's `https://api.xero.com/connections`: `{ tenant = "[0].tenantId" }`) |
+
+`url` and `headers` use them as `{oauth2.<name>}`: `url = "{oauth2.instance_url}/services/data/v60.0"`,
+`headers = { "xero-tenant-id" = "{oauth2.tenant}" }`. A url made of them is checked when it is
+known: `https://` (or `http://` with `insecure = true`). With the user's consent they are
+asked after the consent and kept sealed with the tokens; a refresh keeps them, and asks the
+userinfo again only when a value is missing. For the other grants they are kept with the token
+in memory. They are never shown in the log, the API or the studio. A request whose sign-in
+did not give a value waits, saying which one.
+
+### Signing each request
+
+Without `signature_header`, `signing_secret` writes TypeRule's own `TypeRule-Signature`
+([Webhooks](#webhooks)). A receiver that checks a signature of its own says how it wants it:
+
+| Key | Meaning |
+|---|---|
+| `signature_header` | the header with the signature (`X-Signature`) |
+| `signature_algorithm` | `"hmac-sha256"` (the default) or `"hmac-sha512"` with `signing_secret`; `"rsa-sha256"`, `"rsa-sha512"`, `"rsa-pss-sha256"`, `"ecdsa-p256-sha256"` or `"ed25519"` with `signing_key`, a private key in PEM |
 | `signature_encoding` | `"hex"` (when not given) or `"base64"` |
 | `signature_prefix` | text before it (`"sha256="`) |
-| `signature_timestamp_header` | a header with the unix seconds, signed with the body as `"<seconds>.<body>"` (without it the body alone is signed) |
+| `signature_timestamp_header` | a header with the time of the signature |
+| `signature_timestamp_format` | `"seconds"` (unix, the default), `"millis"` or `"iso"` (`2026-12-03T10:00:00Z`) |
+| `signature_signed` | what is signed: a template of `{body}`, `{body_sha256}` (its hex SHA-256), `{timestamp}`, `{method}`, `{path}` (the url's path, as sent), `{query}` (without `?`), `{url}`, `{header:Name}`. Without it: `"{timestamp}.{body}"` with a timestamp header, else the body |
+
+Revolut Business signs each request with Ed25519 over the time in milliseconds, the method,
+the path from `/api`, the query and the body, nothing between them:
+
+```toml
+[connections.revolut]
+kind = "http"
+url = "https://b2b.revolut.com/api/1.0"
+bearer = { var = "REVOLUT_API_KEY" }
+signing_key = { var = "REVOLUT_SIGNING_KEY" }       # PEM, Ed25519
+signature_algorithm = "ed25519"
+signature_encoding = "base64"
+signature_header = "Revolut-Api-Signature"
+signature_timestamp_header = "Revolut-Api-Timestamp"
+signature_timestamp_format = "millis"
+signature_signed = "{timestamp}{method}{path}{query}{body}"
+```
+
+### HTTP Message Signatures
+
+`request_signature` signs the whole request in a standard of its own, with
+`request_signing_key` (a private key in PEM, a secret; the secret itself for an HMAC):
+
+| `request_signature` | Writes |
+|---|---|
+| `"cavage"` | draft-cavage-http-signatures-12: `Signature: keyId="…",algorithm="…",headers="…",signature="…"` (or `Authorization: Signature …` with `request_signature_header = "Authorization"`) over the headers of `request_signed_headers`, `["(request-target)", "host", "date", "digest"]` when not given. Satispay's GBusiness API; Berlin Group and CBI Globe with their certificate |
+| `"rfc9421"` | RFC 9421: `Signature-Input: sig1=(…);created=…;keyid="…"` and `Signature: sig1=:…:` over `request_signed_components`, `["@method", "@authority", "@path", "content-digest"]` when not given (`@target-uri`, `@scheme`, `@request-target`, `@query` and headers too) |
+| `"soldo"` | Soldo's advanced authentication: `X-Soldo-Fingerprint`, the hex SHA-512 of the request's values in the order of the endpoint, and `X-Soldo-Fingerprint-Signature`, its RSA-SHA512 in base64 |
+
+| Key | Meaning |
+|---|---|
+| `request_signing_key_id` | the key's id (`keyId`, `keyid`): Satispay's from the activation of the key |
+| `request_signing_algorithm` | cavage: `"rsa-sha256"` (the default), `"rsa-sha512"`, `"hmac-sha256"`, `"ecdsa-sha256"`, `"ed25519"`, `"hs2019"` (by the key), `"SHA-256"`, `"SHA-512"` (Berlin Group's names, RSA); RFC 9421: `"ed25519"` (the default), `"rsa-pss-sha512"`, `"rsa-v1_5-sha256"`, `"hmac-sha256"` (the secret in base64), `"ecdsa-p256-sha256"` |
+| `request_signing_certificate`, `request_signing_certificate_header` | the key's certificate (PEM), sent in base64 in a header: `TPP-Signature-Certificate` when not given |
+| `request_signing_token`, `request_signed_fields` | Soldo: the fingerprint token (a secret), and for each request its values in order: `{ "PUT /wallets/internal/{fromWalletId}/{toWalletId}" = ["amount", "currencyCode", "fromWalletId", "toWalletId", "token"] }` |
+
+What is signed and missing is added: `Date`, `Digest: SHA-256=<base64>` (cavage),
+`Content-Digest: sha-256=:<base64>:` (RFC 9421), `X-Request-ID` (a new UUID, Berlin Group).
+Soldo's values are taken by name from the path (`{name}` in the entry, which matches the end
+of the request's path), the query, then the body (a form, or JSON with a path such as
+`owner.id`); one not sent is empty, and `token` is the fingerprint token, last when not
+named. A request no entry names is sent without the fingerprint (only Soldo's sensitive calls
+want one).
+
+```toml
+[connections.satispay]
+kind = "http"
+url = "https://authservices.satispay.com/g_business/v1"
+request_signature = "cavage"
+request_signature_header = "Authorization"
+request_signing_key = { var = "SATISPAY_PRIVATE_KEY" }
+request_signing_key_id = { var = "SATISPAY_KEY_ID" }
+
+[connections.cbi]
+kind = "http"
+url = "https://cbiglobe.example.it/psd2"
+client_certificate = { var = "QWAC_PEM" }
+request_signature = "cavage"
+request_signing_algorithm = "SHA-256"
+request_signed_headers = ["digest", "x-request-id", "date"]
+request_signing_key = { var = "QSEAL_KEY" }
+request_signing_key_id = { var = "QSEAL_KEY_ID" }
+request_signing_certificate = { var = "QSEAL_CERT" }
+```
+
+### OAuth 1.0a
+
+| Key | Meaning |
+|---|---|
+| `oauth1_consumer_key`, `oauth1_consumer_secret` | the consumer (the secret a secret) |
+| `oauth1_token`, `oauth1_token_secret` | the access token and its secret, when there is one (secrets) |
+| `oauth1_signature_method` | `"HMAC-SHA1"` (the default), `"HMAC-SHA256"` or `"PLAINTEXT"` |
+
+Each request is signed as RFC 5849 says (the method, the url, its query and a form body's
+parameters, sorted) and carries `Authorization: OAuth oauth_consumer_key="…", …`: WooCommerce
+over plain HTTP, Magento's integrations.
+
+### AWS Signature Version 4
+
+| Key | Meaning |
+|---|---|
+| `aws_region`, `aws_service` | `"eu-west-1"`, `"sqs"`, `"s3"`, `"execute-api"` |
+| `aws_access_key_id`, `aws_secret_access_key` | the key (the secret a secret) |
+| `aws_session_token` | a temporary credential's token, when there is one (a secret) |
+
+Each request carries `X-Amz-Date`, `X-Amz-Security-Token` with a session token,
+`X-Amz-Content-Sha256` for S3, and `Authorization: AWS4-HMAC-SHA256 Credential=…,
+SignedHeaders=…, Signature=…`; signed: the host, the type of the body and the `x-amz-…`
+headers.
+
+### Azure shared access signature
+
+| Key | Meaning |
+|---|---|
+| `azure_sas_key_name`, `azure_sas_key` | the policy's name and its key (a secret, used as Azure gives it) |
+| `azure_sas_resource` | the resource signed; the connection's url when not given |
+| `azure_sas_lasts` | how long each signature holds, from `"1m"` to `"7d"`; `"1h"` when not given |
+
+Each request carries `Authorization: SharedAccessSignature sr=…&sig=…&se=…&skn=…`, made for it
+(Service Bus, Event Hubs).
+
+### Idempotency
+
+Every request of an event carries its idempotency key: `Idempotency-Key` when not said, the
+header a receiver wants with `idempotency_header = "PayPal-Request-Id"`, none with
+`idempotency_header = false`. In an `outbound … as e:` block, `e.idempotency_key` is that key
+(the outbound's `key` when it has one) and `e.idempotency_uuid` a UUID made from it (version 5,
+the same for the same key), for an API that wants it in the body: SumUp's
+`checkout_reference`, Revolut's `request_id`, Wise's `customerTransactionId`. Without `key`,
+`e.idempotency_key` is `typerule-<16 hex digits>-<number of the event>`: at most 46 characters.
 
 ### Limits of the other side
 
@@ -488,6 +756,7 @@ scope = "https://mail.google.com/"
 | `client_auth` | `"basic"` (the default) or `"body"`: how the client's id and secret go to the token url |
 | `scope` | what the consent covers, in the provider's words: `https://mail.google.com/` for Gmail, `https://outlook.office.com/IMAP.AccessAsUser.All offline_access` for Microsoft 365 (`offline_access` gives the refresh token) |
 | `oauth2_token_header` | HTTP: the header the access token goes in, as it is (`"X-Shopify-Access-Token"`); without it, `Authorization: Bearer <token>` |
+| `oauth2_token_prefix`, `oauth2_token_params`, `oauth2_values`, `oauth2_userinfo_url`, `oauth2_userinfo_values` | HTTP: as for [the other grants](#more-grants-of-oauth2): the token's prefix, fields added to the token url's form, the [values of the sign-in](#values-that-come-with-a-sign-in) |
 
 A consent given elsewhere may reach the app as two optional secret variables the connection
 declares itself: `<NAME>__OAUTH2_REFRESH_TOKEN`, refreshed at the first request, and
@@ -502,6 +771,14 @@ token when it needs one (and again when the other side refuses it with 401), kee
 while it holds, and never refreshes it, writes it to the database or needs the client's
 secret. The connection shows as connected and managed in the studio, and
 `/v1/connections/<name>/authorize` answers 409: it is signed in where the app is managed.
+
+The host is asked with `POST <its url>`, `Authorization: Bearer <its key>` and
+`{"connection": "shop", "refused": "<fingerprint>"?}` (the fingerprint of a token the other side
+refused), and answers `{"access_token": "…", "expires_at": <unix seconds>?, "values": {…}?}`:
+`values` are those of the sign-in, by the names of `oauth2_values` and `oauth2_userinfo_values`
+(`{"instance_url": "https://acme.my.salesforce.com"}`), kept with the access token. An error
+is `{"error": "…"}`: 409 when only a person can solve it (sign in again), any other status to
+try again later.
 
 The host may also give the engine values only for checking the signatures of the messages
 received (`inbound_secret`): a webhook signed with the secret of the host's own app of a
@@ -609,8 +886,10 @@ on OrderPlaced delivered as d:
 | `reply T` | the first line of the block: the answer of a 2xx, read as a record `from json` or `from xml`, is `d.reply` in `on … delivered` (none when it does not fit, said in the log) |
 | A block that fails | (a bug, a record that no longer exists) the event waits, without a time limit, for a deploy that fixes it; the error is in its log |
 
-The headers, the authentication, the signature and the `Idempotency-Key` are the connection's,
-as for a webhook.
+The headers, the authentication, the signature and the idempotency key are the connection's,
+as for a webhook. The block reads `e.idempotency_key`, the key the request is sent with, and
+`e.idempotency_uuid`, a UUID made from it, for a receiver that wants it in the body
+([Idempotency](#idempotency)); a field of the event with one of those names wins.
 
 ### The policy: how long, when, in what order
 

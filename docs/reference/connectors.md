@@ -195,8 +195,16 @@ A value of `[connection]` is written, or `{ setting = "<name>" }`: one of `[sett
 written value, `{<setting>}` is replaced by that setting (`https://{store}.myshopify.com`). Its
 keys are those of a connection of its kind ([Variables and connections](/reference/connections#connections)):
 a credential is a setting that is `secret`, the API's version goes in `headers` (`headers = {
-"Stripe-Version" = "2025-09-30.clover" }`) or in the url. A setting has `type` (`Text` when not
-said), `title`, `description`, `secret`, `default` and `test` (its value in tests).
+"Stripe-Version" = "2025-09-30.clover" }`) or in the url. Every way a connection authenticates
+what it sends is a key of `[connection]` like the others ([`kind = "http"`](/reference/connections#kind-http)):
+`api_key_query`, a `login_…`, an `oauth2_grant` and its `oauth2_assertion_…`, `oauth1_…`, `aws_…`,
+`azure_sas_…`, `request_signature`. A credential made of two settings is written with both
+(`api_key = "{login}:{secret}"`, Qonto's raw `login:secret`). The tables `headers`,
+`oauth2_token_params`, `oauth2_userinfo_values` and `request_signed_fields` take, for each of
+their values, text (its `{<setting>}` replaced), a list of text, or `{ setting = "<name>" }`: a
+header with a secret (`headers = { "Api-Key" = { setting = "api_key" } }`); `oauth2_values` is
+a list. A setting has `type` (`Text` when not said), `title`, `description`, `secret`,
+`default` and `test` (its value in tests).
 How the provider's webhooks prove who sent them is in `[connection]` too: `inbound_signature`
 (its preset, `"shopify"`, `"stripe"`, `"slack"`…) and the `inbound_…` keys that complete it
 ([Who sent it](/reference/connections#who-sent-it-inbound_signature)); its secret,

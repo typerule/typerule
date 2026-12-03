@@ -8,8 +8,10 @@
 //!
 //! - **HTTP**: `POST` of `{"id", "event", "tx", "created_at", "data"}` as JSON to the
 //!   connection's url and the outbound's path, with `TypeRule-Event`, `TypeRule-Delivery` and
-//!   `Idempotency-Key` headers, the connection's authentication and, with a `signing_secret`,
-//!   `TypeRule-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. A 2xx is
+//!   `Idempotency-Key` headers (or the connection's `idempotency_header`), the connection's
+//!   authentication and signatures, added as the request goes out (`deliver/auth.rs`) and, with
+//!   a `signing_secret`, `TypeRule-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of
+//!   "<t>.<body>">`. A 2xx is
 //!   delivered; a 408, a 429 or a 5xx, a timeout or no connection is tried again; any other
 //!   answer (a 4xx, a redirect: they are not followed) fails for good.
 //! - **SMTP**: an email from the connection's `from` to the event's `to`, with its `subject`
@@ -28,8 +30,14 @@ use serde_json::{json, Value as J};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
-use typerule_sema::manifest::{ConnectionKind, HttpAuth, Manifest, Setting, Signature};
+use typerule_sema::manifest::{ConnectionKind, Manifest, Setting};
 use typerule_store::deliveries::{Attempt, Due, Outcome};
+
+pub(crate) mod auth;
+pub(crate) mod keys;
+pub(crate) mod signing;
+pub use auth::{Credentials, Each, Jwt, Login, OAuth, Parts};
+pub use keys::uuid5;
 
 /// What to send for one event.
 #[derive(Clone, Debug)]
@@ -78,9 +86,14 @@ impl Default for Retry {
 impl Plan {
     /// The idempotency key of its request: `key` of its outbound instead of the event's own.
     pub fn set_key(&mut self, key: &str) {
-        if let Send::Http { headers, .. } = &mut self.send {
+        if let Send::Http {
+            headers,
+            key_header: Some(name),
+            ..
+        } = &mut self.send
+        {
             for h in headers.iter_mut() {
-                if h.0 == "Idempotency-Key" {
+                if h.0 == *name {
                     h.1 = key.to_string();
                 }
             }
@@ -96,8 +109,10 @@ pub enum Send {
         headers: Vec<(String, String)>,
         body: String,
         /// what proves who sends it beyond its headers: a token, a certificate, a signature
-        creds: Credentials,
+        creds: Box<Credentials>,
         timeout: Duration,
+        /// the header of its idempotency key (`Idempotency-Key`); none: not sent
+        key_header: Option<String>,
     },
     Smtp {
         url: String,
@@ -165,15 +180,18 @@ pub fn captured(plan: &Plan) -> (&'static str, J) {
         [
             "authorization",
             "cookie",
-            "x-api-key",
-            "api-key",
+            "key",
+            "auth",
             "signature",
             "token",
             "secret",
             "password",
+            "session",
+            "credential",
         ]
         .iter()
         .any(|w| n.contains(w))
+            && n != "idempotency-key"
     };
     let headers = |hs: &[(String, String)]| -> J {
         J::Array(
@@ -364,6 +382,19 @@ pub fn idempotency_key(due: &Due) -> String {
     format!("typerule-{commit}-{}", due.id)
 }
 
+/// The fields of an event as its block reads them: with `idempotency_key`, the key it is sent
+/// with, and `idempotency_uuid`, a UUID made from it (a field of the same name wins).
+pub fn with_keys(fields: &J, key: &str) -> J {
+    let mut f = fields.clone();
+    if let Some(o) = f.as_object_mut() {
+        o.entry("idempotency_key")
+            .or_insert_with(|| J::String(key.to_string()));
+        o.entry("idempotency_uuid")
+            .or_insert_with(|| J::String(keys::uuid5(key)));
+    }
+    f
+}
+
 /// The text of a field of an event, as the outbox keeps it.
 fn text_field(fields: &J, name: &str) -> Option<String> {
     match plain(fields.get(name)?) {
@@ -453,150 +484,6 @@ pub async fn pull(
     }
 }
 
-/// What proves who sends a request, beyond its headers: an OAuth2 token asked for it, the
-/// client's certificate (mutual TLS), the authority its server's certificate is signed by, a
-/// signature of its body.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Credentials {
-    pub oauth: Option<OAuth>,
-    /// the client's certificate and private key, PEM
-    pub identity: Option<String>,
-    /// a private authority, PEM: then the only one trusted
-    pub ca: Option<String>,
-    /// the secret and how the signature is written
-    pub sign: Option<(String, Signature)>,
-    /// OAuth2 with a user's consent: the tokens kept for the connection (`crate::oauth`)
-    pub consent: Option<Box<crate::oauth::Use>>,
-    /// the header its token goes in, as it is (`oauth2_token_header`); none: a bearer
-    pub token_header: Option<String>,
-}
-
-impl Credentials {
-    /// The header of an access token: `Authorization: Bearer …`, or the one a connection with
-    /// consent names (Shopify's `X-Shopify-Access-Token`).
-    fn token(&self, t: &str) -> (String, String) {
-        match (&self.oauth, &self.token_header) {
-            (None, Some(h)) => (h.clone(), t.to_string()),
-            _ => ("Authorization".into(), format!("Bearer {t}")),
-        }
-    }
-}
-
-/// OAuth2 client credentials, as a connection says them.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct OAuth {
-    pub token_url: String,
-    pub client_id: String,
-    pub client_secret: String,
-    pub scope: Option<String>,
-    pub in_body: bool,
-}
-
-/// The base url, the headers of authentication, the credentials and the timeout of an HTTP
-/// connection.
-pub type Parts = (String, Vec<(String, String)>, Credentials, Duration);
-
-/// The parts of an HTTP connection, with the values where the app runs.
-fn http_parts(
-    manifest: &Manifest,
-    env: &BTreeMap<String, String>,
-    connection: &str,
-) -> Result<Parts, String> {
-    let value = |name: &str| -> Result<String, String> {
-        manifest
-            .value(env, name)
-            .map(|s| s.to_string())
-            .ok_or_else(|| format!("the variable {name} is not set where the app runs"))
-    };
-    let setting = |s: &Setting| -> Result<String, String> { s.resolve(value) };
-    let conn = manifest
-        .connection(connection)
-        .ok_or_else(|| format!("typerule.toml has no connection `{connection}`"))?;
-    let ConnectionKind::Http {
-        url,
-        auth,
-        signing_secret,
-        signature,
-        client_certificate,
-        server_ca,
-        timeout_s,
-        headers: fixed,
-        ..
-    } = &conn.kind
-    else {
-        return Err(format!("`{connection}` is not an HTTP connection"));
-    };
-    // the connection's own (`headers = { "Stripe-Version" = … }`), then its authentication
-    let mut headers = fixed.clone();
-    let mut creds = Credentials::default();
-    match auth {
-        HttpAuth::None => {}
-        HttpAuth::Bearer(v) => {
-            headers.push(("Authorization".into(), format!("Bearer {}", value(v)?)))
-        }
-        HttpAuth::ApiKey { header, key } => headers.push((header.clone(), value(key)?)),
-        HttpAuth::Basic { user, password } => {
-            use base64::Engine;
-            let token = base64::engine::general_purpose::STANDARD.encode(format!(
-                "{}:{}",
-                setting(user)?,
-                value(password)?
-            ));
-            headers.push(("Authorization".into(), format!("Basic {token}")));
-        }
-        HttpAuth::OAuth2 {
-            token_url,
-            client_id,
-            client_secret,
-            scope,
-            in_body,
-        } => {
-            creds.oauth = Some(OAuth {
-                token_url: setting(token_url)?,
-                client_id: setting(client_id)?,
-                client_secret: value(client_secret)?,
-                scope: scope.clone(),
-                in_body: *in_body,
-            })
-        }
-        HttpAuth::Consent(c) => {
-            creds.token_header = c.token_header.clone();
-            // the tokens themselves are the engine's to add (`Engine::fill_consent`); a client
-            // not set here is no error yet: the host may give the tokens (`Held::tokens`)
-            let (token_url, client_id, client_secret) = (
-                setting(&c.token_url),
-                setting(&c.client_id),
-                value(&c.client_secret),
-            );
-            let problem = [&token_url, &client_id, &client_secret]
-                .iter()
-                .find_map(|r| r.as_ref().err().cloned());
-            creds.consent = Some(Box::new(crate::oauth::Use {
-                key: String::new(),
-                connection: connection.to_string(),
-                token_url: token_url.unwrap_or_default(), // fallback: said by `problem`
-                client_id: client_id.unwrap_or_default(), // fallback: said by `problem`
-                client_secret: client_secret.unwrap_or_default(), // fallback: said by `problem`
-                in_body: c.in_body,
-                stored: None,
-                problem,
-                source: None,
-            }))
-        }
-    }
-    if let Some(s) = signing_secret {
-        creds.sign = Some((value(s)?, signature.clone()));
-    }
-    creds.identity = client_certificate.as_deref().map(value).transpose()?;
-    creds.ca = server_ca.as_deref().map(value).transpose()?;
-    Ok((
-        setting(url)?.trim_end_matches('/').to_string(),
-        headers,
-        creds,
-        Duration::from_secs(*timeout_s),
-    ))
-}
-
 /// The base url, the headers of authentication, the credentials and the timeout of an HTTP
 /// connection: what a pull sends.
 pub fn connection_request(
@@ -604,7 +491,7 @@ pub fn connection_request(
     env: &BTreeMap<String, String>,
     connection: &str,
 ) -> Result<Parts, String> {
-    let (base, auth, creds, timeout) = http_parts(manifest, env, connection)?;
+    let (base, auth, creds, timeout) = auth::http_parts(manifest, env, connection)?;
     let mut headers = vec![
         ("User-Agent".to_string(), "TypeRule".to_string()),
         ("Accept".to_string(), "application/json".to_string()),
@@ -619,58 +506,17 @@ pub async fn fetch(
     pull: &Pull,
     public_only: bool,
 ) -> Result<(u16, String, Option<u64>), String> {
-    let parsed = reqwest::Url::parse(&pull.url).map_err(|e| format!("{}: {e}", pull.url))?;
-    if public_only {
-        if let Some(host) = parsed.host_str() {
-            if host
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .parse::<IpAddr>()
-                .is_ok()
-            {
-                addresses(host, 0, true).await?;
-            }
-        }
-    }
     let client = client_for(client, &pull.creds, public_only)?;
-    let mut req = client.get(parsed).timeout(pull.timeout);
-    for (k, v) in &pull.headers {
-        req = req.header(k, v);
-    }
-    if let Some(o) = &pull.creds.oauth {
-        let t = token(&client, o, public_only, pull.timeout)
-            .await
-            .map_err(|f| f.text())?;
-        req = req.header("Authorization", format!("Bearer {t}"));
-    }
-    let mut bearer = None;
-    if let Some(u) = &pull.creds.consent {
-        let t = crate::oauth::bearer(u, &client, public_only, pull.timeout)
-            .await
-            .map_err(|f| f.text().to_string())?;
-        let (k, v) = pull.creds.token(&t);
-        req = req.header(k, v);
-        bearer = Some(t);
-    }
-    let again = req.try_clone();
-    let mut resp = req
-        .send()
+    let out = auth::Out {
+        method: "GET",
+        url: &pull.url,
+        headers: &pull.headers,
+        body: "",
+        timeout: pull.timeout,
+    };
+    let resp = auth::send(&client, &out, &pull.creds, public_only)
         .await
-        .map_err(|e| format!("{}: {}", host_of(&pull.url), root_cause(&e)))?;
-    // the token refused: refreshed, and asked again once
-    if let (Some(u), Some(t), Some(again), 401) =
-        (&pull.creds.consent, &bearer, again, resp.status().as_u16())
-    {
-        let t = crate::oauth::refused(u, t, &client, public_only, pull.timeout)
-            .await
-            .map_err(|f| f.text().to_string())?;
-        let (k, v) = pull.creds.token(&t);
-        resp = again
-            .header(k, v)
-            .send()
-            .await
-            .map_err(|e| format!("{}: {}", host_of(&pull.url), root_cause(&e)))?;
-    }
+        .map_err(Failure::text)?;
     let status = resp.status().as_u16();
     let retry_after = resp
         .headers()
@@ -853,15 +699,21 @@ pub fn plan(
                         Some("application/json".to_string()),
                     ),
                 };
-                let headers = vec![
+                let mut headers = vec![
                     (
                         "Content-Type".to_string(),
                         content_type.unwrap_or_else(|| "application/json".to_string()),
                     ),
                     ("TypeRule-Event".to_string(), due.event.clone()),
                     ("TypeRule-Delivery".to_string(), due.id.to_string()),
-                    ("Idempotency-Key".to_string(), idempotency_key(&due)),
                 ];
+                if let ConnectionKind::Http {
+                    idempotency_header: Some(h),
+                    ..
+                } = &conn.kind
+                {
+                    headers.push((h.clone(), idempotency_key(&due)));
+                }
                 Ok(Send::Job {
                     job: crate::transport::Job::Put {
                         conn: crate::transport::Conn::of(manifest, connection)?,
@@ -876,8 +728,10 @@ pub fn plan(
                     env: env.clone(),
                 })
             }
-            ConnectionKind::Http { .. } => {
-                let (base, auth, creds, timeout) = http_parts(manifest, env, connection)?;
+            ConnectionKind::Http {
+                idempotency_header, ..
+            } => {
+                let (base, auth, creds, timeout) = auth::http_parts(manifest, env, connection)?;
                 // the request its block built, or the envelope of the event
                 let (method, path, body, content_type) = match &built {
                     Some(Built::Http {
@@ -933,16 +787,19 @@ pub fn plan(
                     ("User-Agent".to_string(), "TypeRule".to_string()),
                     ("TypeRule-Event".to_string(), due.event.clone()),
                     ("TypeRule-Delivery".to_string(), due.id.to_string()),
-                    ("Idempotency-Key".to_string(), idempotency_key(&due)),
                 ];
+                if let Some(h) = idempotency_header {
+                    headers.push((h.clone(), idempotency_key(&due)));
+                }
                 headers.extend(auth);
                 Ok(Send::Http {
                     method,
                     url,
                     headers,
                     body,
-                    creds,
+                    creds: Box::new(creds),
                     timeout,
+                    key_header: idempotency_header.clone(),
                 })
             }
             ConnectionKind::Smtp {
@@ -1130,37 +987,6 @@ pub fn sign(key: &str, message: &str) -> String {
     hex::encode(mac.finalize().into_bytes())
 }
 
-/// The headers that sign `body` with `key` at `t` (unix seconds), written as `how` says:
-/// TypeRule's own `TypeRule-Signature: t=…,v1=…`, or a header of the receiver's (hex or base64,
-/// with a prefix, the timestamp in a header of its own and signed with the body).
-pub fn signature(key: &str, how: &Signature, body: &str, t: i64) -> Vec<(String, String)> {
-    use hmac::{Hmac, Mac};
-    let Some(header) = &how.header else {
-        return vec![(
-            "TypeRule-Signature".into(),
-            format!("t={t},v1={}", sign(key, &format!("{t}.{body}"))),
-        )];
-    };
-    let message = match how.timestamp_header {
-        Some(_) => format!("{t}.{body}"),
-        None => body.to_string(),
-    };
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).expect("any key length");
-    mac.update(message.as_bytes());
-    let bytes = mac.finalize().into_bytes();
-    let text = if how.base64 {
-        use base64::Engine;
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    } else {
-        hex::encode(bytes)
-    };
-    let mut out = vec![(header.clone(), format!("{}{text}", how.prefix))];
-    if let Some(h) = &how.timestamp_header {
-        out.push((h.clone(), t.to_string()));
-    }
-    out
-}
-
 /// The client for these credentials: the shared one, or (a certificate of the client, a
 /// private authority) one of its own, kept for the next requests.
 fn client_for(
@@ -1202,106 +1028,6 @@ fn client_for(
     }
     all.insert(key, c.clone());
     Ok(c)
-}
-
-type Tokens = std::sync::Mutex<std::collections::HashMap<OAuth, (String, std::time::Instant)>>;
-
-fn tokens() -> &'static Tokens {
-    static TOKENS: std::sync::OnceLock<Tokens> = std::sync::OnceLock::new();
-    TOKENS.get_or_init(Default::default)
-}
-
-fn forget_token(o: &OAuth) {
-    tokens().lock().unwrap().remove(o);
-}
-
-/// A token of OAuth2 client credentials: the one kept while it holds (a minute before it
-/// expires), else one asked of the token url.
-async fn token(
-    client: &reqwest::Client,
-    o: &OAuth,
-    public_only: bool,
-    timeout: Duration,
-) -> Result<String, Failure> {
-    if let Some((t, until)) = tokens().lock().unwrap().get(o) {
-        if *until > std::time::Instant::now() {
-            return Ok(t.clone());
-        }
-    }
-    let parsed = reqwest::Url::parse(&o.token_url)
-        .map_err(|e| Failure::Waiting(format!("oauth2_token_url {}: {e}", o.token_url)))?;
-    if public_only {
-        if let Some(host) = parsed.host_str() {
-            if host
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .parse::<IpAddr>()
-                .is_ok()
-            {
-                addresses(host, 0, true).await.map_err(Failure::Never)?;
-            }
-        }
-    }
-    let enc = |s: &str| -> String {
-        s.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                    (b as char).to_string()
-                }
-                _ => format!("%{b:02X}"),
-            })
-            .collect()
-    };
-    let mut form = vec!["grant_type=client_credentials".to_string()];
-    if let Some(s) = &o.scope {
-        form.push(format!("scope={}", enc(s)));
-    }
-    let mut req = client
-        .post(parsed)
-        .timeout(timeout)
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .header("Accept", "application/json")
-        .header("User-Agent", "TypeRule");
-    if o.in_body {
-        form.push(format!("client_id={}", enc(&o.client_id)));
-        form.push(format!("client_secret={}", enc(&o.client_secret)));
-    } else {
-        use base64::Engine;
-        let b = base64::engine::general_purpose::STANDARD.encode(format!(
-            "{}:{}",
-            enc(&o.client_id),
-            enc(&o.client_secret)
-        ));
-        req = req.header("Authorization", format!("Basic {b}"));
-    }
-    let host = host_of(&o.token_url);
-    let resp = req
-        .body(form.join("&"))
-        .send()
-        .await
-        .map_err(|e| Failure::Again(format!("the token of {host}: {}", root_cause(&e))))?;
-    let status = resp.status();
-    let text = read_up_to(resp, 64 << 10).await;
-    if !status.is_success() {
-        let said: String = text.chars().take(200).collect();
-        return Err(Failure::Again(format!(
-            "{host} refused the token ({}): {said}",
-            status.as_u16()
-        )));
-    }
-    let j: J = serde_json::from_str(&text)
-        .map_err(|_| Failure::Again(format!("{host} answered the token with no JSON")))?;
-    let t = j["access_token"]
-        .as_str()
-        .ok_or_else(|| Failure::Again(format!("{host} answered the token with no access_token")))?
-        .to_string();
-    let lasts = j["expires_in"].as_u64().unwrap_or(3600);
-    let until = std::time::Instant::now() + Duration::from_secs(lasts.saturating_sub(60).max(30));
-    tokens()
-        .lock()
-        .unwrap()
-        .insert(o.clone(), (t.clone(), until));
-    Ok(t)
 }
 
 /// Whether an address is on the public internet: not private, loopback, link-local (the
@@ -1419,7 +1145,7 @@ impl From<crate::transport::Failed> for Failure {
 }
 
 /// What failed, and whether it may work later.
-enum Failure {
+pub(crate) enum Failure {
     Again(String),
     /// try again, not before this long (the receiver said so: `Retry-After`)
     Later(String, Duration),
@@ -1494,101 +1220,20 @@ pub async fn run(
             body,
             creds,
             timeout,
+            ..
         } => match client_for(client, creds, public_only) {
             Err(e) => Err(Failure::Waiting(e)),
             Ok(client) => {
-                let mut headers = headers.clone();
-                let first = match (&creds.oauth, &creds.consent) {
-                    (Some(o), _) => token(&client, o, public_only, *timeout).await.map(Some),
-                    (None, Some(u)) => crate::oauth::bearer(u, &client, public_only, *timeout)
-                        .await
-                        .map(Some)
-                        .map_err(Failure::from),
-                    (None, None) => Ok(None),
+                let out = auth::Out {
+                    method,
+                    url,
+                    headers,
+                    body,
+                    timeout: *timeout,
                 };
-                match first {
+                match auth::send(&client, &out, creds, public_only).await {
+                    Ok(resp) => answered(resp, url, &mut seen, &mut answer).await,
                     Err(f) => Err(f),
-                    Ok(t) => {
-                        let base = headers.len();
-                        let t_used = t.clone();
-                        if let Some(t) = t {
-                            headers.push(creds.token(&t));
-                        }
-                        let mut r = http(
-                            &client,
-                            method,
-                            url,
-                            &headers,
-                            body,
-                            creds.sign.as_ref(),
-                            *timeout,
-                            public_only,
-                            &mut seen,
-                            &mut answer,
-                        )
-                        .await;
-                        // a token of the user's consent refused: refreshed, and the request sent
-                        // again once
-                        if let (Some(u), Some(401), Some(old)) =
-                            (&creds.consent, seen.status, t_used.as_deref())
-                        {
-                            match crate::oauth::refused(u, old, &client, public_only, *timeout)
-                                .await
-                            {
-                                Ok(t) => {
-                                    headers.truncate(base);
-                                    headers.push(creds.token(&t));
-                                    seen.status = None;
-                                    seen.excerpt = None;
-                                    r = http(
-                                        &client,
-                                        method,
-                                        url,
-                                        &headers,
-                                        body,
-                                        creds.sign.as_ref(),
-                                        *timeout,
-                                        public_only,
-                                        &mut seen,
-                                        &mut answer,
-                                    )
-                                    .await;
-                                }
-                                Err(f) => r = Err(Failure::from(f)),
-                            }
-                        }
-                        // the token refused (it expired early, it was revoked): a new one, and
-                        // the request sent again once
-                        if let (Some(o), Some(401)) = (&creds.oauth, seen.status) {
-                            forget_token(o);
-                            match token(&client, o, public_only, *timeout).await {
-                                Ok(t) => {
-                                    headers.truncate(base);
-                                    headers.push(("Authorization".into(), format!("Bearer {t}")));
-                                    seen.status = None;
-                                    seen.excerpt = None;
-                                    r = http(
-                                        &client,
-                                        method,
-                                        url,
-                                        &headers,
-                                        body,
-                                        creds.sign.as_ref(),
-                                        *timeout,
-                                        public_only,
-                                        &mut seen,
-                                        &mut answer,
-                                    )
-                                    .await;
-                                    if seen.status == Some(401) {
-                                        forget_token(o);
-                                    }
-                                }
-                                Err(f) => r = Err(f),
-                            }
-                        }
-                        r
-                    }
                 }
             }
         },
@@ -1674,59 +1319,14 @@ fn outcome(plan: &Plan, result: Result<(), Failure>) -> Outcome {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn http(
-    client: &reqwest::Client,
-    method: &str,
+/// What an answer means for the event: its status and excerpt in the log, its body for
+/// `reply` when it is a success.
+async fn answered(
+    resp: reqwest::Response,
     url: &str,
-    headers: &[(String, String)],
-    body: &str,
-    signed: Option<&(String, Signature)>,
-    timeout: Duration,
-    public_only: bool,
     seen: &mut Attempt,
     answer: &mut Option<String>,
 ) -> Result<(), Failure> {
-    let parsed = reqwest::Url::parse(url).map_err(|e| Failure::Never(format!("{url}: {e}")))?;
-    // an address written as such does not go through the resolver
-    if public_only {
-        if let Some(host) = parsed.host_str() {
-            if host
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .parse::<IpAddr>()
-                .is_ok()
-            {
-                addresses(host, 0, true).await.map_err(Failure::Never)?;
-            }
-        }
-    }
-    let method = reqwest::Method::from_bytes(method.as_bytes())
-        .map_err(|_| Failure::Never(format!("`{method}` is not an HTTP method")))?;
-    let mut req = client.request(method, parsed).timeout(timeout);
-    if !body.is_empty() {
-        req = req.body(body.to_string());
-    }
-    for (k, v) in headers {
-        req = req.header(k, v);
-    }
-    if let Some((key, how)) = signed {
-        for (k, v) in signature(key, how, body, chrono::Utc::now().timestamp()) {
-            req = req.header(k, v);
-        }
-    }
-    let resp = req.send().await.map_err(|e| {
-        let msg = if e.is_timeout() {
-            format!(
-                "no answer from {} within {}s",
-                host_of(url),
-                timeout.as_secs()
-            )
-        } else {
-            format!("{}: {}", host_of(url), root_cause(&e))
-        };
-        Failure::Again(msg)
-    })?;
     let status = resp.status();
     seen.status = Some(status.as_u16());
     if status.is_success() {
@@ -1790,41 +1390,31 @@ pub(crate) async fn job_http(
 ) -> Result<(u16, String, Option<u64>), crate::transport::Failed> {
     use crate::transport::Failed;
     let (base, auth, creds, timeout) =
-        http_parts(&c.manifest, &c.env, &c.connection.name).map_err(Failed::Waiting)?;
+        auth::http_parts(&c.manifest, &c.env, &c.connection.name).map_err(Failed::Waiting)?;
     if path.contains("..") || path.contains("://") || (!path.is_empty() && !path.starts_with('/')) {
         return Err(Failed::Never(format!(
             "`{path}` is not a path of the connection's url"
         )));
     }
     let url = format!("{base}{path}");
-    let parsed = reqwest::Url::parse(&url).map_err(|e| Failed::Never(format!("{url}: {e}")))?;
     let shared = http_client(public_only);
     let client = client_for(&shared, &creds, public_only).map_err(Failed::Waiting)?;
-    let method = reqwest::Method::from_bytes(method.as_bytes())
-        .map_err(|_| Failed::Never(format!("`{method}` is not an HTTP method")))?;
-    let mut req = client.request(method, parsed).timeout(timeout);
-    req = req.header("User-Agent", "TypeRule");
-    for (k, v) in auth.iter().chain(extra) {
-        req = req.header(k, v);
-    }
-    if let Some(o) = &creds.oauth {
-        let t = token(&client, o, public_only, timeout)
-            .await
-            .map_err(|f| Failed::Again(f.text()))?;
-        req = req.header("Authorization", format!("Bearer {t}"));
-    }
-    if let Some((key, how)) = &creds.sign {
-        for (k, v) in signature(key, how, body, chrono::Utc::now().timestamp()) {
-            req = req.header(k, v);
-        }
-    }
-    if !body.is_empty() {
-        req = req.body(body.to_string());
-    }
-    let resp = req
-        .send()
+    let mut headers = vec![("User-Agent".to_string(), "TypeRule".to_string())];
+    headers.extend(auth.iter().chain(extra).cloned());
+    let out = auth::Out {
+        method,
+        url: &url,
+        headers: &headers,
+        body,
+        timeout,
+    };
+    let resp = auth::send(&client, &out, &creds, public_only)
         .await
-        .map_err(|e| Failed::Again(format!("{}: {}", host_of(&url), root_cause(&e))))?;
+        .map_err(|f| match f {
+            Failure::Never(e) => Failed::Never(e),
+            Failure::Waiting(e) => Failed::Waiting(e),
+            other => Failed::Again(other.text()),
+        })?;
     let status = resp.status().as_u16();
     let retry_after = resp
         .headers()

@@ -376,12 +376,20 @@ pub fn parse_package(text: &str) -> Result<Package, String> {
                     }
                 }
             }
-            // `headers = { "Stripe-Version" = "…" }`: written, as in typerule.toml
-            toml::Value::Table(t) if k == "headers" => {
-                if !t.values().all(|v| v.is_str()) {
-                    return Err(format!("{here}: a header's value is text written here"));
+            // a table of values (`headers`, `oauth2_token_params`, `request_signed_fields`): each
+            // written, a list, or one of [settings]
+            toml::Value::Table(t) if TABLES.contains(&k.as_str()) => {
+                for v in t.values() {
+                    value_ok(&here, v, &settings, true).map_err(|e| {
+                        if k == "headers" {
+                            format!("{here}: a header's value is text written here, or `{{ setting = \"<name>\" }}`")
+                        } else {
+                            e
+                        }
+                    })?;
                 }
             }
+            toml::Value::Array(_) => value_ok(&here, v, &settings, false)?,
             toml::Value::Table(t) => {
                 let ok = t.len() == 1
                     && t.get("setting")
@@ -502,6 +510,47 @@ fn setting(name: &str, decl: &toml::Value) -> Result<SettingDecl, String> {
         default,
         test,
     })
+}
+
+/// The keys of `[connection]` that are tables of values.
+pub const TABLES: &[&str] = &[
+    "headers",
+    "oauth2_token_params",
+    "oauth2_userinfo_values",
+    "request_signed_fields",
+];
+
+/// A value inside a table or a list of `[connection]`: text (its placeholders settings), a list
+/// of text, and in a table `{ setting = "<name>" }`.
+fn value_ok(
+    here: &str,
+    v: &toml::Value,
+    settings: &[SettingDecl],
+    in_table: bool,
+) -> Result<(), String> {
+    match v {
+        toml::Value::String(s) => {
+            for p in placeholders(s) {
+                if !settings.iter().any(|x| x.name == p) {
+                    return Err(format!("{here}: `{{{p}}}` names no setting of [settings]"));
+                }
+            }
+            Ok(())
+        }
+        toml::Value::Array(a) if a.iter().all(|x| x.is_str()) => Ok(()),
+        toml::Value::Table(t)
+            if in_table
+                && t.len() == 1
+                && t.get("setting")
+                    .and_then(|s| s.as_str())
+                    .is_some_and(|s| settings.iter().any(|x| x.name == s)) =>
+        {
+            Ok(())
+        }
+        _ => Err(format!(
+            "{here}: a value is written, a list of text, or `{{ setting = \"<name>\" }}`, one of [settings]"
+        )),
+    }
 }
 
 /// The settings a written value names: `https://{store}.myshopify.com` → `store`.

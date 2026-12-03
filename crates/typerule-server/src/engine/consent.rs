@@ -122,6 +122,7 @@ impl Engine {
             access_token: access.unwrap_or_default(), // fallback: none, refreshed at once
             refresh_token: refresh,
             scope: None,
+            values: Default::default(),
         };
         Some((format!("variable:{var}#{fp}"), tokens))
     }
@@ -167,6 +168,7 @@ impl Engine {
             client_id: String::new(),
             client_secret: String::new(),
             in_body: c.in_body,
+            extra: Default::default(),
             stored: None,
             problem: None,
             source: None,
@@ -174,14 +176,18 @@ impl Engine {
         match (
             value(&c.token_url),
             value(&c.client_id),
-            value(&Setting::Var(c.client_secret.clone())),
+            value(&c.client_secret),
+            crate::deliver::auth::extra_of(&c.extras, &value),
         ) {
-            (Ok(t), Ok(i), Ok(s)) => {
+            (Ok(t), Ok(i), Ok(s), Ok(x)) => {
                 u.token_url = t;
                 u.client_id = i;
                 u.client_secret = s;
+                u.extra = x;
             }
-            (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => u.problem = Some(e),
+            (Err(e), _, _, _) | (_, Err(e), _, _) | (_, _, Err(e), _) | (_, _, _, Err(e)) => {
+                u.problem = Some(e)
+            }
         }
         self.fill_consent(&mut u);
         Some(u)
@@ -241,10 +247,14 @@ impl Engine {
                 let client = oauth::Client {
                     token_url: self.setting_value(&c.token_url)?,
                     client_id: self.setting_value(&c.client_id)?,
-                    client_secret: self.setting_value(&Setting::Var(c.client_secret.clone()))?,
+                    client_secret: self.setting_value(&c.client_secret)?,
                     in_body: c.in_body,
+                    extra: crate::deliver::auth::extra_of(&c.extras, &|s| self.setting_value(s))?,
                 };
-                Ok(oauth::Next::Exchange { client, state })
+                Ok(oauth::Next::Exchange {
+                    client: Box::new(client),
+                    state,
+                })
             }
             oauth::Step::Keep {
                 connection,

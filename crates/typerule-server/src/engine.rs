@@ -1512,7 +1512,12 @@ impl Engine {
                     other => other.to_string(),
                 })
             });
-            // the request its block builds, reading the data as of the emitting commit
+            // the request its block builds, reading the data as of the emitting commit, with
+            // the idempotency key it is sent with
+            let sent_key = match &key {
+                Some(Ok(k)) => k.clone(),
+                _ => crate::deliver::idempotency_key(&d),
+            };
             let built = o.body.as_ref().map(|_| {
                 typerule_store::ops::build_request(
                     &self.url,
@@ -1520,7 +1525,7 @@ impl Engine {
                     &checked.report,
                     at,
                     o,
-                    &d.fields,
+                    &crate::deliver::with_keys(&d.fields, &sent_key),
                     d.tx,
                 )
                 .and_then(|v| crate::deliver::built_of(&v))
@@ -1595,8 +1600,13 @@ impl Engine {
                 continue;
             }
             for chunk in list.chunks(n.max(1) as usize) {
-                let events: Vec<(J, u64)> =
-                    chunk.iter().map(|d| (d.fields.clone(), d.tx)).collect();
+                let events: Vec<(J, u64)> = chunk
+                    .iter()
+                    .map(|d| {
+                        let k = crate::deliver::idempotency_key(d);
+                        (crate::deliver::with_keys(&d.fields, &k), d.tx)
+                    })
+                    .collect();
                 let built = typerule_store::ops::build_batch_request(
                     &self.url,
                     model,

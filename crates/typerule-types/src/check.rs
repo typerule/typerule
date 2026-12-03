@@ -3128,6 +3128,14 @@ impl<'m> Checker<'m> {
         // the lines of policy are about each event; the code of a batch, about the list
         self.bind(binding, T::Tuple(fields.clone()));
         self.check_policy(o);
+        // the block also reads the idempotency key sent (a field of the same name wins)
+        let mut fields = fields;
+        for k in ["idempotency_key", "idempotency_uuid"] {
+            if !fields.iter().any(|(n, _)| n.as_deref() == Some(k)) {
+                fields.push((Some(k.to_string()), T::Text("Text")));
+            }
+        }
+        self.bind(binding, T::Tuple(fields.clone()));
         if o.batch.is_some() {
             self.bind(binding, T::list(T::Tuple(fields)));
         }
