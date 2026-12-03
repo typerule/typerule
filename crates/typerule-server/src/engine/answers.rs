@@ -355,13 +355,15 @@ impl Engine {
             Ok(other) => other.to_string(),
             Err(e) => return Err(format!("fetch {}: {}", f.binding, describe(e))),
         };
+        // the inbound's connection, or the one it names (`fetch via gmail …`)
+        let via = f.via.as_deref().unwrap_or(&i.connection);
         let (base, headers, mut creds, timeout) =
-            crate::deliver::connection_request(&model.manifest, &self.env, &i.connection)
+            crate::deliver::connection_request(&model.manifest, &self.env, via)
                 .map_err(|e| format!("fetch {}: {e}", f.binding))?;
         if let Some(u) = creds.consent.as_mut() {
             self.fill_consent(u);
         }
-        let allow = match model.manifest.connection(&i.connection).map(|c| &c.kind) {
+        let allow = match model.manifest.connection(via).map(|c| &c.kind) {
             Some(typerule_sema::manifest::ConnectionKind::Http { requests, .. }) => {
                 requests.allow_urls.clone()
             }

@@ -1107,6 +1107,7 @@ fn parse_in(text: &str, root: Option<&Path>) -> Result<Manifest, String> {
             m.connections.push(c);
         }
     }
+    http::shared_sign_ins(&m)?;
     Ok(m)
 }
 

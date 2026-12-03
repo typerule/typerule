@@ -1109,6 +1109,8 @@ pub struct Inbound {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Fetch {
     pub path: Expr,
+    /// `fetch via gmail …`: asked of that connection, with its sign-in (none: the inbound's)
+    pub via: Option<String>,
     pub binding: String,
     pub ty: String,
     /// `as p: MolliePayment?`: a 404 is none (else it rejects the message)

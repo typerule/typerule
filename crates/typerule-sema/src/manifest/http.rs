@@ -79,6 +79,9 @@ pub struct Requests {
     /// `queue = "sqs"`: what an inbound's `pull` on it consumes, a queue or a stream, instead of
     /// asking a path
     pub queue: Option<Queue>,
+    /// `auth_from = "salesforce"`: it signs in as that connection does, with its credentials,
+    /// its tokens (its consent too) and the values of its sign-in
+    pub auth_from: Option<String>,
 }
 
 /// The queue or stream an HTTP connection's pulls consume (`queue = "…"`): each message taken
@@ -451,6 +454,7 @@ pub(super) const KEYS: &[&str] = &[
     "sca",
     "sca_key",
     "queue",
+    "auth_from",
 ];
 
 /// The pieces `signature_signed` may have.
@@ -635,26 +639,10 @@ pub(super) fn read(
     };
     let headers = headers(m, at, t, idempotency_header.as_deref())?;
     let requests = requests(m, at, t, insecure, &auth)?;
-    // the values of a sign-in exist only with a token that brings them
-    let names: Vec<&str> = match &auth {
-        HttpAuth::OAuth2(o) => o.extras.names(),
-        HttpAuth::Consent(c) => c.extras.names(),
-        _ => Vec::new(),
-    };
-    let mut texts = vec![("url", setting_text(&url))];
-    texts.extend(
-        headers
-            .iter()
-            .map(|(k, v)| ("headers", format!("{k}{}", setting_text(v)))),
-    );
-    for (key, text) in texts {
-        for p in oauth2_placeholders(&text) {
-            if !names.contains(&p) {
-                return Err(format!(
-                    "{at}: {key} uses {{oauth2.{p}}}: a value kept with the token, oauth2_values or oauth2_userinfo_values names it"
-                ));
-            }
-        }
+    // the values of a sign-in exist only with a token that brings them (another connection's:
+    // checked once every connection is read, `shared_sign_ins`)
+    if requests.auth_from.is_none() {
+        sign_in_values_ok(at, &auth, &url, &headers)?;
     }
     Ok(ConnectionKind::Http {
         url,
@@ -792,6 +780,23 @@ fn requests(
                 "{at}: a queue is consumed by the server, not through an agent (no location)"
             ));
         }
+    }
+    if let Some(v) = t.get("auth_from") {
+        let name = v.as_str().filter(|n| !n.is_empty()).ok_or(format!(
+            "{at}: auth_from is the name of another HTTP connection, whose sign-in it uses"
+        ))?;
+        if *auth != HttpAuth::None {
+            return Err(format!(
+                "{at}: one authentication only: its own, or auth_from (another connection's)"
+            ));
+        }
+        // the other's credentials would travel with the job: they stay with the server
+        if t.contains_key("location") {
+            return Err(format!(
+                "{at}: auth_from signs in with another connection's credentials, on the server: no location"
+            ));
+        }
+        r.auth_from = Some(name.to_string());
     }
     if let Some(v) = t.get("allow_urls") {
         r.allow_urls = v
@@ -1918,4 +1923,73 @@ fn extras_vars<'a>(x: &'a TokenExtras, s: &mut Vec<&'a Setting>) {
     if let Some(u) = &x.userinfo {
         s.push(&u.url);
     }
+}
+
+/// The `{oauth2.<name>}` of a connection's url and headers are values its sign-in (`auth`)
+/// brings.
+fn sign_in_values_ok(
+    at: &str,
+    auth: &HttpAuth,
+    url: &Setting,
+    headers: &[(String, Setting)],
+) -> Result<(), String> {
+    let names: Vec<&str> = match auth {
+        HttpAuth::OAuth2(o) => o.extras.names(),
+        HttpAuth::Consent(c) => c.extras.names(),
+        _ => Vec::new(),
+    };
+    let mut texts = vec![("url", setting_text(url))];
+    texts.extend(
+        headers
+            .iter()
+            .map(|(k, v)| ("headers", format!("{k}{}", setting_text(v)))),
+    );
+    for (key, text) in texts {
+        for p in oauth2_placeholders(&text) {
+            if !names.contains(&p) {
+                return Err(format!(
+                    "{at}: {key} uses {{oauth2.{p}}}: a value kept with the token, oauth2_values or oauth2_userinfo_values names it"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The connections that sign in as another (`auth_from`): it is an HTTP connection with a
+/// sign-in of its own, and the values of that sign-in are those their url and headers use.
+pub(super) fn shared_sign_ins(m: &Manifest) -> Result<(), String> {
+    for c in &m.connections {
+        let ConnectionKind::Http {
+            url,
+            headers,
+            requests,
+            ..
+        } = &c.kind
+        else {
+            continue;
+        };
+        let Some(from) = &requests.auth_from else {
+            continue;
+        };
+        let at = format!("typerule.toml, [connections.{}]", c.name);
+        let other = m.connection(from).filter(|o| o.name != c.name);
+        let Some(ConnectionKind::Http {
+            auth,
+            requests: theirs,
+            ..
+        }) = other.map(|o| &o.kind)
+        else {
+            return Err(format!(
+                "{at}: auth_from = \"{from}\": no other HTTP connection of that name"
+            ));
+        };
+        if *auth == HttpAuth::None || theirs.auth_from.is_some() {
+            return Err(format!(
+                "{at}: auth_from = \"{from}\": that connection has no sign-in of its own to share"
+            ));
+        }
+        sign_in_values_ok(&at, auth, url, headers)?;
+    }
+    Ok(())
 }

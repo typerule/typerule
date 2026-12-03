@@ -591,8 +591,13 @@ fn inbound(p: &mut Parser) {
                     path(p);
                 }
             } else if p.at_ctx("fetch") && !matches!(p.nth(1), EQ | L_PAREN | DOT | COLON_EQ) {
-                // `fetch f"/v2/payments/{m.id}" as p: MolliePayment`: asked back of the sender
+                // `fetch f"/v2/payments/{m.id}" as p: MolliePayment`: asked back of the sender;
+                // `fetch via gmail "/…" as h: History`: asked of another connection
                 p.bump_ctx();
+                if p.at_ctx("via") && p.nth(1) == IDENT && !matches!(p.nth(2), DOT | L_PAREN) {
+                    p.bump_ctx();
+                    name(p);
+                }
                 expr(p);
                 p.expect(AS_KW);
                 name(p);

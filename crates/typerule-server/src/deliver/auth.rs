@@ -388,6 +388,35 @@ pub(super) fn http_parts(
     if added != Added::default() {
         creds.added = Some(Box::new(added));
     }
+    // another connection's sign-in (`auth_from`): its credential's headers (not its own
+    // others), its tokens, its consent, what it makes for each request
+    if let Some(from) = &requests.auth_from {
+        let fixed = match manifest.connection(from).map(|c| &c.kind) {
+            Some(ConnectionKind::Http { headers, .. }) => headers.len(),
+            _ => {
+                return Err(format!(
+                    "`{connection}` signs in as `{from}`, which is not an HTTP connection"
+                ))
+            }
+        };
+        let (their_base, theirs, c, _) = http_parts(manifest, env, from)?;
+        headers.extend(theirs.into_iter().skip(fixed));
+        creds.oauth = c.oauth;
+        creds.consent = c.consent;
+        creds.login = c.login;
+        creds.token_at = c.token_at;
+        // a signature of a resource not named is of the url of the connection it signs for
+        creds.each = match c.each {
+            Some(Each::Sas(mut sas)) if sas.resource == their_base => {
+                sas.resource = base.clone();
+                Some(Each::Sas(sas))
+            }
+            e => e,
+        };
+        if creds.added.is_none() {
+            creds.added = c.added;
+        }
+    }
     Ok((base, headers, creds, Duration::from_secs(*timeout_s)))
 }
 

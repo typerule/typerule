@@ -174,11 +174,20 @@ side; the others are variables `<NAME>__<SETTING>`.
 | `sca`, `sca_key` | `sca = "wise"`: a request refused for Wise's strong authentication is sent again, signed by `sca_key` ([below](#answers-that-wait-for-a-person)) |
 | `allow_urls` | addresses a request may go to besides the connection's url: `["https://hooks.zapier.com/"]` ([below](#addresses-besides-the-connections)) |
 | `queue` | `"sqs"`, `"service-bus"`, `"pubsub"` or `"cometd"`: its pulls consume a queue or a stream of that kind ([below](#queues-and-streams)) |
+| `auth_from` | the name of another HTTP connection whose sign-in it uses (below) |
 
 One authentication at most: `bearer`, `api_key`, `user` and `password`, OAuth2 (any grant), a
 login, OAuth 1.0a, AWS or Azure; two are refused (`one authentication only: bearer, login_url`).
 A signature (`signing_secret`, `signing_key`, `request_signature`), a certificate and `headers`
 go with any of them.
+
+**Another connection's sign-in.** `auth_from = "salesforce"` instead of an authentication of its
+own: the connection signs in as `salesforce` does, with its credentials, its tokens (one token,
+asked once for both), its consent (given once, for both; tokens given by the host too) and the
+values of its sign-in (`{oauth2.instance_url}` in the url). Its url, headers, timeout and
+signatures stay its own. A REST API and its stream, or its queue, are then one sign-in. It names
+an HTTP connection with an authentication of its own (not another `auth_from`), and is not run
+by an agent.
 
 **OAuth2.** With `oauth2_token_url`, TypeRule asks the token itself (the *client credentials*
 grant: `grant_type=client_credentials`, with `scope` when given), keeps it until a minute
@@ -1896,6 +1905,7 @@ inbound PaymentFromMollie via mollie path "/payments" as m: MollieHook:
 | Rule | Detail |
 |---|---|
 | The request | a `GET` of the path (text, made of the message and the lines before it) on the connection's url, or an address under it or under its `allow_urls` (Etsy's `resource_url`), with its authentication |
+| Another connection | `fetch via gmail "/users/me/history?…" as h: History` asks that connection (an HTTP one) instead, with its url and sign-in: a message that says only what changed, fetched from the API that knows (a queue's message, a webhook of one system about another's data) |
 | In order | several lines ask one after the other: a later path may use what an earlier one got |
 | The answer | read as the line's record (`from json` or `from xml`, its files kept), bound for the lines after it and the code; with `T?`, a `404` is none, else it fails the message |
 | A failure | (no answer, a `5xx`, a `404` of a `T`) fails the message as its code would: tried again as `retry for` says, else `rejected` |
@@ -2097,7 +2107,7 @@ log, commands, replays and tests.
 | At least once | a message the queue gives again (its deletion lost, its lock or deadline expired, a stop between keeping and deleting it) is a duplicate of its key, not handled again. Without `key`, the key is the queue's id of the message |
 | Waiting | a receive waits a few seconds for messages when there are none (SQS's `WaitTimeSeconds`, Service Bus's `timeout`, a connect's `advice.timeout`), never longer: no connection stays open between rounds, so an app with nothing to do sleeps, and is woken for its next round like a pull. Choose `every` for how soon an event must be handled |
 | Failures | a round that fails (no answer, a refusal) is in the log of message 0 and made again within five minutes; messages kept but not deleted are said there too, and come again as duplicates. A replay id older than what the stream keeps (three days) is said, and the round goes on from what it keeps |
-| Where | only where the app delivers its events (production on TypeRule Cloud), by the server: not through an agent. A connection with `queue` is only pulled: the messages of a provider that also pushes come through another connection |
+| Where | only where the app delivers its events (production on TypeRule Cloud), by the server: not through an agent. A connection with `queue` is only pulled: the messages of a provider that also pushes come through another connection. `fetch` asks another connection: `fetch via <connection>` |
 
 **The document of a message.** Every queue's message is read as the same JSON document, with
 a record `from json` that declares what it uses:
@@ -2201,6 +2211,16 @@ kept; one whose lock expires meanwhile is given again, a duplicate.
 [vars]
 GOOGLE_SA_KEY = { secret = true }
 
+[connections.gmail]
+kind = "http"
+url = "https://gmail.googleapis.com/gmail/v1"
+oauth2_grant = "jwt_bearer"
+oauth2_token_url = "https://oauth2.googleapis.com/token"
+oauth2_assertion_key = { var = "GOOGLE_SA_KEY" }
+oauth2_assertion_issuer = "typerule@acme.iam.gserviceaccount.com"
+oauth2_assertion_subject = "orders@acme.example"
+scope = "https://www.googleapis.com/auth/gmail.readonly"
+
 [connections.google_events]
 kind = "http"
 url = "https://pubsub.googleapis.com/v1"
@@ -2218,18 +2238,27 @@ record GmailChange from json:
     address: Text at "body.emailAddress"
     history: Int at "body.historyId"
 
+record GmailMessageRef from json:
+    id: Text
+
+record GmailRecent from json:
+    messages: [GmailMessageRef]
+
 inbound MailboxChanged via google_events as m: GmailChange:
     pull "/projects/acme/subscriptions/gmail-changes" every 1 minute
     latest by m.address using m.history
-    let s = MailboxSync.where(x => x.address == m.address).first() ?? MailboxSync(address=m.address)
-    s.history_id = m.history
+    fetch via gmail "/users/me/messages?q=in:inbox%20newer_than:1d&maxResults=50" as recent: GmailRecent
+    for r in recent.messages:
+        if MailSeen.where(x => x.gmail_id == r.id).count() == 0:
+            let n = MailSeen(gmail_id=r.id, address=m.address)
 ```
 
 The service account (its key in `GOOGLE_SA_KEY`, the JSON's `private_key`) needs the role
 *Pub/Sub Subscriber* on the subscription. Gmail publishes to a topic once
 `gmail-api-push@system.gserviceaccount.com` may publish to it and the mailbox is watched
 (`users.watch`); its message says only the mailbox and its new `historyId`: what changed is read
-from Gmail (`history.list` from the last one), by the connection of Gmail. The Content API for
+from Gmail with `fetch via gmail` (the messages of the last day here; `history.list` from the
+last `historyId` kept, by an outbound, to follow each change). The Content API for
 Shopping publishes Merchant Center's notifications to a topic as well
 (`pubsubnotificationsettings`).
 
@@ -2263,9 +2292,25 @@ inbound MailboxPushed via gmail_push path "/changes" as m: GmailPush:
     s.history_id = m.history
 ```
 
-The Merchant API's own notifications call a `callBackUri` with the message wrapped and its
-data in base64: they are not read yet (nothing decodes base64 in the code); use the Content
-API's Pub/Sub, or a topic.
+The Merchant API's own notifications call a `callBackUri` with Pub/Sub's wrapping,
+`{"message": {"data": "<base64 of JSON>", …}}`: a field `format "base64"` reads the JSON inside
+([JSON](#json)):
+
+```typerule
+record MerchantNotification from json:
+    resource: Text at "resourceId"
+    attribute: Text? at "attribute"
+    new_value: Text? at "newValue"
+
+record MerchantPush from json:
+    id: Text at "message.messageId"
+    note: MerchantNotification at "message.data" format "base64"
+
+inbound ProductStatusFromMerchant via merchant path "/notifications" as m: MerchantPush:
+    key m.id
+    let p = Product.where(x => x.merchant_id == m.note.resource).first() ?? fail "unknown product"
+    p.merchant_status = m.note.new_value
+```
 
 #### Salesforce: Platform Events and Change Data Capture
 
@@ -2274,10 +2319,9 @@ API's Pub/Sub, or a topic.
 SF_KEY = { secret = true }
 SF_CONSUMER_KEY = { description = "the consumer key of the connected app" }
 
-[connections.salesforce_events]
+[connections.salesforce]
 kind = "http"
-url = "{oauth2.instance_url}/cometd/62.0"
-queue = "cometd"
+url = "{oauth2.instance_url}/services/data/v62.0"
 oauth2_grant = "jwt_bearer"
 oauth2_token_url = "https://login.salesforce.com/services/oauth2/token"
 oauth2_assertion_key = { var = "SF_KEY" }
@@ -2285,6 +2329,12 @@ oauth2_assertion_issuer = { var = "SF_CONSUMER_KEY" }
 oauth2_assertion_subject = "integration@acme.example"
 oauth2_assertion_audience = "https://login.salesforce.com"
 oauth2_values = ["instance_url"]
+
+[connections.salesforce_events]
+kind = "http"
+url = "{oauth2.instance_url}/cometd/62.0"
+queue = "cometd"
+auth_from = "salesforce"          # the same sign-in, token and consent as the REST API
 ```
 
 ```typerule
@@ -2299,10 +2349,15 @@ record AccountChange from json:
     ids: [Text] at "body.ChangeEventHeader.recordIds"
     name: Text? at "body.Name"
 
+record SfOrder from json:
+    status: Text at "Status__c"
+
 inbound ShippedFromSalesforce via salesforce_events as m: OrderShipped:
     pull "/event/Order_Shipped__e?replay=-2" every 1 minute
+    fetch via salesforce f"/sobjects/Order__c/{m.number}" as sf: SfOrder
     let o = Order.where(x => x.number == m.number).first() ?? fail "unknown order"
     o.carrier = m.carrier
+    o.status = sf.status
 
 inbound AccountsFromSalesforce via salesforce_events as m: AccountChange:
     pull "/data/AccountChangeEvent" every 1 minute
@@ -2315,7 +2370,8 @@ inbound AccountsFromSalesforce via salesforce_events as m: AccountChange:
 Each round makes the handshake (`ext.replay`), subscribes to its channel from the replay id
 kept (`-1` the first time: only new events; `-2` with `?replay=-2`: every event the stream
 keeps, three days), connects until a connect brings no events, and disconnects; the cookies the
-server sets are sent back within the round. The key is the event's replay id. A Change Data
+server sets are sent back within the round. The key is the event's replay id. With `auth_from`,
+the stream and the REST API share one sign-in (with the user's consent too: given once). A Change Data
 Capture event of several records names them all (`recordIds`). The Pub/Sub API (gRPC) is not
 supported; Outbound Messages (SOAP, pushed) are an `inbound` with `inbound_reply` ([above](#what-comes-in-what-is-answered)).
 
@@ -2329,7 +2385,7 @@ supported; Outbound Messages (SOAP, pushed) are an `inbound` with `inbound_reply
 | Salesforce | Platform Events and Change Data Capture on the Streaming API (CometD, kept three days); Outbound Messages (SOAP) to an address | `queue = "cometd"` ([above](#salesforce-platform-events-and-change-data-capture)); `inbound_reply` for Outbound Messages. Not the Pub/Sub API (gRPC) |
 | Microsoft Dynamics 365 (Dataverse) | a service endpoint to Azure Service Bus (a queue or a topic, JSON); or a webhook with a key in the address | `queue = "service-bus"` ([above](#azure-service-bus-dynamics-365)); `inbound_signature = "query"` |
 | Gmail | `users.watch` publishes to a Cloud Pub/Sub topic: the mailbox and its `historyId` | `queue = "pubsub"`, or a push subscription to an `inbound` with `inbound_signature = "jwt"` ([above](#google-pubsub-gmail-merchant-center)) |
-| Google Merchant Center | the Content API publishes to Cloud Pub/Sub; the Merchant API calls a `callBackUri` with base64 data | `queue = "pubsub"`; the Merchant API's callback not yet |
+| Google Merchant Center | the Content API publishes to Cloud Pub/Sub; the Merchant API calls a `callBackUri` with base64 data | `queue = "pubsub"`; the Merchant API's callback an `inbound` with a field `format "base64"` ([above](#google-pubsub-gmail-merchant-center)) |
 | UPS (Track Alert) | calls an address of yours, after asking a token with the client id and secret you gave it | `inbound_signature = "oauth2"` ([above](#a-token-asked-first-oauth2)) |
 
 ## Files: `kind = "sftp"` and `kind = "ftp"`
@@ -2766,6 +2822,7 @@ s.json()                                  # {"order":{"number":"#1001"},"parcel"
 | Rule | Detail |
 |---|---|
 | Keys | a field is under its name, or under `at "a.b.c"`; keys the record does not declare are ignored when reading. Read, a key with dots of its own is found whole (`at "@odata.nextLink"`), and `links[rel=next]` is the item of the list `links` whose `rel` is `next` |
+| Base64 | `format "base64"` on a field: its value is a string in base64 holding the field's value, JSON for a record or a list (`note: Note at "message.data" format "base64"`: Pub/Sub's push, the Merchant API's notifications), text for a `Text`; written the same way. Base64 standard or url-safe, padded or not |
 | Types | `Text` (and `Code`, `Email`, `Phone`, `VatNumber`, `Barcode`): a string, or a number read as its text. `Int`, `Decimal` (written exactly; read from a number or a string), `Bool`, `Date` (`"2026-11-27"`), `DateTime` (`"2026-11-27T10:14:03Z"`; an instant without a zone is UTC), an enum (the variant's name), another record `from json`, `[T]`, `T?` (missing or `null`; left out when written) |
 
 ### XML
@@ -2946,7 +3003,7 @@ record 3, bytes 16..19 (`amount`): not a packed decimal: its last half-byte (0x7
 
 | Rule | Detail |
 |---|---|
-| `format "…"` | how a date or an instant is written (`format "%d/%m/%Y"`, chrono's patterns), or the text of true and false (`format "S/N"`). Refused on other types |
+| `format "…"` | how a date or an instant is written (`format "%d/%m/%Y"`, chrono's patterns), or the text of true and false (`format "S/N"`); in JSON, `format "base64"`: a text, a record or a list written in base64 ([JSON](#json)). Refused on other types |
 | `decimals N` | a `Decimal` is written with exactly `N` decimals (`12.50`); one with more is refused, not rounded (round it first). Refused on other types |
 | Not in a format | a record of the database (`Customer`): send its id, or a record `from` the format made of its fields; amounts with a currency: a `Decimal` and a `Code`. A record inside one is `from` the same format |
 | `File` | in a record `from json` or `from xml`: base64 text, read as a file kept in the store of files (a label inside an answer); sent in a request, the file's bytes in base64 (`.json()` and `.xml()` in the code keep its reference, `sha256:…`); a part of its own in one `from multipart` |

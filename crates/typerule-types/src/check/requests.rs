@@ -280,11 +280,23 @@ impl<'m> Checker<'m> {
     pub(super) fn check_inbound_asks(&mut self, i: &Inbound, pulls: &str) {
         let m = self.m;
         for f in &i.fetches {
-            if pulls != "path" {
-                self.error(
+            match &f.via {
+                None if pulls != "path" => self.error(
                     f.span,
-                    "`fetch` asks an HTTP connection: the sender, for the whole of what changed",
-                );
+                    "`fetch` asks an HTTP connection: the sender, for the whole of what changed; another one with `fetch via <connection> \"…\"`",
+                ),
+                Some(v) => match m.manifest.connection(v) {
+                    None => self.error(
+                        f.span,
+                        format!("no connection `{v}` in typerule.toml ([connections.{v}])"),
+                    ),
+                    Some(c) if c.kind_name() != "http" => self.error(
+                        f.span,
+                        format!("`fetch via {v}`: `{v}` is a {} connection, `fetch` asks an HTTP one", c.kind_name()),
+                    ),
+                    _ => {}
+                },
+                None => {}
             }
             let t = self.infer(&f.path);
             if !matches!(t.unopt(), T::Text(_) | T::Unknown) {

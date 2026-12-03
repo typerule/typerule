@@ -10,6 +10,7 @@ pub(super) const FNS: &[&str] = &[
     "sha256",
     "hmac_sha256",
     "base64",
+    "from_base64",
     "iban_valid",
     "luhn_valid",
     "vat_valid",
@@ -57,6 +58,11 @@ impl<'m> Checker<'m> {
         let (ok, usage, ret) = match n {
             "sha256" => (arity(1) && text(pos[0]), "sha256(text)", T::text()),
             "base64" => (arity(1) && text(pos[0]), "base64(text)", T::text()),
+            "from_base64" => (
+                arity(1) && text(pos[0]),
+                "from_base64(text)",
+                T::Opt(Box::new(T::text())),
+            ),
             "hmac_sha256" => (
                 (arity(2) && text(pos[0]) && text(pos[1]))
                     || (arity(1) && text(pos[0]) && named("key").is_some_and(text)),

@@ -3060,7 +3060,13 @@ impl<'m> Checker<'m> {
                     },
                 },
             }
-            if let Some(p) = f
+            if f.pattern.as_deref() == Some("base64") {
+                if fmt != "json" {
+                    self.error(f.span, format!("{here}: `format \"base64\"` reads a value written in base64 inside a JSON document (`record {} from json:`)", e.name));
+                } else if !matches!(item, Some(Kind::Text | Kind::Record(_)) | None) {
+                    self.error(f.span, format!("{here}: `format \"base64\"` holds text, or a record (or a list of them) written in JSON"));
+                }
+            } else if let Some(p) = f
                 .pattern
                 .as_deref()
                 .filter(|p| matches!(*p, "packed" | "zoned"))

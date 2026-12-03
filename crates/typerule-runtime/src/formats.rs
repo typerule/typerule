@@ -695,6 +695,23 @@ fn read(m: &Model, k: &Kind, f: &Field, j: &J, at: &str, fmt: &str) -> Result<V,
         return Err(format!("{at}: missing"));
     }
     let bad = |what: &str| Err(format!("{at}: {what} was expected, not {j}"));
+    // `format "base64"`: a text in base64 holding the value, JSON (a record, a list) or text
+    if f.pattern.as_deref() == Some("base64") {
+        let Some(t) = j.as_str() else {
+            return bad("text in base64");
+        };
+        let decoded = unbase64(t).ok_or(format!("{at}: not base64 of UTF-8 text"))?;
+        let plain = Field {
+            pattern: None,
+            ..f.clone()
+        };
+        if matches!(k, Kind::Text) {
+            return read(m, k, &plain, &J::String(decoded), at, fmt);
+        }
+        let inner: J = serde_json::from_str(&decoded)
+            .map_err(|e| format!("{at}: the base64 text is not JSON: {e}"))?;
+        return read(m, k, &plain, &inner, at, fmt);
+    }
     // a date or a boolean written with a `format` is a string of it
     if f.pattern.is_some() && matches!(k, Kind::Date | Kind::DateTime | Kind::Bool) {
         return match j.as_str() {
@@ -793,6 +810,24 @@ pub(crate) fn write_value(
 ) -> Result<(), String> {
     let s = |out: &mut String, t: &str| out.push_str(&serde_json::to_string(t).unwrap_or_default());
     let pattern = f.and_then(|f| f.pattern.as_ref());
+    // `format "base64"`: the value (its JSON, or its text) written in base64, as it is read
+    if pattern.is_some_and(|p| p == "base64") && !matches!(v, V::None) {
+        use base64::Engine as _;
+        let plain = f.map(|f| Field {
+            pattern: None,
+            ..f.clone()
+        });
+        let raw = match v {
+            V::Text(t) => t.to_string(),
+            _ => {
+                let mut inner = String::new();
+                write_value(m, k, plain.as_ref(), v, &mut inner)?;
+                inner
+            }
+        };
+        s(out, &base64::engine::general_purpose::STANDARD.encode(raw));
+        return Ok(());
+    }
     match v {
         V::None => out.push_str("null"),
         V::Bool(b) => match pattern {
@@ -910,4 +945,18 @@ impl Tree {
         }
         out.push('}');
     }
+}
+
+/// Base64 (standard or url-safe, padded or not, spaces ignored) of UTF-8 text.
+fn unbase64(t: &str) -> Option<String> {
+    use base64::engine::general_purpose as b;
+    use base64::Engine as _;
+    let clean: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = b::STANDARD
+        .decode(&clean)
+        .or_else(|_| b::URL_SAFE.decode(&clean))
+        .or_else(|_| b::STANDARD_NO_PAD.decode(&clean))
+        .or_else(|_| b::URL_SAFE_NO_PAD.decode(&clean))
+        .ok()?; // fallback: not base64: the caller says so
+    String::from_utf8(bytes).ok() // fallback: not text: the caller says so
 }

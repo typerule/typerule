@@ -4,7 +4,7 @@
 //! - numbers: `x.pow(n)`, `x.sqrt()`, `x.ln()`, `x.exp()`;
 //! - statistics of a collection: `median`, `percentile`, `variance`, `stddev`;
 //! - identifiers: `iban_valid`, `luhn_valid`, `vat_valid` (one row per country in `VAT`);
-//! - hashes: `sha256`, `hmac_sha256`;
+//! - hashes and encodings: `sha256`, `hmac_sha256`, `base64`, `from_base64`;
 //! - values drawn at random, in actions only: `random_code`, `random_int`, from the seed of the
 //!   transaction (`Interp::seed`), so that a replay draws the same values;
 //! - working days: `is_business_day`, `add_business_days`, `business_days_between`.
@@ -19,6 +19,7 @@ pub(crate) const FNS: &[&str] = &[
     "sha256",
     "hmac_sha256",
     "base64",
+    "from_base64",
     "iban_valid",
     "luhn_valid",
     "vat_valid",
@@ -55,6 +56,21 @@ impl<'m> Interp<'m> {
                     &base64::engine::general_purpose::STANDARD
                         .encode(text_of(n, &arg(0))?.as_bytes()),
                 )
+            }
+            // a text the other side wrote in base64: its text, none when it is not base64 of UTF-8
+            "from_base64" => {
+                use base64::Engine as _;
+                let t = text_of(n, &arg(0))?;
+                let clean: String = t.chars().filter(|c| !c.is_whitespace()).collect();
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(&clean)
+                    .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(&clean))
+                    .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(&clean))
+                    .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&clean));
+                match bytes.map(String::from_utf8) {
+                    Ok(Ok(s)) => text(&s),
+                    _ => V::None, // fallback: not base64 of text: none, as its type says
+                }
             }
             "hmac_sha256" => {
                 let key = named_arg("key").unwrap_or_else(|| arg(1));

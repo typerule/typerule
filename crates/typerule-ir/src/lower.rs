@@ -639,14 +639,21 @@ impl<'a> Lower<'a> {
                 });
                 let fetches = ast::children(item, OUTBOUND_CLAUSE)
                     .filter(|c| ctx_words(c).first().map(String::as_str) == Some("fetch"))
-                    .map(|c| Fetch {
+                    .map(|c| {
+                        // `fetch via gmail "…" as h: T`: two names, the connection's first
+                        let names: Vec<String> = ast::children(&c, NAME)
+                            .map(|n| n.text().to_string().trim().to_string())
+                            .collect();
+                        let via = (names.len() > 1).then(|| names[0].clone());
+                        (c, via, names.last().cloned())
+                    })
+                    .map(|(c, via, binding)| Fetch {
                         path: exprs(&c)
                             .first()
                             .map(|x| self.expr(x))
                             .unwrap_or_else(|| self.error_expr(&c)),
-                        binding: ast::child(&c, NAME)
-                            .map(|n| n.text().to_string().trim().to_string())
-                            .unwrap_or_default(), // fallback: a syntax error was said for a line without its name
+                        via,
+                        binding: binding.unwrap_or_default(), // fallback: a syntax error was said for a line without its name
                         ty: ast::child(&c, PATH)
                             .map(|p| ast::path_text(&p))
                             .unwrap_or_default(), // fallback: a syntax error was said for a line without its type
