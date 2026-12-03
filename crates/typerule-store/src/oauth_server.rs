@@ -1,11 +1,13 @@
 //! The project as an OAuth 2.1 authorization server for AI agents (docs/reference/agents.md):
 //! an agent (Claude, an MCP client) registers itself (RFC 7591, public clients only), a user
 //! signs in on the project and allows it, the agent gets a code (PKCE S256, RFC 7636), changes it
-//! for an access token of an hour and a refresh token of 60 days, and acts as that user with the
-//! scope allowed: `read`, or `read write`.
+//! for an access token of an hour and a refresh token of 60 days, and acts as that user with what
+//! it was allowed: `read` always, `write` (the data), `code` (the code of the project); what the
+//! project's policy lets the user's roles do is checked at every request (typerule-server:
+//! engine/ai.rs), not here.
 //!
 //! The tokens are rows of `_typerule_tokens` (kind `agent`, `agent-refresh`) named
-//! `agent:<client>:<name>`: revoked like any other, listed by user and by agent.
+//! `agent:<client>:<scopes>:<name>` (`read+write`): revoked like any other, listed by user and by agent.
 
 use crate::auth::{random_hex, sha256_hex};
 use crate::conn::{Conn, Sql};
@@ -120,13 +122,17 @@ pub fn client(conn: &mut Conn, id: &str) -> Result<Option<Client>, String> {
     }))
 }
 
-/// The scope asked, as granted: `read`, or `read write` (write includes read).
-pub fn scope_of(asked: &str) -> &'static str {
-    if asked.split_whitespace().any(|s| s == "write") {
-        "read write"
-    } else {
-        "read"
+/// The scopes asked, as kept: `read` always, then `write` and `code` when asked, space apart.
+pub fn scope_of(asked: &str) -> String {
+    let has = |w: &str| asked.split([' ', '+']).any(|s| s == w);
+    let mut out = vec!["read"];
+    if has("write") {
+        out.push("write");
     }
+    if has("code") {
+        out.push("code");
+    }
+    out.join(" ")
 }
 
 /// A code for `client` to act as `user`: returned once, kept as its hash.
@@ -154,7 +160,7 @@ pub fn code(
             Sql::Int(user as i64),
             Sql::Text(redirect_uri.into()),
             Sql::Text(challenge.into()),
-            Sql::Text(scope_of(scope).into()),
+            Sql::Text(scope_of(scope)),
             Sql::Text(ts(now + Duration::minutes(CODE_MINUTES))),
         ],
     )?;
@@ -181,8 +187,14 @@ fn issue(
     scope: &str,
     now: NaiveDateTime,
 ) -> Result<Tokens, String> {
-    let name = format!("agent:{}:{}", client.id, client.name);
-    let read_only = scope != "read write";
+    let scope = scope_of(scope);
+    let name = format!(
+        "agent:{}:{}:{}",
+        client.id,
+        scope.replace(' ', "+"),
+        client.name
+    );
+    let read_only = !scope.split(' ').any(|s| s == "write");
     let access = format!("tr_a_{}", random_hex(32));
     let refresh = format!("tr_r_{}", random_hex(32));
     for (secret, kind, expires) in [
@@ -201,7 +213,7 @@ fn issue(
     Ok(Tokens {
         access,
         refresh,
-        scope: scope.into(),
+        scope,
         expires_in: ACCESS_MINUTES * 60,
     })
 }
@@ -277,8 +289,8 @@ pub fn refresh(
         .unwrap_or("")
         .parse()
         .map_err(|_| "invalid_grant".to_string())?;
-    let scope = if truthy(&r[2]) { "read" } else { "read write" };
-    issue(conn, &client, user, scope, now)
+    let scope = agent_scope(&name).unwrap_or_else(|| "read".into()); // fallback: a name without scopes reads only
+    issue(conn, &client, user, &scope, now)
 }
 
 /// An agent a user allowed, still able to act.
@@ -299,15 +311,16 @@ pub fn connected(
     now: NaiveDateTime,
 ) -> Result<Vec<Connected>, String> {
     let rows = conn.query(
-        "SELECT \"name\", CAST(\"user_id\" AS TEXT), CAST(\"read_only\" AS TEXT), MIN(\"created_at\"), MAX(\"expires_at\") FROM \"_typerule_tokens\" WHERE \"kind\" IN ('agent', 'agent-refresh') AND \"revoked\" = ?boolean AND \"expires_at\" > ?text GROUP BY \"name\", \"user_id\", \"read_only\" ORDER BY MIN(\"created_at\")",
+        "SELECT \"name\", CAST(\"user_id\" AS TEXT), '', MIN(\"created_at\"), MAX(\"expires_at\") FROM \"_typerule_tokens\" WHERE \"kind\" IN ('agent', 'agent-refresh') AND \"revoked\" = ?boolean AND \"expires_at\" > ?text GROUP BY \"name\", \"user_id\" ORDER BY MIN(\"created_at\")",
         &[Sql::Bool(false), Sql::Text(ts(now))],
     )?;
     let mut out = Vec::new();
     for r in rows {
         let name = r[0].clone().unwrap_or_default(); // fallback: the column is NOT NULL
-        let mut parts = name.splitn(3, ':');
-        let (_, id, client_name) = (
+        let mut parts = name.splitn(4, ':');
+        let (_, id, scope, client_name) = (
             parts.next(),
+            parts.next().unwrap_or(""),
             parts.next().unwrap_or(""),
             parts.next().unwrap_or(""),
         );
@@ -319,11 +332,7 @@ pub fn connected(
             client_id: id.into(),
             name: client_name.into(),
             user_id: u,
-            scope: if matches!(r[2].as_deref(), Some("1" | "true" | "t")) {
-                "read".into()
-            } else {
-                "read write".into()
-            },
+            scope: scope.replace('+', " "),
             since: r[3].clone().unwrap_or_default(), // fallback: MIN of a NOT NULL column
             until: r[4].clone().unwrap_or_default(), // fallback: MAX of a NOT NULL column
         });
@@ -346,8 +355,14 @@ pub fn disconnect(conn: &mut Conn, client_id: &str, user: Option<u64>) -> Result
     }
 }
 
-/// `agent:<client>:<name>` → the agent's name, for the cause of what it writes.
+/// `agent:<client>:<scopes>:<name>` → the agent's name, for the cause of what it writes.
 pub fn agent_name(principal_name: &str) -> Option<&str> {
     let rest = principal_name.strip_prefix("agent:")?;
-    rest.split_once(':').map(|(_, n)| n)
+    rest.splitn(3, ':').nth(2)
+}
+
+/// `agent:<client>:<scopes>:<name>` → what it was allowed: `read write code`.
+pub fn agent_scope(principal_name: &str) -> Option<String> {
+    let rest = principal_name.strip_prefix("agent:")?;
+    rest.splitn(3, ':').nth(1).map(|s| s.replace('+', " "))
 }

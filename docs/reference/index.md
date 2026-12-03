@@ -22,6 +22,7 @@ need the exact syntax of something, the full list of methods, or what an error m
 | [Variables and connections](/reference/connections) | `[vars]` and `[connections]` in `typerule.toml`, secrets, `env.NAME`, `outbound`: signed webhooks and emails delivered after the commit, attempts and failures |
 | [Ledgers](/reference/ledgers) | Append-only ledgers, `key` / `measure` / `attr`, `post to`, automatic reversal, per-group checks, queries |
 | [Security](/reference/security) | Roles, permission rules, row conditions, hidden fields, separation of duties |
+| [AI agents](/reference/agents) | Every project as an MCP server: connecting Claude or another agent, what the user allows (the data, the code), the project's policy by role, `current.agent` in the rules, the tools, OAuth |
 
 ## Working with a project
 

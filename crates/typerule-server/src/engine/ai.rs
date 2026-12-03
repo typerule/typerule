@@ -1,14 +1,22 @@
 //! The AI agents of the project (docs/reference/agents.md): the OAuth server they connect
 //! through (typerule_store::oauth_server), the agents each user allowed and their revocation,
-//! the admin's setting of what agents may do, and the two things the MCP endpoint asks of the
-//! engine besides the API: a transaction tried without committing it (what it would do, step
-//! by step) and a diagram of the code.
+//! the admin's policy of what agents may do (a level for everyone, a ceiling for some roles),
+//! and the two things the MCP endpoint asks of the engine besides the API: a transaction tried
+//! without committing it (what it would do, step by step) and a diagram of the code.
 
 use super::*;
 use typerule_store::oauth_server as oauth;
 
-/// What agents may do in the project, as its admin set it: `off`, `read` or `write`.
+/// What agents may do in the project, as its admin set it (`_typerule_meta`): a level for
+/// everyone and, for some roles, a ceiling — `{"default": "code", "roles": {"Clerk": "read"}}`.
 pub(crate) const AGENTS_KEY: &str = "agents";
+
+/// The levels, from nothing to everything: each includes the ones before it.
+const LEVELS: &[&str] = &["off", "read", "write", "code"];
+
+fn rank(level: &str) -> usize {
+    LEVELS.iter().position(|l| *l == level).unwrap_or(0) // fallback: an unknown level is off
+}
 
 fn meta_get(c: &mut typerule_store::Conn, key: &str) -> Result<Option<String>, String> {
     Ok(c.query(
@@ -19,35 +27,133 @@ fn meta_get(c: &mut typerule_store::Conn, key: &str) -> Result<Option<String>, S
     .and_then(|r| r[0].clone()))
 }
 
+/// The policy: what agents may do by default, and the ceiling of some roles.
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct Policy {
+    pub default: String,
+    pub roles: std::collections::BTreeMap<String, String>,
+}
+
+impl Policy {
+    fn read(v: Option<&str>) -> Policy {
+        let mut p = Policy {
+            default: "code".into(),
+            roles: Default::default(),
+        };
+        match v {
+            // as written before roles had a ceiling: the level for everyone
+            Some(l @ ("off" | "read" | "write" | "code")) => p.default = l.into(),
+            Some(j) => {
+                if let Ok(v) = serde_json::from_str::<J>(j) {
+                    if let Some(d) = v["default"].as_str().filter(|d| LEVELS.contains(d)) {
+                        p.default = d.into();
+                    }
+                    if let Some(r) = v["roles"].as_object() {
+                        for (role, l) in r {
+                            if let Some(l) = l.as_str().filter(|l| LEVELS.contains(l)) {
+                                p.roles.insert(role.clone(), l.into());
+                            }
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+        p
+    }
+
+    /// The most any user may get: nothing only when everything is off.
+    fn most(&self) -> usize {
+        self.roles
+            .values()
+            .map(|l| rank(l))
+            .chain([rank(&self.default)])
+            .max()
+            .unwrap_or(0) // fallback: never, the default is there
+    }
+}
+
+/// The scopes of a level: `write` → read, write.
+pub(crate) fn scopes_of(level: &str) -> &'static [&'static str] {
+    match level {
+        "code" => &["read", "write", "code"],
+        "write" => &["read", "write"],
+        "read" => &["read"],
+        _ => &[],
+    }
+}
+
+fn set_meta(c: &mut typerule_store::Conn, key: &str, value: String) -> Result<(), String> {
+    c.exec(
+        "INSERT INTO \"_typerule_meta\" (\"key\", \"value\") VALUES (?text, ?text) ON CONFLICT (\"key\") DO UPDATE SET \"value\" = excluded.\"value\"",
+        &[
+            typerule_store::conn::Sql::Text(key.into()),
+            typerule_store::conn::Sql::Text(value),
+        ],
+    )
+    .map(|_| ())
+}
+
 impl Engine {
-    /// What agents may do: `off`, `read`, `write` (when nobody set it).
-    pub(super) fn agents_allowed(&mut self) -> Result<String, Fail> {
+    pub(super) fn agents_policy(&mut self) -> Result<Policy, Fail> {
         let v = self
             .side(|c| meta_get(c, AGENTS_KEY))
             .map_err(|e| (500, e))?;
-        Ok(match v.as_deref() {
-            Some("off") => "off".into(),
-            Some("read") => "read".into(),
-            _ => "write".into(),
-        })
+        Ok(Policy::read(v.as_deref()))
     }
 
-    /// The OAuth server's work: `{op: allowed | register | client | code | exchange | refresh, …}`. Only
-    /// `code` acts for a user, whose id the HTTP layer took from the session that allowed it.
+    /// What an agent of `user` may do at most: the default, unless one of the user's roles has
+    /// a ceiling, then the lowest of those (a role kept out wins); the code only for who may
+    /// edit it. With whether the user may edit the code.
+    pub(super) fn agent_cap(&mut self, user: u64) -> Result<(String, bool), Fail> {
+        let policy = self.agents_policy()?;
+        let p = Principal {
+            user_id: user,
+            read_only: false,
+            kind: "token".into(),
+            csrf: None,
+            name: "agent policy".into(),
+        };
+        let roles = self.who(&p)?.roles;
+        let capped: Vec<usize> = roles
+            .iter()
+            .filter_map(|r| policy.roles.get(r))
+            .map(|l| rank(l))
+            .collect();
+        let mut level = capped
+            .into_iter()
+            .min()
+            .unwrap_or_else(|| rank(&policy.default));
+        let editor = self.editor_login(&p).is_ok();
+        if level == rank("code") && !editor {
+            level = rank("write");
+        }
+        Ok((LEVELS[level].to_string(), editor))
+    }
+
+    /// The OAuth server's work: `{op: caps | register | client | code | exchange | refresh, …}`.
+    /// `caps` and `code` are about a user, whose id the HTTP layer took from the session (or
+    /// the token) of that user.
     pub(super) fn oauth(&mut self, op: &J) -> Reply {
         let s = |k: &str| op[k].as_str().unwrap_or("").to_string();
-        let allowed = match self.agents_allowed() {
-            Ok(a) => a,
+        let policy = match self.agents_policy() {
+            Ok(p) => p,
             Err((st, m)) => return error(st, m),
         };
-        if allowed == "off" {
+        if policy.most() == 0 {
             return error(
                 403,
                 "the admin of this project does not let AI agents connect to it",
             );
         }
+        let user = op["user_id"].as_u64().unwrap_or(0); // fallback: no user: no role, the default
         let r = match op["op"].as_str() {
-            Some("allowed") => Ok(json!({ "allowed": allowed })),
+            Some("caps") => match self.agent_cap(user) {
+                Ok((max, editor)) => {
+                    Ok(json!({ "max": max, "editor": editor, "scopes": scopes_of(&max) }))
+                }
+                Err((_, m)) => Err(m),
+            },
             Some("register") => {
                 let name = s("client_name");
                 let uris: Vec<String> = op["redirect_uris"]
@@ -79,13 +185,24 @@ impl Engine {
             }
             Some("code") => {
                 let (id, uri, ch) = (s("client_id"), s("redirect_uri"), s("code_challenge"));
-                // what the admin lets agents do bounds what a user may allow
-                let scope = if allowed == "read" {
-                    "read".to_string()
-                } else {
-                    s("scope")
+                // what the policy lets this user's agents do bounds what the user allowed
+                let cap = match self.agent_cap(user) {
+                    Ok((max, _)) => scopes_of(&max),
+                    Err((st, m)) => return error(st, m),
                 };
-                let user = op["user_id"].as_u64().unwrap_or(0); // fallback: never, the HTTP layer sets it
+                if cap.is_empty() {
+                    return error(
+                        403,
+                        "the admin of this project does not let your agents connect to it",
+                    );
+                }
+                let asked = s("scope");
+                let scope = cap
+                    .iter()
+                    .copied()
+                    .filter(|c| *c == "read" || asked.split([' ', '+']).any(|a| a == *c))
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 self.side(move |c| {
                     let cl = oauth::client(c, &id)?.ok_or("unknown client_id")?;
                     oauth::code(c, &cl, user, &uri, &ch, &scope, now())
@@ -107,7 +224,7 @@ impl Engine {
                 self.side(move |c| oauth::refresh(c, &rt, &id, now()))
                     .map(tokens)
             }
-            _ => Err("op: register, client, code, exchange or refresh".into()),
+            _ => Err("op: caps, register, client, code, exchange or refresh".into()),
         };
         match r {
             Ok(b) => reply(200, b),
@@ -119,8 +236,8 @@ impl Engine {
         }
     }
 
-    /// `POST /v1/ai-agents`: the AI agents a user allowed (an admin: everyone's), one of them
-    /// disconnected, the setting of what agents may do (an admin sets it).
+    /// `POST /v1/ai-agents`: the agents a user allowed (an admin: everyone's), one of them
+    /// disconnected, the policy of what agents may do (an admin sets it).
     pub(super) fn ai_agents_api(&mut self, who: &Principal, body: &J) -> Result<Reply, Fail> {
         let admin = self.who(who)?.admin;
         let user = who.user_id;
@@ -130,9 +247,17 @@ impl Engine {
                 let list = self
                     .side(move |c| oauth::connected(c, mine.then_some(user), now()))
                     .map_err(|e| (500, e))?;
+                let policy = self.agents_policy()?;
+                let (max, editor) = self.agent_cap(user)?;
+                let checked = self.checked.clone();
+                let roles: Vec<String> = checked
+                    .model
+                    .as_ref()
+                    .map(|m| m.roles.iter().map(|r| r.name.clone()).collect())
+                    .unwrap_or_default(); // fallback: never, the model is there
                 Ok(reply(
                     200,
-                    json!({ "agents": list, "allowed": self.agents_allowed()?, "admin": admin }),
+                    json!({ "agents": list, "policy": policy, "roles": roles, "max": max, "editor": editor, "admin": admin }),
                 ))
             }
             Some("disconnect") => {
@@ -150,36 +275,36 @@ impl Engine {
                         "only who may edit `User.roles` sets what AI agents may do".into(),
                     ));
                 }
-                let v = match body["allowed"].as_str() {
-                    Some(v @ ("off" | "read" | "write")) => v.to_string(),
-                    _ => return Err((400, "`allowed`: off, read or write".into())),
-                };
-                let set = v.clone();
-                self.side(move |c| {
-                    c.exec(
-                        "INSERT INTO \"_typerule_meta\" (\"key\", \"value\") VALUES (?text, ?text) ON CONFLICT (\"key\") DO UPDATE SET \"value\" = excluded.\"value\"",
-                        &[typerule_store::conn::Sql::Text(AGENTS_KEY.into()), typerule_store::conn::Sql::Text(set)],
-                    )
-                    .map(|_| ())
-                })
-                .map_err(|e| (500, e))?;
-                // a stricter setting holds for the agents connected before it
-                if v != "write" {
-                    let off = v == "off";
-                    self.side(move |c| {
-                        c.exec(
-                            if off {
-                                "UPDATE \"_typerule_tokens\" SET \"revoked\" = ?boolean WHERE \"kind\" IN ('agent', 'agent-refresh')"
-                            } else {
-                                "UPDATE \"_typerule_tokens\" SET \"read_only\" = ?boolean WHERE \"kind\" IN ('agent', 'agent-refresh')"
-                            },
-                            &[typerule_store::conn::Sql::Bool(true)],
-                        )
-                        .map(|_| ())
-                    })
-                    .map_err(|e| (500, e))?;
+                let mut policy = self.agents_policy()?;
+                // `allowed`: the level for everyone, as before roles had a ceiling
+                if let Some(d) = body["default"].as_str().or(body["allowed"].as_str()) {
+                    if !LEVELS.contains(&d) {
+                        return Err((400, "a level: off, read, write or code".into()));
+                    }
+                    policy.default = d.into();
                 }
-                Ok(reply(200, json!({ "allowed": v })))
+                if let Some(r) = body["roles"].as_object() {
+                    policy.roles.clear();
+                    for (role, l) in r {
+                        match l.as_str() {
+                            Some(l) if LEVELS.contains(&l) => {
+                                policy.roles.insert(role.clone(), l.into());
+                            }
+                            // no ceiling for this role
+                            None | Some("") => {}
+                            Some(other) => return Err((
+                                400,
+                                format!(
+                                    "`{role}`: {other} is not a level (off, read, write or code)"
+                                ),
+                            )),
+                        }
+                    }
+                }
+                let text = json!({ "default": policy.default, "roles": policy.roles }).to_string();
+                self.side(move |c| set_meta(c, AGENTS_KEY, text))
+                    .map_err(|e| (500, e))?;
+                Ok(reply(200, json!({ "policy": policy })))
             }
             _ => Err((400, "`op`: list, disconnect or allow".into())),
         }

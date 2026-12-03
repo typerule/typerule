@@ -37,7 +37,7 @@ A bare name is looked up in this order:
 | a local | a `let` variable, a parameter, a lambda parameter, a `match` binding |
 | a field, formula, action or method of the current record | `total`, `lines`, `confirm` (inside an entity) |
 | `self` | the current record |
-| `current` | the session: `current.user`, `current.company` |
+| `current` | the session: `current.user`, `current.company`, `current.agent` |
 | `me` | the current user (`current.user`) |
 | an entity name | all the records of the entity: `Product.where(p => p.active)` (on a database, answered in SQL: [Storage](./storage.md#loading-on-demand)) |
 | an enum variant | `Draft`, `Storable` |
@@ -478,6 +478,7 @@ is gapless, whatever its `gapless` field says).
 |---|---|
 | `current.user`, `me` | the `User` running the request, the action or the test statement; `none` for the system |
 | `current.company` | the company of the session |
+| `current.agent` | the name of the [AI agent](/reference/agents) acting for the user (`Text?`), `none` for a person: `deny run Order.cancel where o => current.agent != none` |
 
 They are used in defaults (`company: Company default current.company`), in actions, and in
 permission rules (`where o => o.salesperson == me`).

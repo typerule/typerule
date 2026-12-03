@@ -421,6 +421,8 @@ pub struct Interp<'m> {
     pub seed_again: Option<[u8; 32]>,
     pub user: Option<Id>,
     pub company: Option<Id>,
+    /// The AI agent acting for `user` (`current.agent` in the rules), its name; none for a person.
+    pub agent: Option<Rc<str>>,
     pub cause: Rc<Cause>,
     /// > 0 while running actions, reactions, fixtures: permissions are not checked
     pub system: usize,
@@ -636,6 +638,7 @@ impl<'m> Interp<'m> {
             seed_again: None,
             user: None,
             company: None,
+            agent: None,
             cause: Rc::new(Cause {
                 desc: "setup".into(),
                 user: "system".into(),
@@ -1105,6 +1108,8 @@ impl<'m> Interp<'m> {
                         id,
                     })
                     .unwrap_or(V::None),
+                // the AI agent acting for the user (an MCP client signed in with OAuth), else none
+                "agent" => self.agent.as_deref().map_or(V::None, text),
                 _ => V::None,
             }),
             V::Money { amt, cur } => match name {

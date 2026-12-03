@@ -3795,6 +3795,9 @@ impl Engine {
             }
         }
         i.user = who.map(|w| w.user_id);
+        i.agent = who
+            .and_then(|w| typerule_store::oauth_server::agent_name(&w.name))
+            .map(Rc::from);
         Ok(i)
     }
 

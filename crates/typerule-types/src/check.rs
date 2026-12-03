@@ -3901,10 +3901,12 @@ impl<'m> Checker<'m> {
             T::Current => match name {
                 "user" => T::Ent("User".into()),
                 "company" => T::Ent("Company".into()),
+                // the AI agent acting for the user, by name; none for a person
+                "agent" => T::opt(T::text()),
                 _ => {
                     self.error(
                         span,
-                        format!("`current` has no `{name}` (use current.user or current.company)"),
+                        format!("`current` has no `{name}` (use current.user, current.company or current.agent)"),
                     );
                     T::Unknown
                 }

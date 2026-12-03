@@ -333,20 +333,10 @@ pub(crate) async fn authorize(
         .filter(|l| !l.is_empty())
         .unwrap_or("you")
         .to_string();
-    let allowed = ask_call(
-        &t.0,
-        who.clone(),
-        Req::AiAgents {
-            body: json!({ "op": "list" }),
-        },
-    )
-    .await
-    .ok()
-    .flatten()
-    .map(|r| r.body["allowed"].as_str().unwrap_or("write").to_string())
-    .unwrap_or_else(|| "write".into()); // fallback: the engine decides again when the code is made
-    if allowed == "off" {
-        return problem("The admin of this project does not let AI agents connect to it.");
+    let caps = oauth_job(&t, json!({ "op": "caps", "user_id": who.user_id })).await;
+    let max = caps.body["max"].as_str().unwrap_or("off").to_string();
+    if caps.status != 200 || max == "off" {
+        return problem("The admin of this project does not let your AI agents connect to it.");
     }
     let hidden: String = [
         "client_id",
@@ -364,16 +354,23 @@ pub(crate) async fn authorize(
         )
     })
     .collect();
-    let write = if allowed == "write" {
-        "<label><input type=\"checkbox\" name=\"write\" value=\"1\" checked> <span>Also let it <b>make changes</b> as you: create and change records, run actions. You can see and undo what it did in the history.</span></label>"
-    } else {
-        "<p>The admin of this project lets agents read only.</p>"
-    };
+    // what the user allows, within what the policy lets them: the data, the code
+    let mut choices = String::new();
+    if max == "write" || max == "code" {
+        choices.push_str("<label><input type=\"checkbox\" name=\"write\" value=\"1\" checked> <span><b>Make changes to the data</b> as you: create and change records, run actions. What it does is in the history with its name.</span></label>");
+    }
+    if max == "code" {
+        choices.push_str("<label><input type=\"checkbox\" name=\"code\" value=\"1\"> <span><b>Work on the code</b> of the app: read and change its files, run its checks and tests, deploy it. You may edit the code: it may too, only if you tick this.</span></label>");
+    }
+    if max == "read" {
+        choices.push_str("<p>The admin of this project lets your agents read only.</p>");
+    }
+    let write = choices;
     page(
         "Allow the agent",
         &format!(
             "<h1>Connect {n} to {h}?</h1><p><b>{n}</b> will work in <b>{h}</b> as <b>{l}</b>, with your permissions: it may</p>\
-<ul><li>read what you may read: the records, their history, the model of the app</li></ul>\
+<ul><li><b>read</b> what you may read: the records, their history, the model of the app</li></ul>\
 <form method=\"post\" action=\"/oauth/authorize\">{write}{hidden}<input type=\"hidden\" name=\"csrf\" value=\"{c}\">\
 <button name=\"allow\" value=\"1\">Allow</button><button class=\"no\" name=\"allow\" value=\"0\">Cancel</button></form>\
 <p style=\"margin-top:16px;font-size:13px\">You can disconnect it at any time in the app: your account → AI agents.</p>",
@@ -427,11 +424,14 @@ pub(crate) async fn allow(
             enc(&state)
         )
     } else {
-        let scope = if get("write") == "1" {
-            "read write"
-        } else {
-            "read"
-        };
+        let mut scope = vec!["read"];
+        if get("write") == "1" {
+            scope.push("write");
+        }
+        if get("code") == "1" {
+            scope.push("code");
+        }
+        let scope = scope.join(" ");
         let r = oauth_job(&t, json!({ "op": "code", "client_id": get("client_id"), "redirect_uri": uri, "code_challenge": get("code_challenge"), "scope": scope, "user_id": who.user_id })).await;
         if r.status != 200 {
             return problem(
@@ -472,7 +472,15 @@ pub(crate) async fn ai_agents(
 
 // ---- the MCP endpoint ------------------------------------------------------------------
 
-fn tools(write: bool) -> J {
+/// What an agent may do now: what it was allowed (its token), within what the project's policy
+/// lets its user's agents do (asked at every request: a stricter policy holds at once).
+#[derive(Clone, Copy)]
+struct Grants {
+    write: bool,
+    code: bool,
+}
+
+fn tools(g: Grants) -> J {
     let ro = json!({ "readOnlyHint": true, "openWorldHint": false });
     let mut t = vec![
         json!({ "name": "describe_model", "title": "The model of the app",
@@ -503,13 +511,40 @@ fn tools(write: bool) -> J {
     t.push(json!({ "name": "preview_transaction", "title": "Try a transaction",
         "description": "What a transaction would do, step by step (the actions and reactions it runs, every field it would write, how it would end), without saving anything. Use it before `transact`, and show the user what will change.",
         "inputSchema": { "type": "object", "required": ["ops"], "properties": { "ops": ops.clone() } }, "annotations": ro }));
-    if write {
+    if g.code {
+        t.extend(code_tools());
+    }
+    if g.write {
         t.push(json!({ "name": "transact", "title": "Make a transaction",
             "description": "Saves the operations as one transaction, as the user who connected you, with their permissions: all of it, or nothing if a rule refuses it. `base`: the transaction your reads were at (the `base` of a query or a record), required to change existing records — if others changed them since, it is refused with what they changed. Sent twice with the same `idempotency_key`, it is applied once.",
             "inputSchema": { "type": "object", "required": ["ops"], "properties": { "ops": ops, "base": { "type": "integer" }, "idempotency_key": { "type": "string" } } },
             "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false } }));
     }
     json!(t)
+}
+
+/// The tools on the code of the project, for an agent allowed `code` whose user may edit it.
+fn code_tools() -> Vec<J> {
+    let ro = json!({ "readOnlyHint": true, "openWorldHint": false });
+    vec![
+        json!({ "name": "list_files", "title": "The files of the app", "description": "The files of the project's code (`.tr` modules, tests, interface files, typerule.toml).",
+            "inputSchema": { "type": "object", "properties": {} }, "annotations": ro }),
+        json!({ "name": "read_file", "title": "Read a file", "description": "The text of a file of the project.",
+            "inputSchema": { "type": "object", "required": ["path"], "properties": { "path": { "type": "string" } } }, "annotations": ro }),
+        json!({ "name": "write_file", "title": "Write a file", "description": "Writes a file of the project (all of its text): nothing runs until `deploy_code`. Check it with `check_code` first; the language's reference is in the resources (typerule://docs/…).",
+            "inputSchema": { "type": "object", "required": ["path", "text"], "properties": { "path": { "type": "string" }, "text": { "type": "string" } } },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false } }),
+        json!({ "name": "delete_file", "title": "Delete a file", "description": "Deletes a file of the project; nothing runs until `deploy_code`.",
+            "inputSchema": { "type": "object", "required": ["path"], "properties": { "path": { "type": "string" } } },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false } }),
+        json!({ "name": "check_code", "title": "Check the code", "description": "The compiler's messages on the files as they are now (errors and warnings, with file and line).",
+            "inputSchema": { "type": "object", "properties": {} }, "annotations": ro }),
+        json!({ "name": "run_tests", "title": "Run the tests", "description": "The project's tests, each on a fresh database: which pass, which fail and why.",
+            "inputSchema": { "type": "object", "properties": {} }, "annotations": ro }),
+        json!({ "name": "deploy_code", "title": "Deploy the code", "description": "Checks the code, runs the tests, tries the migration on the real data, then deploys: the app runs the new code. Ask the user before: say what changes. Stops at the first failure; nothing is half applied.",
+            "inputSchema": { "type": "object", "required": ["message"], "properties": { "message": { "type": "string", "description": "what changes, and why" } } },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false } }),
+    ]
 }
 
 fn result(text: String, error: bool) -> J {
@@ -537,7 +572,7 @@ async fn engine(t: &Ten, who: &typerule_store::auth::Principal, req: Req) -> J {
 async fn call_tool(
     t: &Ten,
     who: &typerule_store::auth::Principal,
-    write: bool,
+    g: Grants,
     name: &str,
     a: &J,
 ) -> J {
@@ -572,13 +607,23 @@ async fn call_tool(
             engine(t, who, Req::Explain { body }).await
         }
         "preview_transaction" => engine(t, who, Req::Preview { body: json!({ "ops": a["ops"] }) }).await,
-        "transact" if write => {
+        "transact" if g.write => {
             let key = a["idempotency_key"].as_str().map_or_else(|| format!("mcp-{}", typerule_store::auth::random_hex(12)), |k| format!("mcp-{k}"));
             let mut body = json!({ "ops": a["ops"] });
             if let Some(b) = a["base"].as_u64() {
                 body["base"] = json!(b);
             }
             engine(t, who, Req::Tx { body, key }).await
+        }
+        "list_files" if g.code => engine(t, who, Req::DevFiles).await,
+        "read_file" if g.code => engine(t, who, Req::DevRead { path: s("path") }).await,
+        "write_file" if g.code => engine(t, who, Req::DevSave { path: s("path"), text: s("text") }).await,
+        "delete_file" if g.code => engine(t, who, Req::DevDelete { path: s("path") }).await,
+        "check_code" if g.code => engine(t, who, Req::DevCheck { buffers: json!({}) }).await,
+        "run_tests" if g.code => engine(t, who, Req::DevTest { buffers: json!({}) }).await,
+        "deploy_code" if g.code => engine(t, who, Req::DevCommit { message: s("message") }).await,
+        "list_files" | "read_file" | "write_file" | "delete_file" | "check_code" | "run_tests" | "deploy_code" => {
+            result("this agent was not allowed to work on the code: ask the user to connect it again ticking it".into(), true)
         }
         "transact" => result("this agent was allowed to read only: ask the user to connect it again allowing changes".into(), true),
         other => result(format!("no tool `{other}`"), true),
@@ -597,7 +642,7 @@ fn rpc(id: &J, r: Result<J, (i64, String)>) -> J {
 async fn one(
     t: &Ten,
     who: &typerule_store::auth::Principal,
-    write: bool,
+    g: Grants,
     host: &str,
     m: &J,
 ) -> Option<J> {
@@ -622,10 +667,10 @@ async fn one(
             }))
         }
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools(write) })),
+        "tools/list" => Ok(json!({ "tools": tools(g) })),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
-            Ok(call_tool(t, who, write, name, &params["arguments"]).await)
+            Ok(call_tool(t, who, g, name, &params["arguments"]).await)
         }
         "resources/list" => Ok(
             json!({ "resources": DOCS.iter().map(|(n, _)| json!({ "uri": format!("typerule://docs/{n}"), "name": n, "title": format!("TypeRule reference: {n}"), "mimeType": "text/markdown" })).collect::<Vec<_>>() }),
@@ -678,14 +723,33 @@ pub(crate) async fn mcp(
         Ok(w) => w,
         Err(_) => return unauthorized(&app, &headers, "invalid or expired token"),
     };
-    let allowed = oauth_job(&t, json!({ "op": "allowed" })).await;
-    if allowed.status == 403 {
+    let caps = oauth_job(&t, json!({ "op": "caps", "user_id": who.user_id })).await;
+    let cap: Vec<&str> = caps.body["scopes"]
+        .as_array()
+        .map(|a| a.iter().filter_map(J::as_str).collect())
+        .unwrap_or_default(); // fallback: refused just below
+    if caps.status != 200 || cap.is_empty() {
         return cors(fail(
             403,
-            "the admin of this project does not let AI agents connect to it",
+            "the admin of this project does not let your AI agents connect to it",
         ));
     }
-    let write = !who.read_only;
+    // an agent's token says what it was allowed; another token (`typerule token`) is its user's
+    let granted = typerule_store::oauth_server::agent_scope(&who.name).unwrap_or_else(|| {
+        let mut s = vec!["read"];
+        if !who.read_only {
+            s.push("write");
+        }
+        if caps.body["editor"] == json!(true) {
+            s.push("code");
+        }
+        s.join(" ")
+    });
+    let has = |w: &str| granted.split(' ').any(|x| x == w) && cap.contains(&w);
+    let g = Grants {
+        write: has("write") && !who.read_only,
+        code: has("code"),
+    };
     let Ok(msg) = serde_json::from_slice::<J>(&body) else {
         return cors(json_response(
             400,
@@ -697,13 +761,13 @@ pub(crate) async fn mcp(
         J::Array(batch) => {
             let mut out = Vec::new();
             for m in batch {
-                if let Some(a) = one(&t, &who, write, &host, m).await {
+                if let Some(a) = one(&t, &who, g, &host, m).await {
                     out.push(a);
                 }
             }
             (!out.is_empty()).then(|| J::Array(out))
         }
-        m => one(&t, &who, write, &host, m).await,
+        m => one(&t, &who, g, &host, m).await,
     };
     match answer {
         Some(a) => cors(json_response(200, a)),
