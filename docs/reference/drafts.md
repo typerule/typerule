@@ -20,13 +20,22 @@ the same project, and `typerule cloud deploy` from a folder replaces what the br
 ## Opening a draft
 
 In the app, **your account → Edit the code** (shown to who may edit `User.roles`) opens your
-draft in a new tab, already signed in, at the code. The first time, it is made: a copy of
-production's data and code, at `edit-1--<app>.typerule.app` (the next person's is `edit-2--…`).
-It takes a few seconds; the next times the same draft opens at once.
+last draft in a new tab, already signed in, at the code. The first time, it is made: a copy of
+production's data and code, at `edit-1--<app>.typerule.app` (the next one is `edit-2--…`). It
+takes a few seconds; the next times the same draft opens at once.
 
-In the console, the project's **Environments** card has **Edit the code in the browser**: the
-same, as the app's user with your email. A draft is listed there with the other environments,
-with who edits it, and removed there like a fork.
+A person can have several drafts, one for each change they work on in parallel. In the console,
+the project's **Environments** card has:
+
+- **New draft to edit the code**: a new draft from production as it is now;
+- **Edit the code** on each fork and draft: its code, signed in. A plain fork becomes a draft
+  (its base is the version of production it runs), and you one of its editors.
+
+Drafts count among the previews and forks of the plan (`max_environments`). A draft is listed
+with the other environments, with who edits it, and removed there like a fork.
+
+Each environment has its own [variables](#variables): a draft or a fork does not take
+production's values.
 
 Writes in a draft never reach production: it is a fork (its events go nowhere, its emails are
 sent as a fork's are).
@@ -95,6 +104,13 @@ and refuses the deploy if it does not fit (a required field without a `default`,
 production has and the draft had not). The column follows the deploy: in the queue, deploying,
 online, or failed with its error and its log. Production keeps the version before; correct the
 draft, apply, publish again.
+
+## Variables
+
+The values of the variables (`[vars]` of `typerule.toml`) are per environment: a draft or a fork
+starts with none of production's, so that its copy of the data does not reach the services
+production talks to with production's keys. Set them on the console's **Environment Variables**
+page, choosing the environment (a `.env` pasted there adds them all).
 
 ## AI agents in a draft
 
