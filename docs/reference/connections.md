@@ -152,6 +152,7 @@ side; the others are variables `<NAME>__<SETTING>`.
 | `oauth2_token_url`, `client_id`, `client_secret`, `scope`, `client_auth` | OAuth2 client credentials (below) |
 | `oauth2_grant = "authorization_code"`, `oauth2_authorize_url` | OAuth2 with the consent of a user instead ([below](#oauth2-with-the-users-consent)) |
 | `signing_secret` | signs every request (see [Webhooks](#webhooks)); `signature_…` say how (below) |
+| `inbound_signature`, `inbound_…` | how the messages it sends in prove who sent them, its handshake, what they are answered ([`inbound`](#who-sent-it-inbound_signature)) |
 | `client_certificate` | the client's certificate and its private key, PEM, for servers that ask for one (mutual TLS) |
 | `server_ca` | the certificate (PEM) of the authority that signed the server's, when it is a private one (an ERP of the company's network): then only it is trusted |
 | `timeout` | from `"1s"` to `"120s"`; `"10s"` when not given |
@@ -988,18 +989,170 @@ The shop sends to `POST https://<app>/in/shop/orders` (`/in/<connection>` and th
 | Handled | the code after the policy lines, as in an action, in a transaction with the cause `inbound:OrderIn#12 handled`; one that fails (`fail`, a rule broken) is `rejected` with the error, and the next messages go on |
 | Once | a message is handled once, even if the server stops between its transaction and writing it |
 
-| `inbound_signature` | What the sender adds, with `inbound_secret` |
+### Who sent it: `inbound_signature`
+
+A message is taken only when it proves who sent it, the way its sender proves it. Most senders
+are a **preset**: the connection names it, and the secret the sender gave (`inbound_secret`,
+a secret variable):
+
+| `inbound_signature` | What the sender adds |
 |---|---|
 | `typerule` | `TypeRule-Signature: t=…,v1=…` (TypeRule's own webhooks: [Webhooks](#webhooks)) |
-| `stripe` | `Stripe-Signature: t=…,v1=…` |
-| `hmac` | `X-Signature: <hex HMAC-SHA256 of the body>` |
-| `shopify` | `X-Shopify-Hmac-Sha256: <base64 HMAC-SHA256 of the body>` |
-| `github` | `X-Hub-Signature-256: sha256=<hex>` |
-| `token` | `Authorization: Bearer <the secret>` |
+| `stripe`, `qonto`, `tink`, `mailchimp` | `Stripe-Signature`, `X-Qonto-Signature`, `X-Tink-Signature`, `X-Mailchimp-Signature`: `t=<seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">` |
+| `hmac` | `X-Signature: <hex HMAC-SHA256 of the body>` (`sha256=` in front is accepted); the generic HMAC, shaped by the keys below |
+| `shopify` | `X-Shopify-Hmac-Sha256: <base64 HMAC-SHA256 of the body>`; the delivery's id `X-Shopify-Webhook-Id` |
+| `github`, `meta` | `X-Hub-Signature-256: sha256=<hex>` (`meta`: also WhatsApp; with `inbound_verify_token`, its handshake) |
+| `standard-webhooks` | `webhook-signature: v1,<base64>` of `"<webhook-id>.<webhook-timestamp>.<body>"`, the secret `whsec_…` (Svix: Etsy, Pleo, Make) |
+| `slack` | `X-Slack-Signature: v0=<hex>` of `"v0:<X-Slack-Request-Timestamp>:<body>"`; its handshake |
+| `hubspot` | `X-HubSpot-Signature-v3: <base64>` of method, url, body and `X-HubSpot-Request-Timestamp` (milliseconds) |
+| `zendesk` | `X-Zendesk-Webhook-Signature: <base64>` of `X-Zendesk-Webhook-Signature-Timestamp` and the body |
+| `revolut` | `Revolut-Signature: v1=<hex>` of `"v1.<Revolut-Request-Timestamp>.<body>"` |
+| `personio` | `X-Personio-Webhook-Signature: <hex>,<hex>` of `"<X-Personio-Webhook-Timestamp>.<body>"` (ISO 8601), any of them |
+| `klaviyo` | `Klaviyo-Signature: <hex>` of the body followed by `Klaviyo-Timestamp` |
+| `deel` | `x-deel-signature: <hex>` of `"POST<body>"` |
+| `woocommerce` | `X-WC-Webhook-Signature: <base64>`; its ping; the delivery's id `X-WC-Webhook-Delivery-ID` |
+| `docusign` | `X-DocuSign-Signature-1`, `-2`, …: `<base64>`, any of them |
+| `xero`, `quickbooks`, `fedex`, `inpost` | `x-xero-signature`, `intuit-signature`, `fdx-signature`, `x-inpost-signature`: `<base64 HMAC-SHA256 of the body>` (`xero` answers with empty bodies, and its "intent to receive" with 200 or 401) |
+| `gocardless`, `klarna`, `sendcloud`, `dropbox` | `Webhook-Signature`, `Klarna-Signature`, `Sendcloud-Signature`, `X-Dropbox-Signature`: `<hex HMAC-SHA256 of the body>` (`gocardless` refuses with `498`; `dropbox` answers its challenge) |
+| `mollie`, `yousign` | `X-Mollie-Signature`, `x-yousign-signature-256`: `sha256=<hex>` |
+| `intercom` | `X-Hub-Signature: sha1=<hex HMAC-SHA1>`; its `HEAD` |
+| `cassa-in-cloud` | `X-CN-Signature: <hex HMAC-SHA1 of the body>` |
+| `lightspeed` | `X-Signature: signature=<hex>,algorithm=HMAC-SHA256` |
+| `scalapay` | `x-scalapay-hmac-v1: <hex>` of `"v1:<x-scalapay-timestamp>:<the body as JSON.stringify writes it>"` |
+| `twilio` | `X-Twilio-Signature: <base64 HMAC-SHA1>` of the url and the form's parameters sorted by name (a JSON body: through `bodySHA256` of the url); the secret is the Auth Token |
+| `adyen` | each item of the batch signed in `additionalData.hmacSignature` (its fields joined by `:`, HMAC-SHA256 with the hex key); every item must be; answered `[accepted]` |
+| `wise` | `X-Signature-SHA256: <base64 RSA-SHA256 of the body>`, with `inbound_public_key` |
+| `paypal` | PayPal's certificate signs `"<transmission id>\|<time>\|<inbound_webhook_id>\|<CRC-32 of the body>"`; the certificate is fetched from `paypal-cert-url` only when it is an `https://` address of `paypal.com`, and kept a day |
+| `ebay` | `X-EBAY-SIGNATURE`: ECDSA of the body; the key of its `kid` is asked of eBay's API (`/commerce/notification/v1/public_key/<kid>` on the host of the connection's `url`) with the connection's credentials, and kept |
+| `soldo` | `X-Soldo-Fingerprint-Signature`: RSA-SHA512 of `X-Soldo-Fingerprint`, the hex SHA-512 of the body's fields named by `X-Soldo-Fingerprint-Order` and of the fingerprint token (`inbound_secret`); with `inbound_public_key` |
 
-A timestamped signature more than five minutes old is refused. `inbound_secret_previous` is
-also accepted while the sender switches to a new secret; `inbound_max_kb` is the largest body
-(1024 when not given).
+`inbound_secret_previous` is also accepted while the sender switches to a new secret;
+`inbound_max_kb` is the largest body (1024 when not given). A timestamp signed more than five
+minutes from now is refused: a message recorded and sent again later is not taken.
+
+**A signature of one's own.** A preset, `hmac` above all, is completed or changed by these keys:
+
+| Key | Meaning |
+|---|---|
+| `inbound_signature_header` | the header (`X-Signature`); a `*` at its end, headers numbered from 1, any of which may match (`X-DocuSign-Signature-*`) |
+| `inbound_signature_algorithm` | `"sha256"` (when not given), `"sha1"`, `"sha512"` |
+| `inbound_signature_encoding` | `"hex"` or `"base64"` |
+| `inbound_signature_prefix` | text before the value (`"sha256="`, `"v0="`), taken off when there |
+| `inbound_signature_format` | `"plain"` (the header is the signature), `"pairs"` (`t=…,v1=…` or `v1,<sig> v1,<sig>`: the signatures are the parts named `inbound_signature_key`, `v1` when not given; `t` is the time), `"list"` (signatures separated by `,` or spaces). A header sent twice is two signatures; any one that matches is enough |
+| `inbound_signed` | what is signed, `"{body}"` when not given: `{body}` (the raw bytes), `{json}` (the body as `JSON.stringify` writes it), `{timestamp}` (as it came), `{method}`, `{url}` (the address the sender used, query included), `{decoded_url}` (HubSpot's: `:/?@!$'()*,;` decoded), `{path}`, `{header:Name}`, `{id}` (the delivery's id). `"v0:{timestamp}:{body}"`, `"{timestamp}.{body}"`, `"{method}{url}{body}{timestamp}"` |
+| `inbound_timestamp_header` | the header with the time signed (else `t=` of the pairs): seconds, milliseconds, ISO 8601 or an HTTP date |
+| `inbound_tolerance` | how far from now that time may be: `"5m"` when not given (`"10m"`, `"300s"`) |
+| `inbound_secret_encoding` | how the secret is written: `"text"` (when not given), `"hex"` (Adyen's key), `"base64"`, `"whsec"` (`whsec_` and base64) |
+| `inbound_id_header` | the header with the delivery's unique id (`X-Shopify-Webhook-Id`, `webhook-id`): `{id}`, and the key of an inbound that writes none ([below](#headers-and-the-deliverys-id)) |
+| `inbound_url` | the address the sender was given for the connection (`"https://acme.example.com/in/shop"`), when a proxy in between changes it: what `{url}` is (else this server's address as the request reached it, `X-Forwarded-Proto` and `Host`) |
+
+```toml
+[connections.cash]
+kind = "http"
+url = "https://cash.example.com/api"
+inbound_signature = "hmac"
+inbound_signature_header = "X-Cash-Signature"
+inbound_signature_encoding = "base64"
+inbound_signed = "{timestamp}.{body}"
+inbound_timestamp_header = "X-Cash-Timestamp"
+inbound_secret = { var = "CASH_HOOK_SECRET" }
+```
+
+**A private key's signature.** `inbound_signature = "rsa-sha256"`, `"rsa-pss-sha256"`,
+`"ecdsa-p256-sha256"` or `"ed25519"`: the same keys say where the signature is and what is
+signed (base64 in `X-Signature`, of the body, when not said), and `inbound_public_key` is the
+sender's public key, PEM (a public key or a certificate), written here or in a variable: it is
+not a secret.
+
+**A JSON Web Token.** `inbound_signature = "jwt"`: `Authorization: Bearer <token>` (another
+header with `inbound_signature_header`), signed RS256, PS256, ES256, ES384 or EdDSA by
+`inbound_public_key`, or by the sender's keys at `inbound_jwks_url` (an `https://` address
+written here: fetched, kept a day, fetched again for a key it does not hold, at most once a
+minute). Its `exp` must be there and not past, its `nbf` reached; `inbound_jwt_issuer` and
+`inbound_jwt_audience`, when given, are its `iss` and one of its `aud`. Fatture in Cloud (ES256,
+its public key), Microsoft's Bot Framework, Google Pub/Sub's push (OIDC: the keys of
+`https://www.googleapis.com/oauth2/v3/certs`).
+
+**The secret as it is.** Some senders send the secret itself:
+
+| `inbound_signature` | Where, with `inbound_secret` |
+|---|---|
+| `token` | `Authorization: Bearer <the secret>` |
+| `header` | the header `inbound_secret_header` (`"X-Api-Key"` when not given) is the secret (Packlink, Factorial, UPS…) |
+| `query` | the query parameter `inbound_secret_param` (`"token"`) is the secret (a secret in the url: Dynamics' `?code=`); it is taken out of what is kept |
+| `basic` | HTTP basic authentication: `inbound_user` and the secret as password (Pipedrive, ShippyPro) |
+| `field` | a field of the JSON body, `inbound_secret_field`: a path (`"apiKey"`, `"meta.token"`), `[]` for each item of a list, all of which must have it (`"value[].clientState"`: Microsoft Graph's notifications) |
+| `none` | nothing |
+
+`none` takes any message: the code must check each one with the sender (fetch the payment by
+its id: Satispay's callbacks, Mollie's classic `id=tr_…`, SumUp's). Where events go out (in
+production) it is refused unless the connection says `inbound_unsigned = true`, so that it is a
+choice written down.
+
+**What cannot be checked here.** Some senders prove themselves where TypeRule does not see it:
+Salesforce's Outbound Messages and the SdI by a client certificate (mutual TLS, on the proxy
+in front) and by what they carry (the `OrganizationId`: check it in the code); SAP Concur by
+mutual TLS; Satispay's callbacks not at all (a `GET` with the payment's id: `none`, then the
+code reads the payment from Satispay). Otherwise, a secret in the address given to the sender
+(`query`) and a call back to the sender in the code.
+
+### Handshakes
+
+Some senders ask something before they send messages. A handshake is answered at once and never
+kept; the preset gives its own (`slack`, `meta` with `inbound_verify_token`, `dropbox`,
+`intercom`, `mailchimp`, `woocommerce`, `xero`), `inbound_handshake` another:
+
+| `inbound_handshake` | The request, and the answer |
+|---|---|
+| `meta` | `GET ?hub.mode=subscribe&hub.verify_token=…&hub.challenge=…`: the challenge, as text, when the token is `inbound_verify_token` (else `403`) |
+| `slack` | a signed `{"type": "url_verification", "challenge": …}`: `{"challenge": …}` |
+| `graph` | `?validationToken=…` (Microsoft Graph): the token, decoded, as text |
+| `dropbox`, `adobe` | `GET ?challenge=…`: the challenge, as text |
+| `ebay` | `GET ?challenge_code=…`: `{"challengeResponse": <hex SHA-256 of the code, inbound_verify_token and the url>}` |
+| `intercom` | `HEAD`: `200` |
+| `mailchimp` | a `GET` without query: `200` |
+| `woocommerce` | the ping, `webhook_id=…`: `200` |
+| `google` | `X-Goog-Resource-State: sync`: `200` |
+| `fatture-in-cloud` | a signed request with `x-fic-verification-challenge` (a header or the query): `{"verification": …}` |
+| `xero` | a signed batch without events ("intent to receive"): `200`, empty (a wrong signature: `401`) |
+| `echo:<parameter>` | a request with that query parameter: its value, as text |
+
+What is echoed is sent as `text/plain` with `X-Content-Type-Options: nosniff`.
+
+### What comes in, what is answered
+
+A message is read as its record: a body `from json`, `from xml` (a SOAP message, the SdI), or
+`from form` (`application/x-www-form-urlencoded`: Twilio, Mollie's `id=…`, Mailchimp). A `GET`
+with a query to an inbound's path is a message too (a sender that calls back with a `GET`): its
+query is read as the record, `from form` as it is, `from json` as an object of texts.
+
+The sender gets `202` and `{"id": …}` (`200` for a duplicate). A sender that wants another
+answer has it with `inbound_reply`, sent with `200` for every message kept: `"[accepted]"`
+(Adyen), a SOAP `Ack` (Salesforce); `inbound_reply_type` is its media type (`text/xml` for a body
+that starts with `<`, else `text/plain`, when not given). A sender that is not proved gets `401`,
+or `inbound_refused_status` (GoCardless wants `498`, Tink `412`); with `inbound_reply`, its
+refusals have an empty body.
+
+### Headers and the delivery's id
+
+In an `inbound` and in an `endpoint`, `header("Name")` is a header of the request, a `Text?`
+(none when it was not sent), in `key`, `ordered by`, `latest by` and in the code:
+
+```typerule
+inbound OrderIn via shop path "/orders" as m: ShopOrder:
+    key header("X-Shopify-Webhook-Id") ?? m.id
+    let o = Order(number=m.number, total=m.total, shop=header("X-Shopify-Shop-Domain"))
+```
+
+A key made of a header is the id of a delivery: the same key with another body is the message
+sent again (a new timestamp in it), a duplicate, not a conflict. With `inbound_id_header` (or a
+preset that has one: `shopify`, `github`, `standard-webhooks`, `woocommerce`, `klaviyo`,
+`inpost`, `wise`) and no `key` written, that header is the key.
+
+A message is kept with its headers, so that it is handled again as it came (`typerule inbox
+retry`, a replay): all of them but its credentials, never kept: `Authorization`, cookies, the
+signature's header and any header whose name says signature, secret, token, password or API
+key.
 
 ### The policy of an inbound
 
@@ -1449,8 +1602,8 @@ endpoint POST "/sales" via pos as s: PosSale -> PosAck:
 
 | Rule | Detail |
 |---|---|
-| Who | the caller is checked by the connection's `inbound_signature`, as for an `inbound` (for a cash register, `token`) |
-| The request | `GET`: its query (`?sku=A-1`) read as the record; `POST`: its body |
+| Who | the caller is checked by the connection's `inbound_signature`, as for an `inbound` (for a cash register, `token`), after its handshake if it has one |
+| The request | `GET`: its query (`?sku=A-1`) read as the record (`from json`: an object of texts; `from form`: as it is); `POST`: its body, `from json`, `from xml` or `from form`; `header("Name")` reads its headers, in `key` too |
 | The answer | the block's last expression, a record `from json`, sent as JSON with `200`; a `fail` (or a broken rule) answers `422` with the message |
 | `GET` | reads only: a write there (a field assigned, a record created, an action run, an `emit`) is refused by the compiler, and at run time too |
 | `POST` | a transaction of its own (cause `inbound:POST /sales#id handled`), kept in the inbox like a message; with `key`, the same request sent again (a register that did not hear the answer) gets the same answer and is not handled twice |

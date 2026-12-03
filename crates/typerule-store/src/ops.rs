@@ -248,6 +248,7 @@ pub fn inbox_dry_run(
         interp.store = Store::over(std::rc::Rc::new(std::cell::RefCell::new(src)));
         interp.load_units();
         interp.system += 1;
+        interp.set_headers(m.marks.headers.as_deref());
         let r = interp.with_cause(format!("inbound:{}#{id} replayed", i.name), |it| {
             it.transaction(|it| {
                 let mut ctx = Ctx::default();
@@ -1932,6 +1933,7 @@ pub fn handle_inbound(
     sequencer: Option<&crate::Sequencer>,
     inbound: &typerule_ir::Inbound,
     doc: V,
+    headers: Option<&str>,
     cause: String,
     schema: Option<std::rc::Rc<crate::schema::Schema>>,
     units: Option<(&typerule_runtime::Units, Option<u64>)>,
@@ -1965,6 +1967,7 @@ pub fn handle_inbound(
         None => Box::new(Sink { db, model }),
     });
     interp.system += 1;
+    interp.set_headers(headers);
     let before = interp.store.tx;
     interp
         .with_cause(cause, |i| {
@@ -2190,6 +2193,7 @@ pub fn run_endpoint(
     sequencer: Option<&crate::Sequencer>,
     endpoint: &typerule_ir::Endpoint,
     q: V,
+    headers: Option<&str>,
     cause: Option<String>,
 ) -> Result<(V, Option<u64>), String> {
     let db = Database::open(url, model, report)?;
@@ -2200,6 +2204,7 @@ pub fn run_endpoint(
     interp.store = Store::over(std::rc::Rc::new(std::cell::RefCell::new(src)));
     interp.load_units();
     interp.system += 1;
+    interp.set_headers(headers);
     let what = format!("endpoint {} {}", endpoint.method, endpoint.path);
     if endpoint.method.eq_ignore_ascii_case("GET") {
         interp.read_only = Some("a GET endpoint only reads: write in a POST, PUT or DELETE");

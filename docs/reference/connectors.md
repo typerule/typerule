@@ -197,6 +197,11 @@ keys are those of a connection of its kind ([Variables and connections](/referen
 a credential is a setting that is `secret`, the API's version goes in `headers` (`headers = {
 "Stripe-Version" = "2025-09-30.clover" }`) or in the url. A setting has `type` (`Text` when not
 said), `title`, `description`, `secret`, `default` and `test` (its value in tests).
+How the provider's webhooks prove who sent them is in `[connection]` too: `inbound_signature`
+(its preset, `"shopify"`, `"stripe"`, `"slack"`…) and the `inbound_…` keys that complete it
+([Who sent it](/reference/connections#who-sent-it-inbound_signature)); its secret,
+`inbound_verify_token` included, is a `secret` setting, its public key (`inbound_public_key`) a
+setting that is not.
 
 ### Its tests
 

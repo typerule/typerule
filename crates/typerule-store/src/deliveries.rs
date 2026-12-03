@@ -667,6 +667,11 @@ pub struct Marks {
     pub origin: Option<String>,
     /// the body is kept as base64 (it is not UTF-8: an EBCDIC file, an attachment)
     pub base64: bool,
+    /// the headers it came with, but its credentials: a JSON object (`header("…")` in its code)
+    pub headers: Option<String>,
+    /// its key is the id of a delivery (a header): the same key with another body is the same
+    /// message sent again (a new timestamp, a new signature), not a conflict
+    pub by_delivery: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -690,7 +695,7 @@ pub fn receive(
         .next()
     {
         let id: u64 = r[0].as_deref().and_then(|v| v.parse().ok()).unwrap_or(0);
-        let same = r[1].as_deref() == Some(hash);
+        let same = r[1].as_deref() == Some(hash) || marks.by_delivery;
         let (step, why) = if same {
             ("duplicate", "the same message, received again: not handled again".to_string())
         } else {
@@ -715,7 +720,7 @@ pub fn receive(
     };
     let opt = |v: &Option<String>| v.clone().map(Sql::Text).unwrap_or(Sql::Null);
     conn.exec(
-        "INSERT INTO \"_typerule_inbox\" (\"id\", \"inbound\", \"connection\", \"key\", \"hash\", \"body\", \"received_at\", \"state\", \"attempts\", \"error\", \"lane\", \"latest\", \"version\", \"origin\", \"encoding\") VALUES (?bigint, ?text, ?text, ?text, ?text, ?text, ?text, ?text, ?bigint, ?text, ?text, ?text, ?text, ?text, ?text)",
+        "INSERT INTO \"_typerule_inbox\" (\"id\", \"inbound\", \"connection\", \"key\", \"hash\", \"body\", \"received_at\", \"state\", \"attempts\", \"error\", \"lane\", \"latest\", \"version\", \"origin\", \"encoding\", \"headers\") VALUES (?bigint, ?text, ?text, ?text, ?text, ?text, ?text, ?text, ?bigint, ?text, ?text, ?text, ?text, ?text, ?text, ?text)",
         &[
             Sql::Int(id),
             Sql::Text(inbound.to_string()),
@@ -736,6 +741,7 @@ pub fn receive(
             } else {
                 Sql::Null
             },
+            opt(&marks.headers),
         ],
     )?;
     log_dir(
@@ -806,6 +812,8 @@ fn message_of(r: &[Option<String>]) -> Message {
             version: r.get(15).cloned().flatten(),
             origin: r.get(16).cloned().flatten(),
             base64: r.get(17).cloned().flatten().as_deref() == Some("base64"),
+            headers: r.get(19).cloned().flatten(),
+            by_delivery: false,
         },
         report: r.get(18).cloned().flatten(),
     }
@@ -965,7 +973,7 @@ pub fn as_new(a: &str, b: &str) -> bool {
     }
 }
 
-const MESSAGE: &str = "SELECT CAST(\"id\" AS TEXT), \"inbound\", \"connection\", \"key\", \"hash\", \"body\", \"received_at\", \"state\", CAST(\"attempts\" AS TEXT), \"error\", \"done_at\", CAST(\"tx\" AS TEXT), \"next_at\", \"lane\", \"latest\", \"version\", \"origin\", \"encoding\", \"report\" FROM \"_typerule_inbox\"";
+const MESSAGE: &str = "SELECT CAST(\"id\" AS TEXT), \"inbound\", \"connection\", \"key\", \"hash\", \"body\", \"received_at\", \"state\", CAST(\"attempts\" AS TEXT), \"error\", \"done_at\", CAST(\"tx\" AS TEXT), \"next_at\", \"lane\", \"latest\", \"version\", \"origin\", \"encoding\", \"report\", \"headers\" FROM \"_typerule_inbox\"";
 
 /// Messages received and not handled yet whose time has come (`now`), oldest first, at most
 /// `limit`; of an `ordered by`, only the first of each value not done.

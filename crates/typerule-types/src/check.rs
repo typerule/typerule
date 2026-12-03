@@ -4789,6 +4789,22 @@ impl<'m> Checker<'m> {
             {
                 return self.check_sign(n, args, span);
             }
+            // a header of the request an inbound or an endpoint handles: none when not sent
+            "header"
+                if (self.context.starts_with("inbound ")
+                    || self.context.starts_with("endpoint "))
+                    && !self.m.fns.iter().any(|f| f.name == n) =>
+            {
+                let ts: Vec<T> = args.iter().map(|a| self.infer(&a.value)).collect();
+                let text = matches!(ts.first().map(|t| t.unopt()), Some(T::Text(_) | T::Unknown));
+                if args.len() != 1 || args[0].name.is_some() || !text {
+                    self.error(
+                        span,
+                        "`header` takes the name of a header: `header(\"X-Shopify-Webhook-Id\")`",
+                    );
+                }
+                return T::Opt(Box::new(T::text()));
+            }
             // the request of an `outbound … as e:` block (`check_outbounds`)
             // a file to a folder of an sftp or ftp connection: `write("out/a.csv", rows.csv())`;
             // a row to an exchange table of a database: `insert("EXCHANGE", ErpOrder(…))`

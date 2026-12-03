@@ -28,6 +28,7 @@ mod dev;
 mod draft;
 mod explain;
 mod ide;
+pub(crate) mod incoming;
 mod interfaces;
 mod local;
 mod merge;
@@ -726,24 +727,18 @@ pub enum Job {
         limit: usize,
         reply: oneshot::Sender<Result<Due, String>>,
     },
-    /// a message sent to `/in/<connection><path>`: checked and kept in the inbox
-    /// (`crate::inbound`); the answer for the sender
-    Receive {
-        connection: String,
-        path: String,
-        headers: Vec<(String, String)>,
-        body: Vec<u8>,
-        reply: oneshot::Sender<(u16, J)>,
+    /// what a request to `/in/<connection><path>` needs fetched before it is checked (the
+    /// sender's keys, a certificate: `crate::inbound::Fetch`)
+    InNeeds {
+        request: incoming::Incoming,
+        reply: oneshot::Sender<Result<Option<crate::inbound::Fetch>, String>>,
     },
-    /// a request to an `endpoint` (`/in/<connection><path>`), answered at once
-    Endpoint {
-        connection: String,
-        method: String,
-        path: String,
-        query: HashMap<String, String>,
-        headers: Vec<(String, String)>,
-        body: Vec<u8>,
-        reply: oneshot::Sender<Option<(u16, J)>>,
+    /// a request to `/in/<connection><path>` (engine/incoming.rs): a handshake answered, its
+    /// sender checked, an `endpoint`'s answer or a message kept for an `inbound`
+    In {
+        request: incoming::Incoming,
+        fetched: Option<String>,
+        reply: oneshot::Sender<crate::inbound::Answer>,
     },
     /// the pulls due now (`inbound … pull`), and when the next one is due after them
     Pulls {
@@ -1810,367 +1805,6 @@ impl Engine {
         }
     }
 
-    /// A message sent to `/in/<connection><path>`: its inbound found, its size and signature
-    /// checked (refused: only in the log), its body kept raw with its hash, unless one with the
-    /// same key came before. Read as its record when it is kept: one that does not fit is kept
-    /// `rejected`, to be handled again by a deploy that reads it. The answer is sent once it is
-    /// kept where the durability rule wants it.
-    fn receive(
-        &mut self,
-        connection: &str,
-        path: &str,
-        headers: &[(String, String)],
-        body: &[u8],
-    ) -> (u16, J) {
-        let checked = self.checked.clone();
-        let Some(model) = checked.model.as_ref() else {
-            return (503, json!({ "error": "the app is not ready" }));
-        };
-        let at = now().format("%Y-%m-%dT%H:%M:%S").to_string();
-        let path = if path == "/" { "" } else { path };
-        let Some(i) = model
-            .inbounds
-            .iter()
-            // no path and `path "/"` are both the root of the connection
-            .find(|i| {
-                i.connection == connection
-                    && i.path
-                        .as_deref()
-                        .map_or("", |p| if p == "/" { "" } else { p })
-                        == path
-            })
-        else {
-            return (
-                404,
-                json!({ "error": format!("no inbound takes the messages of `{connection}` at {}", if path.is_empty() { "/" } else { path }) }),
-            );
-        };
-        let refuse = |s: &mut Self, status: u16, why: String| {
-            let (name, conn, at2, w) = (
-                i.name.clone(),
-                connection.to_string(),
-                at.clone(),
-                why.clone(),
-            );
-            let _ = s.side(move |c| typerule_store::deliveries::refuse(c, &name, &conn, &at2, &w));
-            (status, json!({ "error": why }))
-        };
-        let Some(auth) = model
-            .manifest
-            .connection(connection)
-            .and_then(|c| c.inbound.clone())
-        else {
-            return refuse(
-                self,
-                401,
-                format!("`{connection}` does not say how its messages are signed"),
-            );
-        };
-        if body.len() > auth.max_bytes {
-            return refuse(
-                self,
-                413,
-                format!("the message is larger than {} KB", auth.max_bytes / 1024),
-            );
-        }
-        let mut secrets: Vec<String> = Vec::new();
-        for v in std::iter::once(&auth.secret).chain(auth.previous.iter()) {
-            if let Some(s) = self.held.verify_value(&model.manifest, &self.env, v) {
-                secrets.push(s.to_string());
-            }
-        }
-        if secrets.is_empty() {
-            return refuse(
-                self,
-                503,
-                format!("the secret of `{connection}` is not set where the app runs"),
-            );
-        }
-        let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
-        if let Err(e) = crate::inbound::verify(
-            &auth.preset,
-            &refs,
-            headers,
-            body,
-            chrono::Utc::now().timestamp(),
-        ) {
-            return refuse(self, 401, e);
-        }
-        let Ok(text) = std::str::from_utf8(body) else {
-            return refuse(self, 400, "the message is not text (UTF-8)".into());
-        };
-        let i = i.clone();
-        self.keep_message(&i, connection, text, &at)
-    }
-
-    /// A message of `i` kept in the inbox (its sender checked, or typed by an admin where that
-    /// is allowed: engine/sandbox.rs), handled by the inbox's next round.
-    pub(super) fn keep_message(
-        &mut self,
-        i: &typerule_ir::Inbound,
-        connection: &str,
-        text: &str,
-        at: &str,
-    ) -> (u16, J) {
-        let checked = self.checked.clone();
-        let Some(model) = checked.model.as_ref() else {
-            return (503, json!({ "error": "the app is not ready" }));
-        };
-        let body = text.as_bytes();
-        let hash = crate::inbound::hash(body);
-        // read as its record; the key from it (else the hash)
-        let parsed = typerule_runtime::formats::read_message(model, &i.ty, text.as_bytes());
-        let key = match (&parsed, &i.key) {
-            (Ok(doc), Some(k)) => {
-                let mut interp = typerule_runtime::Interp::new(model);
-                let mut ctx = typerule_runtime::Ctx::default();
-                ctx.bind(&i.binding, doc.clone());
-                match interp.eval(k, &mut ctx) {
-                    Ok(typerule_runtime::V::Text(t)) => t.to_string(),
-                    Ok(v) => v.to_string(),
-                    Err(_) => hash.clone(),
-                }
-            }
-            _ => hash.clone(),
-        };
-        let marks = parsed
-            .as_ref()
-            .map(|d| marks_of(model, i, d))
-            .unwrap_or_default();
-        let error = parsed.err().map(|e| format!("{}: {e}", i.ty));
-        let (name, conn, at2, body_s) = (
-            i.name.clone(),
-            connection.to_string(),
-            at.to_string(),
-            text.to_string(),
-        );
-        let not_read = error.clone().map(|e| (key.clone(), e));
-        let r = self.side(move |c| {
-            typerule_store::deliveries::receive(
-                c,
-                &name,
-                &conn,
-                &key,
-                &hash,
-                &body_s,
-                &at2,
-                error.as_deref(),
-                &marks,
-            )
-        });
-        use typerule_store::deliveries::Received;
-        // not its record: rejected as it came (`on OrderIn rejected as r:`)
-        if let (Ok(Received::New(id)), Some((key, e))) = (&r, &not_read) {
-            self.rejected(&i.name, *id, text, key, at, 0, e, now());
-        }
-        match r {
-            Ok(Received::New(id)) => (202, json!({ "id": id })),
-            Ok(Received::Duplicate(id)) => (200, json!({ "id": id, "duplicate": true })),
-            Ok(Received::Conflict(id)) => (
-                409,
-                json!({ "error": "a message with the same key and a different body was received before", "id": id }),
-            ),
-            Err(e) => (
-                503,
-                json!({ "error": format!("the message could not be kept: {e}") }),
-            ),
-        }
-    }
-
-    /// The answer of an `endpoint` to a request (`None`: no endpoint there, perhaps an
-    /// inbound). The sender is checked as for an inbound. A `GET` reads its request from the
-    /// query, and only reads; a `POST` reads it from the body, is kept in the inbox like a
-    /// message, runs in a transaction of its own, and the same `key` gets the same answer.
-    fn endpoint(
-        &mut self,
-        connection: &str,
-        method: &str,
-        path: &str,
-        query: &HashMap<String, String>,
-        headers: &[(String, String)],
-        body: &[u8],
-    ) -> Option<(u16, J)> {
-        let checked = self.checked.clone();
-        let model = checked.model.as_ref()?;
-        let ep = model
-            .endpoints
-            .iter()
-            .find(|e| e.connection == connection && e.method == method && e.path == path)?;
-        let at = now();
-        let stamp = at.format("%Y-%m-%dT%H:%M:%S").to_string();
-        let name = format!("{method} {path}");
-        let answer = |v: &typerule_runtime::V| -> (u16, J) {
-            match typerule_runtime::formats::render_json(model, v) {
-                Ok(t) => (200, serde_json::from_str(&t).unwrap_or(J::Null)),
-                Err(e) => (
-                    500,
-                    json!({ "error": format!("the answer cannot be written: {e}") }),
-                ),
-            }
-        };
-        // who sent it
-        let Some(auth) = model
-            .manifest
-            .connection(connection)
-            .and_then(|c| c.inbound.clone())
-        else {
-            return Some((
-                401,
-                json!({ "error": format!("`{connection}` does not say how its requests are signed") }),
-            ));
-        };
-        if body.len() > auth.max_bytes {
-            return Some((413, json!({ "error": "the request is too large" })));
-        }
-        let secrets: Vec<String> = std::iter::once(&auth.secret)
-            .chain(auth.previous.iter())
-            .filter_map(|v| {
-                self.held
-                    .verify_value(&model.manifest, &self.env, v)
-                    .map(|s| s.to_string())
-            })
-            .collect();
-        let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
-        if let Err(e) = crate::inbound::verify(
-            &auth.preset,
-            &refs,
-            headers,
-            body,
-            chrono::Utc::now().timestamp(),
-        ) {
-            let (n, c, t, w) = (
-                name.clone(),
-                connection.to_string(),
-                stamp.clone(),
-                e.clone(),
-            );
-            let _ = self.side(move |cn| typerule_store::deliveries::refuse(cn, &n, &c, &t, &w));
-            return Some((401, json!({ "error": e })));
-        }
-        // the request, as its record
-        let text = if method == "GET" {
-            let o: serde_json::Map<String, J> = query
-                .iter()
-                .map(|(k, v)| (k.clone(), J::String(v.clone())))
-                .collect();
-            J::Object(o).to_string()
-        } else {
-            match std::str::from_utf8(body) {
-                Ok(t) => t.to_string(),
-                Err(_) => {
-                    return Some((400, json!({ "error": "the request is not text (UTF-8)" })))
-                }
-            }
-        };
-        let q = match typerule_runtime::formats::parse_json(model, &ep.query, &text) {
-            Ok(q) => q,
-            Err(e) => return Some((422, json!({ "error": format!("{}: {e}", ep.query) }))),
-        };
-        if method == "GET" {
-            return Some(
-                match typerule_store::ops::run_endpoint(
-                    &self.url,
-                    model,
-                    &checked.report,
-                    at,
-                    self.sequencer.as_ref(),
-                    ep,
-                    q,
-                    None,
-                ) {
-                    Ok((v, _)) => answer(&v),
-                    Err(e) => (422, json!({ "error": e })),
-                },
-            );
-        }
-        // a POST: the same key, the same answer
-        let hash = crate::inbound::hash(body);
-        let key = match &ep.key {
-            Some(k) => {
-                let mut interp = typerule_runtime::Interp::new(model);
-                let mut ctx = typerule_runtime::Ctx::default();
-                ctx.bind(&ep.binding, q.clone());
-                match interp.eval(k, &mut ctx) {
-                    Ok(typerule_runtime::V::Text(t)) => t.to_string(),
-                    Ok(v) => v.to_string(),
-                    Err(_) => hash.clone(),
-                }
-            }
-            None => hash.clone(),
-        };
-        if let Ok(Some(r)) = typerule_store::deliveries::answered(&mut self.conn, &name, &key) {
-            return Some((200, serde_json::from_str(&r).unwrap_or(J::Null)));
-        }
-        let (n, c, t, k, h, b) = (
-            name.clone(),
-            connection.to_string(),
-            stamp.clone(),
-            key.clone(),
-            hash.clone(),
-            text.clone(),
-        );
-        let id = match self.side(move |cn| {
-            typerule_store::deliveries::receive(
-                cn,
-                &n,
-                &c,
-                &k,
-                &h,
-                &b,
-                &t,
-                None,
-                &Default::default(),
-            )
-        }) {
-            Ok(typerule_store::deliveries::Received::New(id)) => id,
-            Ok(_) => {
-                return Some((
-                    409,
-                    json!({ "error": "this request is being handled: send it again in a moment" }),
-                ))
-            }
-            Err(e) => {
-                return Some((
-                    503,
-                    json!({ "error": format!("the request could not be kept: {e}") }),
-                ))
-            }
-        };
-        let r = typerule_store::ops::run_endpoint(
-            &self.url,
-            model,
-            &checked.report,
-            at,
-            self.sequencer.as_ref(),
-            ep,
-            q,
-            Some(format!("inbound:{name}#{id} handled")),
-        );
-        let (status, body, result): (u16, J, Result<u64, String>) = match r {
-            Ok((v, tx)) => {
-                let (s, b) = answer(&v);
-                (s, b, Ok(tx.unwrap_or(0)))
-            }
-            Err(e) => (422, json!({ "error": e.clone() }), Err(e)),
-        };
-        let (n, t, resp) = (name.clone(), stamp.clone(), body.to_string());
-        let ok = status == 200;
-        let _ = self.side(move |cn| {
-            typerule_store::deliveries::handled(
-                cn,
-                id,
-                &n,
-                &t,
-                result.as_ref().map(|t| *t).map_err(|e| e.as_str()),
-            )?;
-            if ok {
-                typerule_store::deliveries::respond(cn, id, &resp)?;
-            }
-            Ok(())
-        });
-        Some((status, body))
-    }
-
     /// The pulls due now: each `inbound … pull` whose time came (or that never pulled), its
     /// url with the cursor, and when the next one is due after them.
     fn pulls(&mut self) -> (Vec<crate::deliver::Pull>, Option<chrono::NaiveDateTime>) {
@@ -2795,6 +2429,7 @@ impl Engine {
                     self.sequencer.as_ref(),
                     i,
                     doc,
+                    m.marks.headers.as_deref(),
                     format!("inbound:{}#{} handled", i.name, m.id),
                     Some(self.schema.clone()),
                     units.as_ref().map(|(u, c)| (u, *c)),
@@ -3648,32 +3283,15 @@ impl Engine {
                 Job::Files { reply } => {
                     let _ = reply.send(self.files());
                 }
-                Job::Receive {
-                    connection,
-                    path,
-                    headers,
-                    body,
-                    reply,
-                } => {
-                    let _ = reply.send(self.receive(&connection, &path, &headers, &body));
+                Job::InNeeds { request, reply } => {
+                    let _ = reply.send(self.incoming_needs(&request));
                 }
-                Job::Endpoint {
-                    connection,
-                    method,
-                    path,
-                    query,
-                    headers,
-                    body,
+                Job::In {
+                    request,
+                    fetched,
                     reply,
                 } => {
-                    let _ = reply.send(self.endpoint(
-                        &connection,
-                        &method,
-                        &path,
-                        &query,
-                        &headers,
-                        &body,
-                    ));
+                    let _ = reply.send(self.incoming(&request, fetched));
                 }
                 Job::Pulls { reply } => {
                     let _ = reply.send(self.pulls());

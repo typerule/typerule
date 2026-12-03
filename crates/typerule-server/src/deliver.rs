@@ -1857,7 +1857,7 @@ async fn read_up_to(mut resp: reqwest::Response, max: usize) -> String {
     String::from_utf8_lossy(&buf).to_string()
 }
 
-fn host_of(url: &str) -> String {
+pub(crate) fn host_of(url: &str) -> String {
     reqwest::Url::parse(url)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_string()))

@@ -454,6 +454,9 @@ pub struct Interp<'m> {
     pub read_only: Option<&'static str>,
     /// seeds run again: records found by a unique field are updated, not created again
     pub seed_upsert: bool,
+    /// the headers of the request an `inbound` or an `endpoint` handles, by lower-case name:
+    /// what `header("Name")` reads (none elsewhere)
+    pub headers: Option<Rc<Vec<(String, String)>>>,
     /// the records being shown by their `shown as`: one that shows itself, or two that show
     /// each other, fall back to their number, code or name
     showing: Vec<Id>,
@@ -662,6 +665,7 @@ impl<'m> Interp<'m> {
             building_request: false,
             read_only: None,
             seed_upsert: false,
+            headers: None,
             showing: Vec::new(),
             shown_variant: None,
             sent: None,
@@ -4200,6 +4204,25 @@ impl<'m> Interp<'m> {
         Ok(last)
     }
 
+    /// The headers `header("Name")` reads, from the JSON object of names and values kept with a
+    /// message (none: not a JSON object).
+    pub fn set_headers(&mut self, kept: Option<&str>) {
+        self.headers = kept
+            .and_then(|k| match serde_json::from_str::<serde_json::Value>(k) {
+                Ok(serde_json::Value::Object(o)) => Some(o),
+                _ => None,
+            })
+            .map(|o| {
+                Rc::new(
+                    o.into_iter()
+                        .filter_map(|(k, v)| {
+                            Some((k.to_ascii_lowercase(), v.as_str()?.to_string()))
+                        })
+                        .collect(),
+                )
+            });
+    }
+
     fn call_name(&mut self, n: &str, args: &[Arg], ctx: &mut Ctx) -> R<V> {
         if let Some(f) = ctx.local(n).cloned() {
             let (pos, _) = self.eval_args(args, ctx)?;
@@ -4208,6 +4231,20 @@ impl<'m> Interp<'m> {
         // sha256, vat_valid, random_code, add_business_days…: stdlib.rs
         if let Some(v) = self.std_fn(n, args, ctx)? {
             return Ok(v);
+        }
+        // a header of the request an inbound or an endpoint handles
+        if n == "header" && !self.m.fns.iter().any(|f| f.name == n) && ctx.local(n).is_none() {
+            let (pos, _) = self.eval_args(args, ctx)?;
+            let Some(V::Text(name)) = pos.first() else {
+                return fail("header(\"Name\") takes the name of a header");
+            };
+            let name = name.to_ascii_lowercase();
+            let found = self
+                .headers
+                .as_ref()
+                .and_then(|h| h.iter().find(|(k, _)| *k == name))
+                .map(|(_, v)| V::Text(v.as_str().into()));
+            return Ok(found.unwrap_or(V::None)); // fallback: a header not sent is none, as its type says
         }
         // signatures of documents, by a signer of typerule.toml
         if matches!(n, "sign" | "p7m" | "xades" | "pgp_sign" | "pgp_encrypt")

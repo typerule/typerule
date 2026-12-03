@@ -150,6 +150,9 @@ struct Tenant {
     busy: Arc<std::sync::atomic::AtomicUsize>,
     /// going to stop: no new delivery or pull starts, those on their way finish
     draining: std::sync::atomic::AtomicBool,
+    /// the keys fetched to check the senders of `/in/…` (a JWKS, a certificate), by address,
+    /// with when: kept a day (`fetch_key`)
+    keys: Mutex<HashMap<String, (String, Instant)>>,
 }
 
 /// A delivery or a pull on its way, counted in `Tenant::busy` until it is dropped (after its
@@ -2877,6 +2880,7 @@ fn start(
         stop: tokio::sync::watch::channel(false).0,
         busy: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         draining: std::sync::atomic::AtomicBool::new(false),
+        keys: Mutex::new(HashMap::new()),
         sweep_every: (cfg.sweep_every > 0).then(|| Duration::from_secs(cfg.sweep_every)),
         reads_clock,
         last_sweep: Mutex::new(Instant::now()),
@@ -3117,14 +3121,16 @@ async fn inbox(t: Arc<Tenant>, egress: Option<Arc<Egress>>) {
     }
 }
 
-/// `POST /in/<connection>[/<path>]`: a message for an `inbound`, checked and kept by the engine
-/// (`Engine::receive`), then handled by the tenant's inbox. No session: the sender proves who
-/// it is by the signature of its connection.
+/// `/in/<connection>[/<path>]`: a message for an `inbound` or a request to an `endpoint`
+/// (engine/incoming.rs), then handled by the tenant's inbox. No session: the sender proves who
+/// it is the way its connection says; a key that proves it and is elsewhere (the sender's
+/// keys, a certificate) is fetched here first.
 async fn inbound_api(
+    State(app): State<Shared>,
     Ten(t): Ten,
     method: Method,
     Path(params): Path<HashMap<String, String>>,
-    Query(query): Query<HashMap<String, String>>,
+    uri: axum::http::Uri,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
@@ -3133,65 +3139,117 @@ async fn inbound_api(
         .get("rest")
         .map(|r| format!("/{r}"))
         .unwrap_or_default();
+    let origin = mcp::origin(&app, &headers);
     let headers: Vec<(String, String)> = headers
         .iter()
         .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string())))
         .collect();
-    let body = body.to_vec();
-    // an endpoint answers at once; else (a POST) a message for an inbound
-    let (c, p, h, b) = (
-        connection.clone(),
-        path.clone(),
-        headers.clone(),
-        body.clone(),
-    );
-    let m = method.to_string();
-    match t
-        .ask(|reply| Job::Endpoint {
-            connection: c,
-            method: m,
-            path: p,
-            query,
-            headers: h,
-            body: b,
-            reply,
-        })
-        .await
-    {
-        Some(Some((status, answer))) => {
-            return (
-                StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-                Json(answer),
-            )
-                .into_response()
-        }
-        Some(None) if method != Method::POST => {
-            return fail(404, "no endpoint answers there");
-        }
-        Some(None) => {}
+    let request = engine::incoming::Incoming {
+        connection,
+        method: method.to_string(),
+        path,
+        raw_query: uri.query().unwrap_or("").to_string(),
+        origin,
+        headers,
+        body: body.to_vec(),
+    };
+    let r = request.clone();
+    let fetched = match t.ask(|reply| Job::InNeeds { request: r, reply }).await {
         None => return fail(503, "the engine is not available"),
-    }
-    let Some((status, answer)) = t
-        .ask(|reply| Job::Receive {
-            connection,
-            path,
-            headers,
-            body,
+        Some(Err(e)) => return fail(401, &e),
+        Some(Ok(None)) => None,
+        Some(Ok(Some(f))) => match fetch_key(&app, &t, &f).await {
+            Ok(text) => Some(text),
+            Err(e) => {
+                crate::ops!("warning", "inbound", "{}: {e}", f.url());
+                return fail(
+                    503,
+                    &format!("the key that checks the sender could not be fetched: {e}"),
+                );
+            }
+        },
+    };
+    let Some(answer) = t
+        .ask(|reply| Job::In {
+            request,
+            fetched,
             reply,
         })
         .await
     else {
         return fail(503, "the engine is not available");
     };
-    if status == 202 {
+    if answer.status == 202
+        || (answer.status == 200 && matches!(answer.body, inbound::Body::Text { .. }))
+    {
         t.usage.received(1);
         t.inbox.notify_one();
     }
-    (
-        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        Json(answer),
-    )
-        .into_response()
+    let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut resp = match answer.body {
+        inbound::Body::Json(j) => (status, Json(j)).into_response(),
+        inbound::Body::Text { content_type, text } => {
+            let mut r = (status, text).into_response();
+            if let Ok(v) = HeaderValue::from_str(&content_type) {
+                r.headers_mut().insert(header::CONTENT_TYPE, v);
+            }
+            r
+        }
+    };
+    for (k, v) in answer.headers {
+        if let (Ok(k), Ok(v)) = (
+            axum::http::HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::from_str(&v),
+        ) {
+            resp.headers_mut().insert(k, v);
+        }
+    }
+    resp
+}
+
+/// A key that checks the senders of a tenant (`inbound::Fetch`), from its cache when there: a
+/// day at most, and fetched again for a key of a JWKS it does not hold (not more than once a
+/// minute, whatever the senders claim).
+async fn fetch_key(app: &App, t: &Tenant, f: &inbound::Fetch) -> Result<String, String> {
+    const KEPT: Duration = Duration::from_secs(24 * 3600);
+    const AGAIN: Duration = Duration::from_secs(60);
+    let url = f.url().to_string();
+    let cached = t.keys.lock().expect("the keys' lock").get(&url).cloned();
+    if let Some((text, at)) = cached {
+        let holds = match f {
+            inbound::Fetch::Public { kid: Some(k), .. } => inbound::jwks_has(&text, k),
+            _ => true,
+        };
+        if at.elapsed() < KEPT && (holds || at.elapsed() < AGAIN) {
+            return Ok(text);
+        }
+    }
+    let pull = match f {
+        inbound::Fetch::Api(p) => (**p).clone(),
+        inbound::Fetch::Public { url, .. } => {
+            if !url.starts_with("https://") {
+                return Err(format!("{url} is not https"));
+            }
+            deliver::Pull {
+                inbound: String::new(),
+                job: None,
+                url: url.clone(),
+                headers: vec![("User-Agent".into(), "TypeRule".into())],
+                creds: Default::default(),
+                timeout: Duration::from_secs(10),
+            }
+        }
+    };
+    let (status, text, _) =
+        deliver::fetch(&app.egress.client, &pull, app.egress.public_only).await?;
+    if !(200..300).contains(&status) {
+        return Err(format!("{} answered {status}", deliver::host_of(&url)));
+    }
+    t.keys
+        .lock()
+        .expect("the keys' lock")
+        .insert(url, (text.clone(), Instant::now()));
+    Ok(text)
 }
 
 /// The state of a connection of a tenant, as its deliveries go (in memory: a restart starts

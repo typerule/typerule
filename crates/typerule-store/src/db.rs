@@ -50,7 +50,7 @@ const SYSTEM_DDL: &[&str] = &[
     "CREATE TABLE \"_typerule_outbox\" (\"id\" BIGINT PRIMARY KEY, \"tx\" BIGINT NOT NULL, \"event\" TEXT NOT NULL, \"fields\" TEXT NOT NULL, \"created_at\" TEXT NOT NULL, \"delivered\" BOOLEAN NOT NULL, \"delivered_at\" TEXT, \"attempts\" BIGINT NOT NULL DEFAULT 0, \"next_at\" TEXT, \"error\" TEXT, \"failed_at\" TEXT, \"state\" TEXT NOT NULL DEFAULT 'pending', \"lease_until\" TEXT, \"lane\" TEXT, \"latest\" TEXT)",
     // the messages received by an `inbound` (crate::deliveries): raw, with their hash, before
     // they are handled
-    "CREATE TABLE \"_typerule_inbox\" (\"id\" BIGINT PRIMARY KEY, \"inbound\" TEXT NOT NULL, \"connection\" TEXT NOT NULL, \"key\" TEXT NOT NULL, \"hash\" TEXT NOT NULL, \"body\" TEXT NOT NULL, \"received_at\" TEXT NOT NULL, \"state\" TEXT NOT NULL, \"attempts\" BIGINT NOT NULL DEFAULT 0, \"error\" TEXT, \"done_at\" TEXT, \"tx\" BIGINT, \"response\" TEXT, \"next_at\" TEXT, \"lane\" TEXT, \"latest\" TEXT, \"version\" TEXT, \"origin\" TEXT, \"encoding\" TEXT, \"settled_at\" TEXT, \"report\" TEXT)",
+    "CREATE TABLE \"_typerule_inbox\" (\"id\" BIGINT PRIMARY KEY, \"inbound\" TEXT NOT NULL, \"connection\" TEXT NOT NULL, \"key\" TEXT NOT NULL, \"hash\" TEXT NOT NULL, \"body\" TEXT NOT NULL, \"received_at\" TEXT NOT NULL, \"state\" TEXT NOT NULL, \"attempts\" BIGINT NOT NULL DEFAULT 0, \"error\" TEXT, \"done_at\" TEXT, \"tx\" BIGINT, \"response\" TEXT, \"next_at\" TEXT, \"lane\" TEXT, \"latest\" TEXT, \"version\" TEXT, \"origin\" TEXT, \"encoding\" TEXT, \"settled_at\" TEXT, \"report\" TEXT, \"headers\" TEXT)",
     // where each `inbound … pull` is: its cursor, when it pulled and when it pulls next
     "CREATE TABLE \"_typerule_agents\" (\"name\" TEXT PRIMARY KEY, \"code_hash\" TEXT, \"code_expires\" TEXT, \"key_hash\" TEXT, \"created_at\" TEXT NOT NULL, \"created_by\" TEXT, \"registered_at\" TEXT, \"revoked_at\" TEXT, \"version\" TEXT, \"seen_at\" TEXT)",
     // (`ok_at`: the last pull that worked, shown with the error of the last one when it failed)
@@ -705,6 +705,19 @@ impl Database {
                     "ALTER TABLE \"_typerule_inbox\" ADD COLUMN \"{c}\" TEXT"
                 ))?;
             }
+        }
+        // the headers a message came with (crate::deliveries)
+        if self.conn.table_exists("_typerule_inbox")?
+            && self
+                .conn
+                .query(
+                    "SELECT t.\"headers\" FROM \"_typerule_inbox\" t WHERE 1 = 0",
+                    &[],
+                )
+                .is_err()
+        {
+            self.conn
+                .batch("ALTER TABLE \"_typerule_inbox\" ADD COLUMN \"headers\" TEXT")?;
         }
         // the lease of an event taken by an integration (`GET /v1/outbox`)
         if self.conn.table_exists("_typerule_outbox")?
