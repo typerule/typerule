@@ -155,6 +155,119 @@ impl Send {
     }
 }
 
+/// What a plan would send, as a capture shows it (typerule_store::captures): its kind and the
+/// request, the email, the file, the row or the label. The values of credentials are hidden
+/// (headers that carry them, the login of a mailbox); a body larger than [`CAPTURE_MAX`] is cut.
+pub fn captured(plan: &Plan) -> (&'static str, J) {
+    use base64::Engine as _;
+    let secret = |name: &str| {
+        let n = name.to_ascii_lowercase();
+        [
+            "authorization",
+            "cookie",
+            "x-api-key",
+            "api-key",
+            "signature",
+            "token",
+            "secret",
+            "password",
+        ]
+        .iter()
+        .any(|w| n.contains(w))
+    };
+    let headers = |hs: &[(String, String)]| -> J {
+        J::Array(
+            hs.iter()
+                .map(|(k, v)| {
+                    json!([
+                        k,
+                        if secret(k) {
+                            "•••".to_string()
+                        } else {
+                            v.clone()
+                        }
+                    ])
+                })
+                .collect(),
+        )
+    };
+    let text = |b: &str| -> J {
+        if b.len() > CAPTURE_MAX {
+            json!({ "text": &b[..b.floor_char_boundary(CAPTURE_MAX)], "cut": b.len() })
+        } else {
+            json!({ "text": b })
+        }
+    };
+    let bytes = |b: &[u8], ty: &str| -> J {
+        if b.len() > CAPTURE_MAX {
+            json!({ "type": ty, "size": b.len(), "cut": true })
+        } else {
+            json!({ "type": ty, "size": b.len(), "base64": base64::engine::general_purpose::STANDARD.encode(b) })
+        }
+    };
+    match &plan.send {
+        Send::Http {
+            method,
+            url,
+            headers: hs,
+            body,
+            ..
+        } => (
+            "http",
+            json!({ "method": method, "url": url, "headers": headers(hs), "body": text(body) }),
+        ),
+        Send::Smtp {
+            from,
+            to,
+            subject,
+            body,
+            html,
+            attachments,
+            ..
+        } => (
+            "email",
+            json!({
+                "from": from, "to": to, "subject": subject, "body": text(body),
+                "html": html.as_deref().map(text),
+                "attachments": attachments.iter().map(|(n, t, b)| { let mut a = bytes(b, t); a["name"] = json!(n); a }).collect::<Vec<_>>(),
+            }),
+        ),
+        Send::Broken(why) => ("broken", json!({ "why": why })),
+        Send::Job { job, agent, .. } => {
+            let via = agent.as_deref();
+            match job {
+                crate::transport::Job::Put { put, .. } => match put {
+                    crate::transport::Put::File { path, body } => (
+                        "file",
+                        json!({ "path": path, "file": bytes(body, "application/octet-stream"), "agent": via }),
+                    ),
+                    crate::transport::Put::Http {
+                        method,
+                        path,
+                        headers: hs,
+                        body,
+                    } => (
+                        "http",
+                        json!({ "method": method, "url": path, "headers": headers(hs), "body": text(body), "agent": via }),
+                    ),
+                    crate::transport::Put::Row { table, row, key } => (
+                        "row",
+                        json!({ "table": table, "row": row, "key": key, "agent": via }),
+                    ),
+                    crate::transport::Put::Print { body, content_type } => (
+                        "print",
+                        json!({ "label": bytes(body, content_type), "agent": via }),
+                    ),
+                },
+                crate::transport::Job::Fetch { .. } => ("fetch", json!({ "agent": via })),
+            }
+        }
+    }
+}
+
+/// The most of a body a capture keeps.
+pub const CAPTURE_MAX: usize = 512 << 10;
+
 /// A value of the outbox (the encoding of the history, which marks each kind of value) as plain
 /// JSON for a receiver: decimals, percentages, dates and instants as text (exact, an instant
 /// in UTC with a `Z`), an amount as `{"amount", "currency"}`, a quantity as

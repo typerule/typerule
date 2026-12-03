@@ -40,7 +40,7 @@ there stays in your browser), your favourites, your views and the views shared w
 
 Starred (★ favourite) views are also listed in the sidebar under their entity: the arrow next
 to the entity shows or hides them (remembered per person, in their browser), a click opens the
-entity with that view (`#/Order?v=12`), and dragging one above or below another reorders them
+entity with that view (`/Order?v=12`), and dragging one above or below another reorders them
 (the other views keep their places in the **View** menu). Starring or unstarring a view, here
 or in another tab, updates the sidebar at once.
 
@@ -108,7 +108,7 @@ record: ↑ and ↓ go through the records as through a mailbox. The pane is one
 of records: a line of the order, a line of that line, the customer it points to are levels
 above it, with breadcrumbs to go back (Esc: one level; `›` steps into a document, `↗` jumps to
 a record it refers to; ✕ on a level closes it and the levels above, their changes kept in the
-draft). The address follows the stack: `#/Order/502/lines/17/picks/3`. Its left edge is
+draft). The address follows the stack: `/Order/502/lines/17/picks/3`. Its left edge is
 dragged to make it wider (double-click: back to its first width); wide enough, the last levels
 stand side by side as columns (up to three), one breadcrumb over them; one level alone grows
 to a readable width and stays centred. The line or reference a level was opened from stays

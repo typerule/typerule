@@ -1065,6 +1065,36 @@ pub fn inbox_retry(conn: &mut Conn, ids: &[u64], now: &str, by: &str) -> Result<
     Ok(n)
 }
 
+/// Messages handled already, handled again by the code of now (a preview, a fork, a draft,
+/// `typerule dev`: trying a change of the code on messages that came). Returns how many.
+pub fn inbox_again(conn: &mut Conn, ids: &[u64], now: &str, by: &str) -> Result<usize, String> {
+    let mut n = 0;
+    for id in ids {
+        let done = conn.exec(
+            "UPDATE \"_typerule_inbox\" SET \"state\" = 'received', \"next_at\" = NULL WHERE \"id\" = ?bigint AND \"state\" IN ('done', 'rejected', 'skipped', 'superseded')",
+            &[Sql::Int(*id as i64)],
+        )?;
+        if done > 0 {
+            let name = inbox_name(conn, *id)?;
+            log_dir(
+                conn,
+                "in",
+                *id,
+                &name,
+                now,
+                "again",
+                "received",
+                None,
+                None,
+                Some(by),
+                None,
+            )?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 /// Messages not to be handled, with a reason (`typerule inbox skip`). Returns how many.
 pub fn inbox_skip(
     conn: &mut Conn,

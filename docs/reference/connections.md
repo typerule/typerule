@@ -1671,7 +1671,7 @@ typerule cloud env pull > .env                        # the values themselves: a
 | Encrypted | each value is encrypted in the platform's database; `list` never shows one, `pull` (owners only) writes them out for local development |
 | Applied | at the app's next start: a running app restarts within seconds |
 | Production | a deploy fails while a variable without a default has no value: `✗ a variable is not set: SHOP_TOKEN (declared in typerule.toml, [vars], without a default)` |
-| Previews and forks | they copy production's data but never its values, and they deliver no event: their events stay in the outbox, so a copy of production never sends with production's connections |
+| Previews, forks and drafts | they copy production's data but never its values (picked ones can be copied from the console), and send no event: their events are captured, not sent ([Trying integrations](#trying-integrations)), so a copy of production never sends with production's connections |
 | Egress | connections reach public addresses only: what is in another network goes through an [agent](#on-premise-agents) |
 | Who | people change and read values; a project's token (CI) cannot |
 
@@ -1725,6 +1725,34 @@ machine starts. Several agents for one project (one per site), each with its nam
 | TypeRule Cloud | an app asleep is not woken by its agent asking for jobs: it wakes when a pull or a delivery falls due, and the agent gets the job at its next request (within 20 s) |
 | Upgrade | `typerule agent upgrade` (the latest release of `typerule`) |
 | ODBC | the drivers of ODBC (DB2 for i, the AS/400) are installed where the agent runs, not in the cloud |
+
+## Trying integrations
+
+Where nothing must reach the other systems — a preview, a fork or a draft of TypeRule Cloud,
+and `typerule dev` — an admin tries the integrations with the data of the app, in Studio's page
+**Integrations** (and with the same calls over HTTP and to AI agents):
+
+| What | How |
+|---|---|
+| A message, as if it came | the body as the other system sends it, for an inbound: kept and handled in a transaction of its own, as a message that came (a webhook, a pulled row, an email) |
+| Replay | a message of the inbox (done or not) run by the code of now on the data as it is: what it would create, change and emit, or why it would be rejected; nothing written. Also in production |
+| Handle again | a message done, rejected or skipped, handled again by the code of now, for real |
+| What would have gone out | each event is run up to its request and kept instead of sent: the HTTP request (method, address, headers with the credentials hidden, body), the email (as it reads, with its attachments), the file, the row of the other database, the label for the printer. A variable not set where it runs shows as `‹NAME not set›` |
+| What the other side answers | the outbound's **stub**: delivered with no reply (by default), delivered with the reply you write (read by its `reply`), or failed with an error; the `on … delivered` and `on … failed` reactions run as they would |
+| Save as test | a message and what its handling emitted become a test of the project: the body in `tests/inbox/<inbound>-<id>.json`, and a test that receives it and expects those events (who may edit the code) |
+
+Each connection's events go one of three ways, chosen on the same page:
+
+| Mode | Its events |
+|---|---|
+| capture | run up to the request, kept, given the stub's outcome: the default where events are not sent |
+| hold | left in the outbox, nothing tried (as before captures) |
+| send | sent for real, with the environment's variables: point them at the other system's test environment, where it has one |
+
+In production every connection sends and messages are only handled as they come; replaying
+a message is the only one of these allowed there. `typerule dev` with its variables sends, as
+before; a connection set to capture there captures. The choices are the app's data (kept in its
+database), copied with it to a fork and changed there.
 
 ## In tests
 

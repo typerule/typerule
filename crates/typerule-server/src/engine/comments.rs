@@ -352,7 +352,7 @@ impl Engine {
                 "by": by_name,
                 "record": format!("{} {display}", humanize(ent)),
                 "excerpt": excerpt,
-                "path": format!("#/{ent}/{id}"),
+                "path": format!("/{ent}/{id}"),
             }));
         }
         J::Array(out)

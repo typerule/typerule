@@ -87,7 +87,7 @@ typerule dev
 
   TypeRule dev · hello
   ➜ App          http://127.0.0.1:8080
-  ➜ Code editor  http://127.0.0.1:8080/#/~code
+  ➜ Code editor  http://127.0.0.1:8080/~code
   watching /Users/you/hello: save a file (here or in the browser) and the app updates
 ```
 
@@ -136,7 +136,7 @@ to the change; `typerule dev` runs it as soon as it is saved. And when you'd rat
 `typerule dev --reset` recreates the SQLite database from the `demo` fixture.
 
 You can edit in your own editor (see [Code editors](./code-editors)) or in
-the **code editor** of the app (<http://127.0.0.1:8080/#/~code>): it saves to the same files,
+the **code editor** of the app (<http://127.0.0.1:8080/~code>): it saves to the same files,
 follows changes made on disk, and commits to git when you are happy with a version.
 
 ## 4. Test it

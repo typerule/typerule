@@ -11,8 +11,10 @@ use super::*;
 use std::path::{Component, Path};
 use std::process::Command;
 
-const EDITABLE: &[&str] = &["tr", "trp", "csv", "md"];
-const READABLE: &[&str] = &["tr", "trp", "csv", "md", "toml", "lock", "expected"];
+const EDITABLE: &[&str] = &["tr", "trp", "csv", "md", "json", "xml", "txt"];
+const READABLE: &[&str] = &[
+    "tr", "trp", "csv", "md", "json", "xml", "txt", "toml", "lock", "expected",
+];
 const MAX_FILE: usize = 1 << 20;
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {

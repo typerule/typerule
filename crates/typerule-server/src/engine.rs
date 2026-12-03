@@ -31,6 +31,8 @@ mod ide;
 mod interfaces;
 mod local;
 mod merge;
+mod sandbox;
+pub use sandbox::Modes;
 mod params;
 mod schema;
 mod sheets;
@@ -733,6 +735,20 @@ pub enum Job {
         reply: oneshot::Sender<Result<(), String>>,
     },
     /// what came of the delivery of event `id`, written through the sequencer
+    /// where the events of each connection go, and the outbounds' stubs (engine/sandbox.rs)
+    DeliveryModes {
+        reply: oneshot::Sender<Modes>,
+    },
+    /// what a delivery would have sent, kept instead of sent
+    Capture {
+        event_id: u64,
+        event: String,
+        connection: String,
+        kind: String,
+        request: J,
+        outcome: J,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     Delivered {
         id: u64,
         event: String,
@@ -865,6 +881,8 @@ pub struct Engine {
     dev_generation: u64,
     /// `typerule dev`: watching the files, the files last looked at, what is wrong with them
     watch: bool,
+    /// the values to send events with are here (production, `typerule dev` with its values)
+    delivers: bool,
     seen: Vec<(PathBuf, String)>,
     problems: Option<J>,
     /// checked workbooks and the values of formulas of apps (engine/sheets.rs)
@@ -1088,6 +1106,7 @@ impl Engine {
             ide_types: None,
             dev_generation: 0,
             watch: cfg.watch,
+            delivers: cfg.outside.deliver,
             seen,
             problems: None,
             sheets: Default::default(),
@@ -1254,6 +1273,23 @@ impl Engine {
         }
         let events: Vec<String> = model.outbounds.iter().map(|o| o.event.clone()).collect();
         let at = now();
+        // a connection that captures renders its requests whole: a variable not set here shows
+        // as such (engine/sandbox.rs)
+        let modes = self.delivery_modes();
+        let mut shown = self.env.clone();
+        for v in &model.manifest.vars {
+            shown
+                .entry(v.name.clone())
+                .or_insert_with(|| format!("‹{} not set›", v.name));
+        }
+        let real = self.env.clone();
+        let env_for = |connection: &str| {
+            if modes.of(connection) == "capture" {
+                &shown
+            } else {
+                &real
+            }
+        };
         // only what its sequencer has confirmed (without one, every commit on this connection is)
         let durable = match &self.sequencer {
             Some(s) => s.durable()?,
@@ -1439,7 +1475,7 @@ impl Engine {
             });
             let mut plan = crate::deliver::plan(
                 &model.manifest,
-                &self.env,
+                env_for(&o.connection),
                 d,
                 &o.connection,
                 o.path.as_deref(),
@@ -1527,7 +1563,7 @@ impl Engine {
                 );
                 let mut plan = crate::deliver::plan(
                     &model.manifest,
-                    &self.env,
+                    env_for(&o.connection),
                     first,
                     &o.connection,
                     o.path.as_deref(),
@@ -1806,6 +1842,24 @@ impl Engine {
         let Ok(text) = std::str::from_utf8(body) else {
             return refuse(self, 400, "the message is not text (UTF-8)".into());
         };
+        let i = i.clone();
+        self.keep_message(&i, connection, text, &at)
+    }
+
+    /// A message of `i` kept in the inbox (its sender checked, or typed by an admin where that
+    /// is allowed: engine/sandbox.rs), handled by the inbox's next round.
+    pub(super) fn keep_message(
+        &mut self,
+        i: &typerule_ir::Inbound,
+        connection: &str,
+        text: &str,
+        at: &str,
+    ) -> (u16, J) {
+        let checked = self.checked.clone();
+        let Some(model) = checked.model.as_ref() else {
+            return (503, json!({ "error": "the app is not ready" }));
+        };
+        let body = text.as_bytes();
         let hash = crate::inbound::hash(body);
         // read as its record; the key from it (else the hash)
         let parsed = typerule_runtime::formats::read_message(model, &i.ty, text.as_bytes());
@@ -1830,7 +1884,7 @@ impl Engine {
         let (name, conn, at2, body_s) = (
             i.name.clone(),
             connection.to_string(),
-            at.clone(),
+            at.to_string(),
             text.to_string(),
         );
         let not_read = error.clone().map(|e| (key.clone(), e));
@@ -1850,7 +1904,7 @@ impl Engine {
         use typerule_store::deliveries::Received;
         // not its record: rejected as it came (`on OrderIn rejected as r:`)
         if let (Ok(Received::New(id)), Some((key, e))) = (&r, &not_read) {
-            self.rejected(&i.name, *id, text, key, &at, 0, e, now());
+            self.rejected(&i.name, *id, text, key, at, 0, e, now());
         }
         match r {
             Ok(Received::New(id)) => (202, json!({ "id": id })),
@@ -3066,6 +3120,9 @@ impl Engine {
             .unwrap_or(100)
             .clamp(1, 1000);
         let e500 = |e: String| (500, e);
+        if let Some(r) = self.sandbox_api(who, &parts, query, body) {
+            return r;
+        }
         match parts.as_slice() {
             [] => {
                 let events = self.outbox_rows().map_err(e500)?;
@@ -3508,6 +3565,21 @@ impl Engine {
                 }
                 Job::Deliveries { limit, reply } => {
                     let _ = reply.send(self.deliveries(limit));
+                }
+                Job::DeliveryModes { reply } => {
+                    let _ = reply.send(self.delivery_modes());
+                }
+                Job::Capture {
+                    event_id,
+                    event,
+                    connection,
+                    kind,
+                    request,
+                    outcome,
+                    reply,
+                } => {
+                    let _ = reply
+                        .send(self.capture(event_id, event, connection, kind, request, outcome));
                 }
                 Job::Attach { limit, reply } => {
                     let _ = reply.send(self.attach(limit));

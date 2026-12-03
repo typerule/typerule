@@ -10,7 +10,7 @@ like a view, an app never gives data: whoever opens it sees what **they** may se
 ## The canvas
 
 **Apps** in the sidebar lists your apps and those shared with you; **New app** makes one
-(`#/app/<id>`). An app has pages (tabs). In **Edit** mode:
+(`/app/<id>`). An app has pages (tabs). In **Edit** mode:
 
 - the palette adds a component: **Spreadsheet**, **Text** (Markdown), **Filters**, **KPI**,
   **Chart**, **View**, **Button**, **Form** (see [Components](#components));
@@ -226,7 +226,7 @@ A **Filters** component defines filters on fields of an entity, through referenc
 | text | a text contained in a field | `@name` | `Text` (`""`: not set) |
 
 The values are the app's, shared by its pages: in the URL
-(`#/app/12?f.region=3,5&f.period=2026-01-01..2026-03-31`, a link opens the app filtered),
+(`/app/12?f.region=3,5&f.period=2026-01-01..2026-03-31`, a link opens the app filtered),
 else your own default (*Save as my default*, kept per user), else the author's default.
 
 Filters reach components two ways.

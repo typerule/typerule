@@ -8,8 +8,9 @@
 //!   and allows the agent, for reading or also for changes; `POST` gives the agent its code;
 //! - `POST /oauth/token`: the code (with its PKCE verifier) or a refresh token, for tokens;
 //! - `POST /mcp`: the tools — the model, queries, records, history, search, diagrams, a
-//!   transaction tried without saving it, a transaction, why the data is what it is — and the
-//!   language's reference as resources.
+//!   transaction tried without saving it, a transaction, why the data is what it is, what came
+//!   in and went out (and, where nothing is sent, a message as if it came, what the other side
+//!   answers) — and the language's reference as resources.
 //!
 //! An agent acts as the user who allowed it, with that user's permissions; what it writes says
 //! so in its cause (`agent Claude, as user 7: API request …`).
@@ -505,6 +506,12 @@ fn tools(g: Grants) -> J {
         json!({ "name": "explain_transaction", "title": "Why the data is what it is",
             "description": "A committed transaction: who asked what, and every field it wrote under the cause that wrote it; with `replay`, run again as it was, step by step (nothing saved). Or `why_not` with entity and id: why a reaction or an automatic transition of a record has not run.",
             "inputSchema": { "type": "object", "properties": { "tx": { "type": "integer" }, "replay": { "type": "boolean" }, "why_not": { "type": "object", "properties": { "entity": { "type": "string" }, "id": { "type": "integer" } } } } }, "annotations": ro }),
+        json!({ "name": "integration_messages", "title": "What came in and went out",
+            "description": "box `inbox`: the messages received by the inbounds (webhooks, pulls, emails, files), with their state and the transaction that handled them; `outbox`: the events emitted and how their delivery went; `captures`: what would have gone out where events are not sent (a fork, a draft, `typerule dev` set to capture): the HTTP request, the email, the file, the row, the label. With `id`, one of them with its body and its log. Without `box`, the overview: each inbound, outbound and connection, and how each connection's events go (live, capture, hold). Admins only.",
+            "inputSchema": { "type": "object", "properties": { "box": { "type": "string", "enum": ["inbox", "outbox", "captures"] }, "id": { "type": "integer" }, "state": { "type": "string" }, "name": { "type": "string", "description": "an inbound (inbox) or an event (outbox, captures)" }, "limit": { "type": "integer" } } }, "annotations": ro }),
+        json!({ "name": "replay_message", "title": "A message handled by the code of now, without saving",
+            "description": "Runs the code deployed now on a message of the inbox (done or not), on the data as it is: what it would create, change and emit, or why it would be rejected. Nothing is written: to check a change of the code on real messages.",
+            "inputSchema": { "type": "object", "required": ["id"], "properties": { "id": { "type": "integer" } } }, "annotations": ro }),
     ];
     let ops = json!({ "type": "array", "description": "operations, as POST /v1/tx: {\"op\": \"create\", \"entity\": \"Order\", \"values\": {…}, \"ref\": \"o\"}, {\"op\": \"update\", \"entity\": \"Order\", \"id\": 12, \"values\": {…}}, {\"op\": \"action\", \"entity\": \"Order\", \"id\": 12, \"action\": \"confirm\", \"args\": {…}}, {\"op\": \"delete\", …}",
         "items": { "type": "object" } });
@@ -519,6 +526,16 @@ fn tools(g: Grants) -> J {
             "description": "Saves the operations as one transaction, as the user who connected you, with their permissions: all of it, or nothing if a rule refuses it. `base`: the transaction your reads were at (the `base` of a query or a record), required to change existing records — if others changed them since, it is refused with what they changed. Sent twice with the same `idempotency_key`, it is applied once.",
             "inputSchema": { "type": "object", "required": ["ops"], "properties": { "ops": ops, "base": { "type": "integer" }, "idempotency_key": { "type": "string" } } },
             "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false } }));
+        let w = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
+        t.push(json!({ "name": "receive_message", "title": "A message, as if it came",
+            "description": "Keeps a message for an inbound (the body as the other system sends it: a webhook's JSON, a CSV) and handles it as if it had come, in a transaction of its own. Not in production: in a fork, a draft or `typerule dev`. Then `integration_messages` shows what it did and what would go out.",
+            "inputSchema": { "type": "object", "required": ["inbound", "body"], "properties": { "inbound": { "type": "string" }, "body": { "type": "string" } } }, "annotations": w }));
+        t.push(json!({ "name": "handle_again", "title": "A message handled again, for real",
+            "description": "A message of the inbox (done, rejected or skipped) handled again by the code of now, writing what it does. Not in production.",
+            "inputSchema": { "type": "object", "required": ["id"], "properties": { "id": { "type": "integer" } } }, "annotations": w }));
+        t.push(json!({ "name": "set_stub", "title": "What the other side answers",
+            "description": "Where events are captured, the outcome their outbound gets: `delivered` with a `reply` (the text the other side would answer, read by the outbound's `reply`) or `failed` with an `error`; no outcome: delivered with no reply. The reactions to the outcome run. Not in production.",
+            "inputSchema": { "type": "object", "required": ["event"], "properties": { "event": { "type": "string" }, "outcome": { "type": "string", "enum": ["delivered", "failed"] }, "reply": { "type": "string" }, "error": { "type": "string" } } }, "annotations": w }));
     }
     json!(t)
 }
@@ -607,6 +624,45 @@ async fn call_tool(
             engine(t, who, Req::Explain { body }).await
         }
         "preview_transaction" => engine(t, who, Req::Preview { body: json!({ "ops": a["ops"] }) }).await,
+        "integration_messages" => {
+            let b = s("box");
+            let mut path = "/v1/integrations".to_string();
+            if !b.is_empty() {
+                path.push('/');
+                path.push_str(&b);
+            }
+            if let Some(id) = a["id"].as_u64() {
+                path.push_str(&format!("/{id}"));
+            }
+            let mut query = HashMap::new();
+            for (k, q) in [("state", "state"), ("limit", "limit")] {
+                if let Some(v) = a.get(k).filter(|v| !v.is_null()) {
+                    query.insert(q.to_string(), v.to_string().trim_matches('"').to_string());
+                }
+            }
+            if let Some(n) = a["name"].as_str() {
+                query.insert(if b == "inbox" { "inbound" } else { "event" }.to_string(), n.to_string());
+            }
+            engine(t, who, Req::Outbox { method: "GET".into(), path, query, body: J::Null }).await
+        }
+        "replay_message" => {
+            let path = format!("/v1/integrations/inbox/{}/replay", a["id"].as_u64().unwrap_or(0));
+            engine(t, who, Req::Outbox { method: "POST".into(), path, query: HashMap::new(), body: json!({}) }).await
+        }
+        "receive_message" if g.write => {
+            let r = engine(t, who, Req::Outbox { method: "POST".into(), path: "/v1/integrations/inbox/receive".into(), query: HashMap::new(), body: json!({ "inbound": a["inbound"], "body": a["body"] }) }).await;
+            t.0.inbox.notify_one();
+            r
+        }
+        "handle_again" if g.write => {
+            let path = format!("/v1/integrations/inbox/{}/again", a["id"].as_u64().unwrap_or(0));
+            let r = engine(t, who, Req::Outbox { method: "POST".into(), path, query: HashMap::new(), body: json!({}) }).await;
+            t.0.inbox.notify_one();
+            r
+        }
+        "set_stub" if g.write => {
+            engine(t, who, Req::Outbox { method: "POST".into(), path: "/v1/integrations/stubs".into(), query: HashMap::new(), body: json!({ "event": a["event"], "outcome": a["outcome"], "reply": a["reply"], "error": a["error"] }) }).await
+        }
         "transact" if g.write => {
             let key = a["idempotency_key"].as_str().map_or_else(|| format!("mcp-{}", typerule_store::auth::random_hex(12)), |k| format!("mcp-{k}"));
             let mut body = json!({ "ops": a["ops"] });

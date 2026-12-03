@@ -13,6 +13,7 @@ pub mod agents;
 pub mod archive;
 pub mod auth;
 pub mod bulk;
+pub mod captures;
 pub mod codec;
 pub mod cold;
 pub mod comments;

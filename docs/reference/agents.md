@@ -67,6 +67,8 @@ deny edit Product.price where p => current.agent != none
 | `preview_transaction` | what a transaction would do, step by step, **without saving it** |
 | `transact` | a transaction, with `base` and an idempotency key as `/v1/tx` |
 | `explain_transaction` | who asked what in a transaction and who wrote each field; why a rule of a record has not run |
+| `integration_messages`, `replay_message` | what came in, went out and would have gone out (captured), each with its log; a message run by the code of now, nothing written (admins) |
+| `receive_message`, `handle_again`, `set_stub` | a message as if it came, a message handled again, what the other side answers a captured event: where nothing is sent ([Trying integrations](/reference/connections#trying-integrations); with permission to change the data) |
 | `list_files`, `read_file`, `write_file`, `delete_file`, `check_code`, `run_tests`, `deploy_code` | the code, for an agent allowed it; in a [draft](/reference/drafts), `deploy_code` applies to the draft, and publishing is a person's |
 
 The reference of the language is a resource of the server (`typerule://docs/expressions`, …), so

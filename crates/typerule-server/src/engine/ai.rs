@@ -18,7 +18,7 @@ fn rank(level: &str) -> usize {
     LEVELS.iter().position(|l| *l == level).unwrap_or(0) // fallback: an unknown level is off
 }
 
-fn meta_get(c: &mut typerule_store::Conn, key: &str) -> Result<Option<String>, String> {
+pub(super) fn meta_get(c: &mut typerule_store::Conn, key: &str) -> Result<Option<String>, String> {
     Ok(c.query(
         "SELECT CAST(\"value\" AS TEXT) FROM \"_typerule_meta\" WHERE \"key\" = ?text",
         &[typerule_store::conn::Sql::Text(key.into())],
@@ -83,7 +83,11 @@ pub(crate) fn scopes_of(level: &str) -> &'static [&'static str] {
     }
 }
 
-fn set_meta(c: &mut typerule_store::Conn, key: &str, value: String) -> Result<(), String> {
+pub(super) fn set_meta(
+    c: &mut typerule_store::Conn,
+    key: &str,
+    value: String,
+) -> Result<(), String> {
     c.exec(
         "INSERT INTO \"_typerule_meta\" (\"key\", \"value\") VALUES (?text, ?text) ON CONFLICT (\"key\") DO UPDATE SET \"value\" = excluded.\"value\"",
         &[

@@ -2036,6 +2036,10 @@ async fn outbox_api(
             Err(e) => return fail(400, &format!("the body is not JSON: {e}")),
         }
     };
+    // a message typed or handled again waits in the inbox: its round now (engine/sandbox.rs)
+    let wakes = method == Method::POST
+        && uri.path().starts_with("/v1/integrations/inbox/")
+        && (uri.path().ends_with("/receive") || uri.path().ends_with("/again"));
     let req = Req::Outbox {
         method: method.to_string(),
         path: uri.path().to_string(),
@@ -2043,11 +2047,16 @@ async fn outbox_api(
         body,
     };
     match ask_call(&t, who, req).await {
-        Ok(Some(Reply { status, body, .. })) => (
-            StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            Json(body),
-        )
-            .into_response(),
+        Ok(Some(Reply { status, body, .. })) => {
+            if wakes && status < 300 {
+                t.inbox.notify_one();
+            }
+            (
+                StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                Json(body),
+            )
+                .into_response()
+        }
         Ok(None) => fail(503, "the engine is not available"),
         Err(r) => r,
     }
@@ -2996,9 +3005,8 @@ fn start(
             }
         });
     }
-    if cfg.outside.deliver {
-        tokio::spawn(deliveries(t.clone(), egress.clone()));
-    }
+    // everywhere: where events are not sent, they are captured or held (engine/sandbox.rs)
+    tokio::spawn(deliveries(t.clone(), egress.clone()));
     // the pulls go out only where events do (production): a copy never fetches with its
     // connections
     tokio::spawn(inbox(t.clone(), cfg.outside.deliver.then_some(egress)));
@@ -3250,6 +3258,10 @@ async fn deliveries(t: Arc<Tenant>, egress: Arc<Egress>) {
     let mut seen = None;
     let mut lanes: HashMap<String, Lane> = HashMap::new();
     loop {
+        let modes = t
+            .ask(|reply| Job::DeliveryModes { reply })
+            .await
+            .unwrap_or_default(); // fallback: the engine stopping: nothing is due anyway
         let (plans, next, serves) = match t
             .ask(|reply| Job::Deliveries {
                 limit: BATCH,
@@ -3281,6 +3293,54 @@ async fn deliveries(t: Arc<Tenant>, egress: Arc<Egress>) {
             let mut held = std::collections::VecDeque::new();
             while set.len() < AT_ONCE && !t.draining.load(std::sync::atomic::Ordering::SeqCst) {
                 let Some(p) = queue.pop_front() else { break };
+                match modes.of(&p.connection) {
+                    // left in the outbox, looked at again in an hour
+                    "hold" => {
+                        let (id, at) = (
+                            p.id,
+                            chrono::Utc::now().naive_utc() + chrono::Duration::hours(1),
+                        );
+                        let _ = t.ask(|reply| Job::Defer { id, at, reply }).await; // fallback: not deferred: looked at again at the next round
+                        continue;
+                    }
+                    // what it would send, kept; the stub's outcome
+                    "capture" => {
+                        sent = true;
+                        let (t2, way) = (t.clone(), OnItsWay::new(&t));
+                        let (outcome, answer) = modes.outcome(&p.event);
+                        set.spawn(async move {
+                            let (kind, request) = deliver::captured(&p);
+                            let shown = match &outcome {
+                                typerule_store::deliveries::Outcome::Failed { error } => {
+                                    json!({ "outcome": "failed", "error": error })
+                                }
+                                _ => json!({ "outcome": "delivered", "reply": answer }),
+                            };
+                            let (id, event, connection) =
+                                (p.id, p.event.clone(), p.connection.clone());
+                            let _ = t2 // fallback: a capture not kept: the event's outcome is still written
+                                .ask(|reply| Job::Capture {
+                                    event_id: id,
+                                    event,
+                                    connection,
+                                    kind: kind.to_string(),
+                                    request,
+                                    outcome: shown,
+                                    reply,
+                                })
+                                .await;
+                            let attempt = typerule_store::deliveries::Attempt {
+                                connection: p.connection.clone(),
+                                status: None,
+                                duration_ms: 0,
+                                excerpt: Some("captured, not sent".into()),
+                            };
+                            (p, outcome, attempt, answer, way)
+                        });
+                        continue;
+                    }
+                    _ => {}
+                }
                 let now = Instant::now();
                 let lane = lanes.entry(p.connection.clone()).or_default();
                 if let Some(until) = lane.paused(now) {

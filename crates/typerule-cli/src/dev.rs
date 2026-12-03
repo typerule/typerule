@@ -347,7 +347,7 @@ pub fn dev(args: &[String]) -> ExitCode {
     eprintln!();
     eprintln!("  \x1b[1mTypeRule dev\x1b[0m · {name}");
     eprintln!("  ➜ App          \x1b[36mhttp://127.0.0.1:{port}\x1b[0m");
-    eprintln!("  ➜ Code editor  \x1b[36mhttp://127.0.0.1:{port}/#/~code\x1b[0m");
+    eprintln!("  ➜ Code editor  \x1b[36mhttp://127.0.0.1:{port}/~code\x1b[0m");
     eprintln!("  ➜ AI agents    \x1b[36mhttp://localhost:{port}/mcp\x1b[0m  (claude mcp add --transport http typerule http://localhost:{port}/mcp)");
     eprintln!(
         "  \x1b[2mwatching {}: save a file (here or in the browser) and the app updates\x1b[0m\n",

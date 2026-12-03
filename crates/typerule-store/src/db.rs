@@ -192,7 +192,9 @@ pub const SYSTEM_INDEXES: &[(&str, &str, &[&str])] = &[
 /// asked, its seed, its code), in the commit's hash as `["r", summary]`.
 /// 21: `_typerule_oauth_clients`, `_typerule_oauth_codes`: the project as the OAuth server of
 /// the AI agents that connect to it (crate::oauth_server).
-const SYSTEM_VERSION: &str = "21";
+/// 22: `_typerule_captures`, what would have gone out where events are captured instead of
+/// sent (crate::captures).
+const SYSTEM_VERSION: &str = "22";
 
 /// The system tables as created on a dialect (SQLite: a `BIGINT PRIMARY KEY` is the table's
 /// rowid, `INTEGER PRIMARY KEY`: one B-tree instead of two).
@@ -200,6 +202,7 @@ fn system_ddl(d: Dialect) -> Vec<String> {
     SYSTEM_DDL
         .iter()
         .chain(crate::cold::DDL)
+        .chain(crate::captures::DDL)
         .chain(crate::comments::DDL)
         .map(|s| {
             if d == Dialect::Sqlite {
