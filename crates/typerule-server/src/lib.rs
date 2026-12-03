@@ -23,7 +23,7 @@ pub mod oauth;
 pub mod ops_log;
 pub mod transport;
 pub use engine::{
-    app_params, bind_for, open_requests, unhex, AppRequest, Config, Engines, Limits, Local,
+    app_params, bind_for, open_requests, unhex, AppRequest, Config, Drafts, Engines, Limits, Local,
     Outside, ENGINE_STACK,
 };
 use engine::{Engine, Job, Reply, Req};
@@ -1867,6 +1867,78 @@ async fn dev_commit(
     }
 }
 
+/// `/v1/dev/draft`: in production, whether the user may work on the code in a draft (GET), and
+/// their draft, made if they have none, with the link that signs them in there (POST). The
+/// draft is made off the engines: it copies production's data, which an engine serves.
+async fn dev_draft(
+    State(app): State<Shared>,
+    Ten(t): Ten,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let who = match authenticate(&app, &t, &method, &headers).await {
+        Ok(w) => w,
+        Err(r) => return r,
+    };
+    let Some(drafts) = t.config.draft.clone().filter(|d| d.base().is_none()) else {
+        return json_response(200, json!({ "can": false }));
+    };
+    let r = match t
+        .ask(|reply| Job::Call {
+            who,
+            req: Req::DraftWho,
+            reply,
+        })
+        .await
+    {
+        Some(r) if r.status == 200 => r.body,
+        Some(Reply { status, body, .. }) => return json_response(status, body),
+        None => return fail(503, "the engine is not available"),
+    };
+    let can = r["admin"].as_bool() == Some(true);
+    if method == Method::GET {
+        return json_response(200, json!({ "can": can }));
+    }
+    if !can {
+        return fail(
+            403,
+            "only who may edit `User.roles` works on the code in a draft",
+        );
+    }
+    let login = r["login"].as_str().unwrap_or("").to_string();
+    match tokio::task::spawn_blocking(move || drafts.open(&login)).await {
+        Ok(Ok(v)) => json_response(200, v),
+        Ok(Err(e)) => fail(502, &format!("the draft: {e}")),
+        Err(e) => fail(500, &e.to_string()),
+    }
+}
+
+/// `POST /v1/dev/publish`: a draft of the cloud to production (engine/draft.rs).
+async fn dev_publish(
+    State(app): State<Shared>,
+    Ten(t): Ten,
+    method: Method,
+    headers: HeaderMap,
+    Json(body): Json<J>,
+) -> Response {
+    let who = match authenticate(&app, &t, &method, &headers).await {
+        Ok(w) => w,
+        Err(r) => return r,
+    };
+    let message = body["message"].as_str().unwrap_or("").to_string();
+    match t
+        .ask(|reply| Job::Call {
+            who,
+            req: Req::DevPublish { message },
+            reply,
+        })
+        .await
+    {
+        Some(Reply { status, body, .. }) => json_response(status, body),
+        None => fail(503, "the engine is not available"),
+    }
+}
+
 /// Saved views, teams and the directory of whom to share with (engine/views.rs). Every
 /// change is announced to open clients (`views` events), who read their list again.
 /// `/v1/outbox`: the events no `outbound` delivers, taken and settled by an integration
@@ -3471,6 +3543,8 @@ impl Host {
             .route("/v1/dev/status", get(dev_status))
             .route("/v1/dev/diff", get(dev_diff))
             .route("/v1/dev/commit", post(dev_commit))
+            .route("/v1/dev/publish", post(dev_publish))
+            .route("/v1/dev/draft", get(dev_draft).post(dev_draft))
             .route("/v1/dev/ide", post(dev_ide))
             .route("/v1/explain", post(explain))
             .route("/v1/dev/rename", post(dev_rename))

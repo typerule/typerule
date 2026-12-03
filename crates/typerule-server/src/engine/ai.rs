@@ -292,12 +292,14 @@ impl Engine {
                             }
                             // no ceiling for this role
                             None | Some("") => {}
-                            Some(other) => return Err((
-                                400,
-                                format!(
+                            Some(other) => {
+                                return Err((
+                                    400,
+                                    format!(
                                     "`{role}`: {other} is not a level (off, read, write or code)"
                                 ),
-                            )),
+                                ))
+                            }
                         }
                     }
                 }

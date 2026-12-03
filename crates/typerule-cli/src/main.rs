@@ -1415,6 +1415,7 @@ fn serve(args: &[String]) -> ExitCode {
             })
             .unwrap_or_default(),
         watch: false,
+        draft: None,
         limits: serve_limits(args),
         engines: typerule_server::Engines {
             readers: num("--readers", 2) as usize,

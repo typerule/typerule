@@ -874,6 +874,7 @@ get ``403 editing the code is not allowed for this user (see `typerule serve --e
 | `GET /v1/dev/diff` · `GET /v1/dev/status` | the diff against `HEAD`; the branch, the history, the commit running |
 | `POST /v1/dev/ide {op, path, offset, buffers}` | editor features at a position (UTF-16 offset): `definition`, `hover`, `complete`, `inspect` (the distribution of a field's values on the live data; inside a `check` or a formula, the expression evaluated on every record) |
 | `POST /v1/dev/commit {message}` | a release, see below |
+| `POST /v1/dev/publish {message}` · `GET`/`POST /v1/dev/draft` | in the cloud, a draft to production; a draft opened from production ([Drafts](/reference/drafts)) |
 
 A commit is a release, step by step, stopping at the first failure:
 
@@ -888,3 +889,7 @@ A commit is a release, step by step, stopping at the first failure:
    existing tables are built right after, without blocking. If this fails, the git commit is
    reverted. See [What a deploy changes](/reference/migrations-and-changes#what-a-deploy-changes-in-the-database);
 6. the server reloads the model; open clients receive a `deploy` event and reload theirs.
+
+In a [draft](/reference/drafts) of the cloud there is no git: the changes and the diff are
+against production's files, step 4 is `save` (the version kept by the cloud, after `apply`), and
+the version is the hash of the files.

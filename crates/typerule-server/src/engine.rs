@@ -25,6 +25,7 @@ mod comments;
 mod complete;
 mod consent;
 mod dev;
+mod draft;
 mod explain;
 mod ide;
 mod interfaces;
@@ -37,6 +38,7 @@ mod views;
 mod xlsx;
 
 pub use apps::{app_params, bind_for, open_requests, unhex, AppRequest};
+pub use draft::Drafts;
 pub use local::Local;
 
 #[derive(Clone)]
@@ -64,6 +66,9 @@ pub struct Config {
     pub engines: Engines,
     /// the values of typerule.toml's variables here, and whether events go out
     pub outside: Outside,
+    /// a draft of the cloud: the code is edited without git, against production's files
+    /// (engine/draft.rs)
+    pub draft: Option<std::sync::Arc<dyn Drafts>>,
 }
 
 /// Text as it goes in a url: letters, digits and `-._~` as they are, the rest `%XX`.
@@ -478,6 +483,12 @@ pub enum Req {
     DevCommit {
         message: String,
     },
+    /// `POST /v1/dev/publish`: a draft to production (engine/draft.rs)
+    DevPublish {
+        message: String,
+    },
+    /// `/v1/dev/draft`: whether the user may open a draft of production, and their login
+    DraftWho,
     DevIde {
         body: J,
     },
@@ -599,7 +610,10 @@ impl Req {
     pub(crate) fn is_long(&self) -> bool {
         matches!(
             self,
-            Req::DevTest { .. } | Req::DevCommit { .. } | Req::DevSchema { .. }
+            Req::DevTest { .. }
+                | Req::DevCommit { .. }
+                | Req::DevPublish { .. }
+                | Req::DevSchema { .. }
         )
     }
 }
@@ -834,6 +848,7 @@ pub struct Engine {
     /// source file → module name (`sales`, `core/base`; `std` for the standard library)
     modules: HashMap<typerule_sema::FileId, String>,
     editors: Vec<String>,
+    draft: Option<std::sync::Arc<dyn Drafts>>,
     /// the analysed working copy for editor features, and what it was computed from
     ide_cache: Option<(String, Rc<ide::IdeState>)>,
     /// the last analysis with a model: types while the code is being typed
@@ -1060,6 +1075,7 @@ impl Engine {
             dev_login: cfg.dev_login,
             modules,
             editors: cfg.editors.clone(),
+            draft: cfg.draft.clone(),
             ide_cache: None,
             ide_types: None,
             dev_generation: 0,
@@ -3686,6 +3702,8 @@ impl Engine {
             Req::DevStatus => self.dev_status(&who),
             Req::DevDiff => self.dev_diff(&who),
             Req::DevCommit { message } => self.dev_commit(&who, &message),
+            Req::DevPublish { message } => self.dev_publish(&who, &message),
+            Req::DraftWho => self.draft_who(&who),
             Req::DevIde { body } => self.dev_ide(&who, &body),
             Req::Explain { body } => self.explain(&who, &body),
             Req::AiAgents { body } => self.ai_agents_api(&who, &body),
@@ -4108,15 +4126,22 @@ impl Engine {
     }
 
     /// A session as `login` for the host's support (`staff`): an hour, never renewed, its name
-    /// `support:<staff>`; the writes made with it say `support:<staff>, as user <id>`.
+    /// `support:<staff>`; the writes made with it say `support:<staff>, as user <id>`. With
+    /// `staff` = `draft:<who>`, the session of a user sent from production to their draft
+    /// (engine/draft.rs): a working day, named so.
     fn support_session(&mut self, login: &str, staff: &str) -> Reply {
         let checked = self.checked.clone();
         let model = checked.model.as_ref().unwrap();
         let Some((user, login, _)) = self.user_by(model, login) else {
             return error(404, "no such user");
         };
-        let name = format!("support:{staff}");
-        let until = now() + chrono::Duration::hours(1);
+        let (name, until) = match staff.strip_prefix("draft:") {
+            Some(_) => (staff.to_string(), now() + chrono::Duration::hours(8)),
+            None => (
+                format!("support:{staff}"),
+                now() + chrono::Duration::hours(1),
+            ),
+        };
         match self.side(move |c| auth::create(c, "session", user, &name, false, now(), Some(until)))
         {
             Ok((secret, _)) => Reply {
@@ -4132,7 +4157,10 @@ impl Engine {
     /// valid (any other secret is refused here: this is not a way to sign in).
     fn adopt(&mut self, secret: &str) -> Reply {
         match auth::authenticate(&mut self.conn, secret, now()) {
-            Ok(Some(p)) if p.kind == "session" && p.name.starts_with("support:") => {
+            Ok(Some(p))
+                if p.kind == "session"
+                    && (p.name.starts_with("support:") || p.name.starts_with("draft:")) =>
+            {
                 let checked = self.checked.clone();
                 let model = checked.model.as_ref().unwrap();
                 let login = self.login_of(model, p.user_id);

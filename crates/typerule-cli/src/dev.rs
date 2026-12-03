@@ -406,6 +406,7 @@ pub fn dev(args: &[String]) -> ExitCode {
         web: flag(args, "--web").map(PathBuf::from),
         sweep_every: 0,
         editors: vec!["*".into()],
+        draft: None,
         watch: true,
         limits: typerule_server::Limits::default(),
         engines: typerule_server::Engines::one(),

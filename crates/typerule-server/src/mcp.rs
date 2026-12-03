@@ -58,13 +58,13 @@ const DOCS: &[(&str, &str)] = &[
 pub(crate) fn origin(app: &crate::App, headers: &HeaderMap) -> String {
     let host = headers
         .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.to_str().ok()) // fallback: a Host that is not text: as none
         .unwrap_or("localhost");
     let local =
         host.starts_with("localhost") || host.starts_with("127.0.0.1") || host.starts_with("[::1]");
     let scheme = headers
         .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.to_str().ok()) // fallback: not text: as none
         .filter(|p| *p == "https" || *p == "http")
         .unwrap_or(if app.secure_cookies || !local {
             "https"
@@ -324,7 +324,7 @@ pub(crate) async fn authorize(
     };
     let me = ask_call(&t.0, who.clone(), Req::Me)
         .await
-        .ok()
+        .ok() // fallback: the user unknown: the page without their name
         .flatten()
         .map(|r| r.body)
         .unwrap_or(J::Null); // fallback: the page says "you" without a name
@@ -397,7 +397,7 @@ pub(crate) async fn allow(
     // the form of this page, sent from this site
     let same_site = headers
         .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.to_str().ok()) // fallback: an Origin that is not text: as none, then refused below
         .is_none_or(|o| {
             o.trim_start_matches("https://")
                 .trim_start_matches("http://")

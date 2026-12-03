@@ -124,6 +124,11 @@ pub(super) fn safe_path_pub(root: &Path, rel: &str) -> Result<PathBuf, (u16, Str
     safe_path(root, rel, EDITABLE)
 }
 
+/// The project's files the editor lists, relative to `root`.
+pub(super) fn collect_files(root: &Path, out: &mut Vec<String>) {
+    collect(root, root, out)
+}
+
 fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -174,6 +179,9 @@ impl Engine {
 
     /// `path → status` of changed files (git porcelain codes: M, A, D, ??).
     fn changes(&self) -> HashMap<String, String> {
+        if let Some((_, base)) = self.draft_of() {
+            return super::draft::changes(&self.root, &base);
+        }
         let mut out = HashMap::new();
         let Ok(prefix) = git(&self.root, &["rev-parse", "--show-prefix"]) else {
             return out;
@@ -221,7 +229,7 @@ impl Engine {
         dirs.sort();
         Ok(reply(
             200,
-            json!({ "files": list, "dirs": dirs, "deleted": deleted, "repository": self.is_repo() }),
+            json!({ "files": list, "dirs": dirs, "deleted": deleted, "repository": self.is_repo(), "draft": self.draft_of().is_some() }),
         ))
     }
 
@@ -453,6 +461,14 @@ impl Engine {
             .map_err(|e| (500, e))?;
         let deployed = db.meta("code_commit").map_err(|e| (500, e))?;
         let changes = self.changes();
+        if let Some((d, _)) = self.draft_of() {
+            // a draft: its versions, kept by the node, and where it publishes to
+            let info = d.info();
+            return Ok(reply(
+                200,
+                json!({ "repository": false, "branch": null, "commits": info["versions"].as_array().cloned().unwrap_or_default(), "deployed": deployed, "changes": changes, "draft": info }), // fallback: a node that keeps no versions: none
+            ));
+        }
         Ok(reply(
             200,
             json!({ "repository": repo, "branch": branch, "commits": commits, "deployed": deployed, "changes": changes }),
@@ -461,6 +477,10 @@ impl Engine {
 
     pub(super) fn dev_diff(&mut self, who: &Principal) -> Result<Reply, Fail> {
         self.editor_login(who)?;
+        if let Some((_, base)) = self.draft_of() {
+            let diff = super::draft::diff(&self.root, &base);
+            return Ok(reply(200, json!({ "diff": diff })));
+        }
         // new files take part in the diff without being staged
         let _ = git(&self.root, &["add", "--intent-to-add", "--", "."]);
         let base = if git(&self.root, &["rev-parse", "--verify", "HEAD"]).is_ok() {
@@ -476,7 +496,9 @@ impl Engine {
     /// Commit the working copy and apply it. Every step is reported.
     pub(super) fn dev_commit(&mut self, who: &Principal, message: &str) -> Result<Reply, Fail> {
         let login = self.editor_login(who)?;
-        if !self.is_repo() {
+        // a draft keeps its versions without git (engine/draft.rs)
+        let draft = self.draft_of().map(|(d, _)| d);
+        if draft.is_none() && !self.is_repo() {
             return Err((
                 409,
                 "the project is not a git repository: run `git init` in it".into(),
@@ -486,7 +508,17 @@ impl Engine {
         if message.is_empty() || message.len() > 2000 {
             return Err((400, "a commit message is required".into()));
         }
-        if self.changes().is_empty() {
+        let version = draft
+            .as_ref()
+            .map(|_| super::draft::version_of(&super::draft::files_of(&self.root)));
+        if let Some(v) = &version {
+            if self.running_version()?.as_deref() == Some(v.as_str()) {
+                return Err((
+                    409,
+                    "nothing to apply: the draft runs these files already".into(),
+                ));
+            }
+        } else if self.changes().is_empty() {
             return Err((409, "nothing to commit".into()));
         }
         let mut steps: Vec<J> = Vec::new();
@@ -558,6 +590,9 @@ impl Engine {
                 steps.push(json!({ "step": "dry run", "ok": true, "detail": d.join(", ") }));
             }
             Err(e) => return fail(steps, "dry run", e, J::Null),
+        }
+        if let (Some(d), Some(version)) = (draft, version) {
+            return self.draft_apply(d, version, project, checked, steps, message, &login);
         }
         // 4. git
         if let Err(e) = git(&self.root, &["add", "-A", "--", "."]) {
@@ -714,7 +749,7 @@ impl Engine {
         json!({ "type": "problems", "problems": p })
     }
 
-    fn reload(&mut self, project: Project, checked: Checked) -> Result<(), String> {
+    pub(super) fn reload(&mut self, project: Project, checked: Checked) -> Result<(), String> {
         let model = checked.model.as_ref().ok_or("no model")?;
         let db = Database::open(&self.url, model, &checked.report)?;
         self.schema = db.schema.clone();

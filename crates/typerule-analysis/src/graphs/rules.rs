@@ -51,7 +51,7 @@ pub(super) fn rules(
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut row = |kind: &str, rule: String, cond: String, read: String, span: Span| {
         // (a rule of the standard library has no place to show)
-        let place = at(span).map_or_else(String::new, |p| p);
+        let place = at(span).unwrap_or_default(); // fallback: a rule without a place: none shown
         rows.push(vec![kind.into(), rule, cond, read, place]);
     };
     for c in &e.checks {

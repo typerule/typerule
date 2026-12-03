@@ -86,7 +86,7 @@ pub fn register(
     )?;
     if n.first()
         .and_then(|r| r[0].as_deref())
-        .and_then(|x| x.parse::<i64>().ok())
+        .and_then(|x| x.parse::<i64>().ok()) // fallback: a count is a number
         .unwrap_or(0)
         >= MAX_CLIENTS
     {
@@ -271,7 +271,7 @@ pub fn refresh(
     };
     let truthy = |s: &Option<String>| matches!(s.as_deref(), Some("1" | "true" | "t"));
     let name = r[1].clone().unwrap_or_default(); // fallback: the column is NOT NULL
-    let expired = r[3].as_deref().map_or(true, |e| {
+    let expired = r[3].as_deref().is_none_or(|e| {
         NaiveDateTime::parse_from_str(e, "%Y-%m-%dT%H:%M:%S").map_or(true, |e| e < now)
     });
     if truthy(&r[4]) || expired || !name.starts_with(&format!("agent:{client_id}:")) {
@@ -364,5 +364,5 @@ pub fn agent_name(principal_name: &str) -> Option<&str> {
 /// `agent:<client>:<scopes>:<name>` → what it was allowed: `read write code`.
 pub fn agent_scope(principal_name: &str) -> Option<String> {
     let rest = principal_name.strip_prefix("agent:")?;
-    rest.splitn(3, ':').nth(1).map(|s| s.replace('+', " "))
+    rest.split(':').nth(1).map(|s| s.replace('+', " "))
 }
