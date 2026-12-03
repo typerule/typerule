@@ -173,6 +173,7 @@ side; the others are variables `<NAME>__<SETTING>`.
 | `hold_on` | statuses of an answer that wait for a person instead of failing: `[428]` ([below](#answers-that-wait-for-a-person)) |
 | `sca`, `sca_key` | `sca = "wise"`: a request refused for Wise's strong authentication is sent again, signed by `sca_key` ([below](#answers-that-wait-for-a-person)) |
 | `allow_urls` | addresses a request may go to besides the connection's url: `["https://hooks.zapier.com/"]` ([below](#addresses-besides-the-connections)) |
+| `queue` | `"sqs"`, `"service-bus"`, `"pubsub"` or `"cometd"`: its pulls consume a queue or a stream of that kind ([below](#queues-and-streams)) |
 
 One authentication at most: `bearer`, `api_key`, `user` and `password`, OAuth2 (any grant), a
 login, OAuth 1.0a, AWS or Azure; two are refused (`one authentication only: bearer, login_url`).
@@ -1687,9 +1688,14 @@ header with `inbound_signature_header`), signed RS256, PS256, ES256, ES384 or Ed
 `inbound_public_key`, or by the sender's keys at `inbound_jwks_url` (an `https://` address
 written here: fetched, kept a day, fetched again for a key it does not hold, at most once a
 minute). Its `exp` must be there and not past, its `nbf` reached; `inbound_jwt_issuer` and
-`inbound_jwt_audience`, when given, are its `iss` and one of its `aud`. Fatture in Cloud (ES256,
-its public key), Microsoft's Bot Framework, Google Pub/Sub's push (OIDC: the keys of
-`https://www.googleapis.com/oauth2/v3/certs`).
+`inbound_jwt_audience`, when given, are its `iss` and one of its `aud`; `inbound_jwt_claims`, other
+claims it must have, each with its text (`{ email = "push@acme.iam.gserviceaccount.com" }`).
+Fatture in Cloud (ES256, its public key), Microsoft's Bot Framework, Google Pub/Sub's push
+(OIDC: [below](#google-pubsub-gmail-merchant-center)).
+
+**A token it asked first.** `inbound_signature = "oauth2"`: the sender asks this app for a
+token, with the client id and secret it was given, then sends it with each message
+([below](#a-token-asked-first-oauth2)).
 
 **The secret as it is.** Some senders send the secret itself:
 
@@ -1736,6 +1742,53 @@ kept; the preset gives its own (`slack`, `meta` with `inbound_verify_token`, `dr
 | `echo:<parameter>` | a request with that query parameter: its value, as text |
 
 What is echoed is sent as `text/plain` with `X-Content-Type-Options: nosniff`.
+
+### A token asked first: `oauth2`
+
+Some senders do not sign what they send: they ask the receiver for a token, as an OAuth2 client
+with the id and secret the receiver gave them (the *client credentials* grant), and send it as
+`Authorization: Bearer <token>` with each message. UPS's Track Alert, Amazon Shipping, and
+EventBridge's API destinations (any AWS event to an address) do so. The app is then the
+token's server:
+
+```toml
+[vars]
+UPS_HOOK_SECRET = { secret = true }
+
+[connections.ups_alerts]
+kind = "http"
+url = "https://onlinetools.ups.com"
+inbound_signature = "oauth2"
+inbound_client_id = "typerule-ups"            # not a secret: the client's name
+inbound_secret = { var = "UPS_HOOK_SECRET" }  # its secret, given to UPS
+```
+
+```typerule
+record TrackAlert from json:
+    number: Text at "trackingNumber"
+    status: Text at "activityStatus.code"
+    date: Text at "gmtActivityDate"
+    time: Text at "gmtActivityTime"
+
+inbound TrackingFromUps via ups_alerts path "/track" as m: TrackAlert:
+    key f"{m.number} {m.date} {m.time} {m.status}"
+    let s = Shipment.where(x => x.tracking == m.number).first() ?? fail "unknown tracking number"
+    s.status = m.status
+```
+
+| The sender is told | Here |
+|---|---|
+| the token url | `https://<app>/in/ups_alerts/oauth/token` |
+| the client id, the client secret | `inbound_client_id`, the value of `inbound_secret` |
+| the grant, how it proves itself | `client_credentials`; basic authentication or the form, both taken |
+| where the messages go | `https://<app>/in/ups_alerts/track` (`/in/<connection>` and the inbound's `path`) |
+
+| Rule | Detail |
+|---|---|
+| The token url | `POST` with `grant_type=client_credentials`, the client's id and secret as basic authentication (as written, or encoded as RFC 6749 asks) or as `client_id` and `client_secret` in the form; answered `{"access_token": …, "token_type": "Bearer", "expires_in": 300}`, `Cache-Control: no-store` |
+| Refused | a wrong id or secret `401 {"error": "invalid_client"}`, another grant `400 {"error": "unsupported_grant_type"}`; in the log, never the secret |
+| The token | holds five minutes, for this connection's client; signed with the secret (HMAC-SHA256), so nothing is kept and a new secret ends the tokens of the old one (`inbound_secret_previous` is accepted meanwhile) |
+| A message | taken with a token issued here and not expired, refused like any unproved sender (`401`) otherwise |
 
 ### What comes in, what is answered
 
@@ -2019,6 +2072,265 @@ what a webhook missed.
 A connection is pulled by as many inbounds as it has things to pull, each its own path, table,
 files or mailbox. Two inbounds that pull the same one of a connection, or take the messages
 sent to the same path, are an error.
+
+### Queues and streams
+
+Some providers call no address: they put their events in a queue or a stream of a cloud
+(Amazon's, Azure's, Google's, Salesforce's own), and the app takes them from there. The
+connection says which kind (`queue`), with the credentials of that cloud; the inbound's `pull`
+names the queue:
+
+| `queue` | What | `pull "…"` names | The connection's credentials |
+|---|---|---|---|
+| `"sqs"` | Amazon SQS (its JSON protocol) | the path of the queue's url, `/<account>/<queue>` | `aws_…`, `aws_service = "sqs"` |
+| `"service-bus"` | Azure Service Bus (REST) | a queue, `/<queue>`, or a topic's subscription, `/<topic>/subscriptions/<name>` | `azure_sas_…` (a policy that may listen), or OAuth2 |
+| `"pubsub"` | Google Cloud Pub/Sub, a subscription pulled | `/projects/<project>/subscriptions/<name>` | OAuth2 `jwt_bearer`: a service account |
+| `"cometd"` | Salesforce's Streaming API (CometD) | a channel: `/event/<Event>__e`, `/data/<Object>ChangeEvent`, `/data/ChangeEvents`; `?replay=-2` after it: the first time, every event the stream keeps | OAuth2, the url `{oauth2.instance_url}/cometd/<version>` |
+
+Each message is kept and handled like one sent in: the same key, duplicates, policy, states,
+log, commands, replays and tests.
+
+| Rule | Detail |
+|---|---|
+| A round | at each `every` (a minute at least): a batch at a time (SQS 10, Service Bus 10 one by one, Pub/Sub 100, a stream the events of each connect) until the queue has no more, up to 100 messages; a round that took 100 lets the next one start at once |
+| Kept, then removed | each batch is kept in the inbox, where the durability rule wants it, and only then deleted (SQS's `DeleteMessageBatch`), completed (Service Bus: taken with peek-lock, its lock deleted) or acknowledged (Pub/Sub's `:acknowledge`). A stream is not acknowledged: the replay id of its last event is the cursor, kept with the events in the same write, and the next round subscribes from it, after a restart too |
+| At least once | a message the queue gives again (its deletion lost, its lock or deadline expired, a stop between keeping and deleting it) is a duplicate of its key, not handled again. Without `key`, the key is the queue's id of the message |
+| Waiting | a receive waits a few seconds for messages when there are none (SQS's `WaitTimeSeconds`, Service Bus's `timeout`, a connect's `advice.timeout`), never longer: no connection stays open between rounds, so an app with nothing to do sleeps, and is woken for its next round like a pull. Choose `every` for how soon an event must be handled |
+| Failures | a round that fails (no answer, a refusal) is in the log of message 0 and made again within five minutes; messages kept but not deleted are said there too, and come again as duplicates. A replay id older than what the stream keeps (three days) is said, and the round goes on from what it keeps |
+| Where | only where the app delivers its events (production on TypeRule Cloud), by the server: not through an agent. A connection with `queue` is only pulled: the messages of a provider that also pushes come through another connection |
+
+**The document of a message.** Every queue's message is read as the same JSON document, with
+a record `from json` that declares what it uses:
+
+```json
+{
+  "id": "6f1c2a9e-…",
+  "body": {"NotificationType": "ORDER_CHANGE", "Payload": {"OrderChangeNotification": {"AmazonOrderId": "402-…"}}},
+  "attributes": {"marketplace": "IT"},
+  "sent_at": "2026-12-03T10:00:00Z"
+}
+```
+
+| Key | Value |
+|---|---|
+| `id` | the queue's id of the message: SQS's `MessageId`, Service Bus's `MessageId`, Pub/Sub's `messageId`, a stream's replay id |
+| `body` | the message: JSON when it is an object or a list, else text (base64 when it is not UTF-8). Pub/Sub's `data` is decoded from base64 first; an SNS notification's `Message` that is JSON is read as JSON too (`body.Message.…`), so a queue fed by SNS reads like one fed directly. A stream's event is its `payload` |
+| `attributes` | texts: SQS's message attributes; Service Bus's `Label`, `CorrelationId`, `SessionId`, `To`, `ReplyTo`, `SequenceNumber` and its custom properties (their names in lower case); Pub/Sub's attributes; a stream's `channel`, `replay_id` and `event_uuid` |
+| `sent_at` | when the queue got it, an instant in UTC (SQS's `SentTimestamp`, Service Bus's `EnqueuedTimeUtc`, Pub/Sub's `publishTime`, an event's `CreatedDate` or its change's `commitTimestamp`) |
+
+Nothing that changes when the queue gives a message again (a receipt, a lock, a count of
+deliveries) is in it: the same message is the same document.
+
+#### Amazon SQS: SP-API notifications, EventBridge
+
+```toml
+[vars]
+AWS_KEY_ID = { secret = true }
+AWS_SECRET = { secret = true }
+
+[connections.amazon_events]
+kind = "http"
+url = "https://sqs.eu-west-1.amazonaws.com"
+queue = "sqs"
+aws_region = "eu-west-1"
+aws_service = "sqs"
+aws_access_key_id = { var = "AWS_KEY_ID" }
+aws_secret_access_key = { var = "AWS_SECRET" }
+```
+
+```typerule
+record SpNotification from json:
+    id: Text
+    kind: Text at "body.NotificationType"
+    order: Text? at "body.Payload.OrderChangeNotification.AmazonOrderId"
+    status: Text? at "body.Payload.OrderChangeNotification.Summary.OrderStatus"
+
+inbound OrdersFromAmazon via amazon_events as m: SpNotification:
+    pull "/123456789012/sp-notifications" every 1 minute
+    if m.kind == "ORDER_CHANGE":
+        let id = m.order ?? fail "an order change without its order"
+        let o = AmazonOrder.where(x => x.amazon_id == id).first() ?? AmazonOrder(amazon_id=id)
+        o.status = m.status ?? o.status
+```
+
+The Selling Partner API sends its notifications to a queue of yours: create the queue, allow
+SP-API's account to send to it (`sqs:SendMessage`, as Amazon's guide says), then
+`createDestination` with the queue's ARN and `createSubscription` for each type of notification.
+An EventBridge rule whose target is a queue puts the event itself in the body (`body.detail.…`).
+The key of `aws_access_key_id` needs `sqs:ReceiveMessage` and `sqs:DeleteMessage` on the queue,
+nothing else.
+
+#### Azure Service Bus: Dynamics 365
+
+```toml
+[vars]
+SERVICE_BUS_KEY = { secret = true }
+
+[connections.dynamics_events]
+kind = "http"
+url = "https://acme.servicebus.windows.net"
+queue = "service-bus"
+azure_sas_key_name = "typerule-listen"
+azure_sas_key = { var = "SERVICE_BUS_KEY" }
+```
+
+```typerule
+record DataverseEvent from json:
+    id: Text
+    message: Text at "body.MessageName"
+    table: Text at "body.PrimaryEntityName"
+    row: Text at "body.PrimaryEntityId"
+
+inbound ChangesFromDynamics via dynamics_events as m: DataverseEvent:
+    pull "/dataverse/subscriptions/typerule" every 1 minute
+    ordered by m.row
+    if m.table == "account":
+        let c = Customer.where(x => x.dynamics_id == m.row).first() ?? Customer(dynamics_id=m.row)
+        c.last_change = m.message
+```
+
+Dynamics 365 sends to Service Bus through a *service endpoint* (registered with the Plug-in
+Registration Tool, a step for each message and table): a queue or a topic, with the message
+format **JSON** (its `RemoteExecutionContext`). The policy of `azure_sas_key_name` needs only
+*Listen*, on the queue or the topic. A message is taken with peek-lock and completed once
+kept; one whose lock expires meanwhile is given again, a duplicate.
+
+#### Google Pub/Sub: Gmail, Merchant Center
+
+```toml
+[vars]
+GOOGLE_SA_KEY = { secret = true }
+
+[connections.google_events]
+kind = "http"
+url = "https://pubsub.googleapis.com/v1"
+queue = "pubsub"
+oauth2_grant = "jwt_bearer"
+oauth2_token_url = "https://oauth2.googleapis.com/token"
+oauth2_assertion_key = { var = "GOOGLE_SA_KEY" }
+oauth2_assertion_issuer = "typerule@acme.iam.gserviceaccount.com"
+scope = "https://www.googleapis.com/auth/pubsub"
+```
+
+```typerule
+record GmailChange from json:
+    id: Text
+    address: Text at "body.emailAddress"
+    history: Int at "body.historyId"
+
+inbound MailboxChanged via google_events as m: GmailChange:
+    pull "/projects/acme/subscriptions/gmail-changes" every 1 minute
+    latest by m.address using m.history
+    let s = MailboxSync.where(x => x.address == m.address).first() ?? MailboxSync(address=m.address)
+    s.history_id = m.history
+```
+
+The service account (its key in `GOOGLE_SA_KEY`, the JSON's `private_key`) needs the role
+*Pub/Sub Subscriber* on the subscription. Gmail publishes to a topic once
+`gmail-api-push@system.gserviceaccount.com` may publish to it and the mailbox is watched
+(`users.watch`); its message says only the mailbox and its new `historyId`: what changed is read
+from Gmail (`history.list` from the last one), by the connection of Gmail. The Content API for
+Shopping publishes Merchant Center's notifications to a topic as well
+(`pubsubnotificationsettings`).
+
+**Pushed instead of pulled.** A push subscription sends each message to an address, with a
+token of Google's (OIDC) when it is given a service account. Point it at an inbound's path,
+turn on *payload unwrapping* (no wrapper, with metadata): the body is the message's data as
+it was published, its id in a header. Check the token's issuer, its audience (the push
+address, or the audience given) and the service account, so that no other project's
+subscription can push to it:
+
+```toml
+[connections.gmail_push]
+kind = "http"
+url = "https://gmail.googleapis.com"
+inbound_signature = "jwt"
+inbound_jwks_url = "https://www.googleapis.com/oauth2/v3/certs"
+inbound_jwt_issuer = "https://accounts.google.com"
+inbound_jwt_audience = "https://acme.typerule.app/in/gmail_push/changes"
+inbound_jwt_claims = { email = "push@acme.iam.gserviceaccount.com", email_verified = "true" }
+```
+
+```typerule
+record GmailPush from json:
+    address: Text at "emailAddress"
+    history: Int at "historyId"
+
+inbound MailboxPushed via gmail_push path "/changes" as m: GmailPush:
+    key header("x-goog-pubsub-message-id") ?? f"{m.address} {m.history}"
+    latest by m.address using m.history
+    let s = MailboxSync.where(x => x.address == m.address).first() ?? MailboxSync(address=m.address)
+    s.history_id = m.history
+```
+
+The Merchant API's own notifications call a `callBackUri` with the message wrapped and its
+data in base64: they are not read yet (nothing decodes base64 in the code); use the Content
+API's Pub/Sub, or a topic.
+
+#### Salesforce: Platform Events and Change Data Capture
+
+```toml
+[vars]
+SF_KEY = { secret = true }
+SF_CONSUMER_KEY = { description = "the consumer key of the connected app" }
+
+[connections.salesforce_events]
+kind = "http"
+url = "{oauth2.instance_url}/cometd/62.0"
+queue = "cometd"
+oauth2_grant = "jwt_bearer"
+oauth2_token_url = "https://login.salesforce.com/services/oauth2/token"
+oauth2_assertion_key = { var = "SF_KEY" }
+oauth2_assertion_issuer = { var = "SF_CONSUMER_KEY" }
+oauth2_assertion_subject = "integration@acme.example"
+oauth2_assertion_audience = "https://login.salesforce.com"
+oauth2_values = ["instance_url"]
+```
+
+```typerule
+record OrderShipped from json:
+    id: Text
+    number: Text at "body.Order_Number__c"
+    carrier: Text? at "body.Carrier__c"
+
+record AccountChange from json:
+    id: Text
+    change: Text at "body.ChangeEventHeader.changeType"
+    ids: [Text] at "body.ChangeEventHeader.recordIds"
+    name: Text? at "body.Name"
+
+inbound ShippedFromSalesforce via salesforce_events as m: OrderShipped:
+    pull "/event/Order_Shipped__e?replay=-2" every 1 minute
+    let o = Order.where(x => x.number == m.number).first() ?? fail "unknown order"
+    o.carrier = m.carrier
+
+inbound AccountsFromSalesforce via salesforce_events as m: AccountChange:
+    pull "/data/AccountChangeEvent" every 1 minute
+    for id in m.ids:
+        let c = Customer.where(x => x.salesforce_id == id).first() ?? Customer(salesforce_id=id)
+        if m.change != "DELETE":
+            c.name = m.name ?? c.name
+```
+
+Each round makes the handshake (`ext.replay`), subscribes to its channel from the replay id
+kept (`-1` the first time: only new events; `-2` with `?replay=-2`: every event the stream
+keeps, three days), connects until a connect brings no events, and disconnects; the cookies the
+server sets are sent back within the round. The key is the event's replay id. A Change Data
+Capture event of several records names them all (`recordIds`). The Pub/Sub API (gRPC) is not
+supported; Outbound Messages (SOAP, pushed) are an `inbound` with `inbound_reply` ([above](#what-comes-in-what-is-answered)).
+
+### How each provider's events arrive
+
+| Provider | Its events | Here |
+|---|---|---|
+| Amazon Selling Partner API (Seller Central) | notifications to an SQS queue of yours (`createDestination`, `createSubscription`), or to EventBridge | `queue = "sqs"` ([above](#amazon-sqs-sp-api-notifications-eventbridge)) |
+| Amazon EventBridge (any AWS source) | a rule targeting an SQS queue; or an API destination that calls an address, with an API key, basic authentication or OAuth2 client credentials it asks of you | `queue = "sqs"`; or an `inbound` with `inbound_signature = "oauth2"`, `"header"` or `"basic"` |
+| Amazon Shipping | calls an address of yours (onboarded by Amazon), authenticated as you choose: an API key, basic, or OAuth2 client credentials it asks of you | `inbound_signature = "oauth2"` ([above](#a-token-asked-first-oauth2)), `"header"` or `"basic"` |
+| Salesforce | Platform Events and Change Data Capture on the Streaming API (CometD, kept three days); Outbound Messages (SOAP) to an address | `queue = "cometd"` ([above](#salesforce-platform-events-and-change-data-capture)); `inbound_reply` for Outbound Messages. Not the Pub/Sub API (gRPC) |
+| Microsoft Dynamics 365 (Dataverse) | a service endpoint to Azure Service Bus (a queue or a topic, JSON); or a webhook with a key in the address | `queue = "service-bus"` ([above](#azure-service-bus-dynamics-365)); `inbound_signature = "query"` |
+| Gmail | `users.watch` publishes to a Cloud Pub/Sub topic: the mailbox and its `historyId` | `queue = "pubsub"`, or a push subscription to an `inbound` with `inbound_signature = "jwt"` ([above](#google-pubsub-gmail-merchant-center)) |
+| Google Merchant Center | the Content API publishes to Cloud Pub/Sub; the Merchant API calls a `callBackUri` with base64 data | `queue = "pubsub"`; the Merchant API's callback not yet |
+| UPS (Track Alert) | calls an address of yours, after asking a token with the client id and secret you gave it | `inbound_signature = "oauth2"` ([above](#a-token-asked-first-oauth2)) |
 
 ## Files: `kind = "sftp"` and `kind = "ftp"`
 

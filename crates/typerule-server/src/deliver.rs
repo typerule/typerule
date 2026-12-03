@@ -36,6 +36,7 @@ use typerule_store::deliveries::{Attempt, Due, Outcome};
 pub mod answer;
 pub(crate) mod auth;
 pub(crate) mod keys;
+pub mod queue;
 pub mod request;
 pub(crate) mod signing;
 mod upload;
@@ -459,6 +460,9 @@ pub struct Pull {
     pub body: Vec<u8>,
     /// which page of the pull this is (`next …`)
     pub pager: Option<crate::engine::PageRun>,
+    /// a queue or a stream to consume (`queue = "sqs"` on the connection): a round of its own,
+    /// not this request
+    pub queue: Option<Box<queue::Round>>,
 }
 
 /// The fetch of a pull of a connection that is not HTTP.

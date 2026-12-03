@@ -34,6 +34,7 @@ mod interfaces;
 mod local;
 mod merge;
 mod pages;
+mod queues;
 mod sandbox;
 pub use answers::FetchAsk;
 pub use pages::PageRun;
@@ -767,6 +768,14 @@ pub enum Job {
         result: crate::deliver::PullResult,
         run: Option<PageRun>,
         reply: oneshot::Sender<(usize, Option<crate::deliver::Pull>)>,
+    },
+    /// a batch a round of a queue took (`deliver::queue`), kept in the inbox, or the round's
+    /// failure; how many new, an error when it is not kept (then not acknowledged)
+    Queued {
+        inbound: String,
+        result: Result<crate::deliver::queue::Batch, String>,
+        again: bool,
+        reply: oneshot::Sender<Result<usize, String>>,
     },
     /// the `fetch` lines of the messages to ask of their senders
     Fetches {
@@ -1866,6 +1875,18 @@ impl Engine {
                 next = Some(next.map_or(d, |n| n.min(d)));
                 continue;
             }
+            // a queue or a stream: a round of its own, at the pull's interval
+            if let Some(q) = model
+                .manifest
+                .connection(&i.connection)
+                .and_then(|c| c.queue())
+            {
+                match self.queue_round(model, i, q, cursor.clone()) {
+                    Ok(p) => out.push(p),
+                    Err(e) => crate::ops!("error", "pull", "pull {}: {e}", i.name),
+                }
+                continue;
+            }
             // files, a table, a mailbox: a job, for the server or for the connection's agent
             if let Some(c) = model
                 .manifest
@@ -1915,6 +1936,7 @@ impl Engine {
                         method: "GET".into(),
                         body: Vec::new(),
                         pager: None,
+                        queue: None,
                     }),
                     Err(e) => crate::ops!("error", "pull", "pull {}: {e}", i.name),
                 }
@@ -3254,6 +3276,14 @@ impl Engine {
                     reply,
                 } => {
                     let _ = reply.send(self.agent_key(&key, &version));
+                }
+                Job::Queued {
+                    inbound,
+                    result,
+                    again,
+                    reply,
+                } => {
+                    let _ = reply.send(self.queued(&inbound, result, again)); // fallback: a round that stopped waiting takes it again, a duplicate
                 }
                 Job::Pulled {
                     inbound,

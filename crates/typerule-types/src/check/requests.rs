@@ -489,3 +489,61 @@ fn named(t: &Ty, names: &[&str]) -> bool {
         _ => false,
     }
 }
+
+/// What `pull "…"` names on a connection with `queue`, as an example.
+pub(super) fn queue_example(q: Option<typerule_sema::manifest::Queue>) -> &'static str {
+    use typerule_sema::manifest::Queue;
+    match q {
+        Some(Queue::Sqs) | None => "/123456789012/orders",
+        Some(Queue::ServiceBus) => "/orders",
+        Some(Queue::PubSub) => "/projects/acme/subscriptions/orders",
+        Some(Queue::Cometd) => "/event/Order__e",
+    }
+}
+
+/// What is wrong with the queue a pull names, for its kind: an SQS queue's path
+/// (`/<account>/<name>`), a Service Bus queue or topic subscription, a Pub/Sub subscription, a
+/// channel of the Streaming API (`?replay=-2`: every event kept, the first time).
+pub(super) fn queue_path_wrong(
+    q: Option<typerule_sema::manifest::Queue>,
+    path: &str,
+) -> Option<String> {
+    use typerule_sema::manifest::Queue;
+    let name = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+    };
+    let parts: Vec<&str> = path.strip_prefix('/').unwrap_or("").split('/').collect();
+    let ok = path.starts_with('/')
+        && !path.contains("..")
+        && match q {
+            Some(Queue::Sqs) | None => {
+                parts.len() == 2 && parts[0].bytes().all(|b| b.is_ascii_digit()) && name(parts[1])
+            }
+            Some(Queue::ServiceBus) => match parts.as_slice() {
+                [q] => name(q),
+                [t, "subscriptions", s] => name(t) && name(s),
+                _ => false,
+            },
+            Some(Queue::PubSub) => {
+                matches!(parts.as_slice(), ["projects", p, "subscriptions", s] if name(p) && name(s))
+            }
+            Some(Queue::Cometd) => {
+                let channel = path.strip_suffix("?replay=-2").unwrap_or(path);
+                let parts: Vec<&str> = channel[1..].split('/').collect();
+                matches!(parts.as_slice(), [kind, n] if ["event", "data", "topic", "u"].contains(kind) && name(n))
+            }
+        };
+    (!ok).then(|| {
+        format!(
+            "`{path}`: {}",
+            match q {
+                Some(Queue::Sqs) | None => "the path of the queue's url, `/<account>/<name>` (`/123456789012/orders`)",
+                Some(Queue::ServiceBus) => "a queue (`/orders`) or a topic's subscription (`/orders/subscriptions/typerule`)",
+                Some(Queue::PubSub) => "a subscription, `/projects/<project>/subscriptions/<name>`",
+                Some(Queue::Cometd) => "a channel, `/event/<Event>__e` or `/data/<Object>ChangeEvent` (`?replay=-2` after it: every event kept, the first time)",
+            }
+        )
+    })
+}

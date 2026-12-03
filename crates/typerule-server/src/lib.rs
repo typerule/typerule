@@ -3060,6 +3060,8 @@ async fn attachments(t: Arc<Tenant>) {
 /// pull, or a minute (a message made pending again by `typerule inbox retry`). A model without
 /// any `inbound` is looked at once a minute.
 async fn inbox(t: Arc<Tenant>, egress: Option<Arc<Egress>>) {
+    // the inbounds whose round of a queue is on its way: one at a time each
+    let rounds: Arc<Mutex<HashSet<String>>> = Arc::default();
     loop {
         let mut next_pull = None;
         // the pulls due (fetched only where events go out), and when the next pull or message
@@ -3068,6 +3070,13 @@ async fn inbox(t: Arc<Tenant>, egress: Option<Arc<Egress>>) {
             next_pull = next;
             if let Some(e) = &egress {
                 for first in pulls {
+                    // a queue: its round goes on beside the inbox, which it wakes when done
+                    if first.queue.is_some() {
+                        if rounds.lock().unwrap().insert(first.inbound.clone()) {
+                            tokio::spawn(queue_round(t.clone(), e.clone(), first, rounds.clone()));
+                        }
+                        continue;
+                    }
                     // a pull and its next pages, one after the other
                     let mut page = Some(first);
                     while let Some(p) = page.take() {
@@ -3146,6 +3155,74 @@ async fn inbox(t: Arc<Tenant>, egress: Option<Arc<Egress>>) {
             _ = stop.changed() => return,
         }
     }
+}
+
+/// A round of an inbound that consumes a queue (`deliver::queue`): batches taken until the
+/// queue has no more or the round took [`deliver::queue::PER_ROUND`], each kept in the inbox
+/// (durable) before it is deleted or acknowledged at the queue. A stop lets the batch on its
+/// way finish; what was taken and not kept comes again from the queue.
+async fn queue_round(
+    t: Arc<Tenant>,
+    e: Arc<Egress>,
+    p: deliver::Pull,
+    rounds: Arc<Mutex<HashSet<String>>>,
+) {
+    let Some(r) = p.queue.as_deref() else { return };
+    let mut session = deliver::queue::Session::default();
+    let mut taken = 0;
+    loop {
+        if t.draining.load(std::sync::atomic::Ordering::SeqCst) {
+            break;
+        }
+        let got = deliver::queue::receive(&e.client, r, e.public_only, &mut session).await;
+        let _way = OnItsWay::new(&t);
+        let (acks, more) = match &got {
+            Ok(b) => (b.acks.clone(), b.more),
+            Err(_) => (Vec::new(), false),
+        };
+        taken += got.as_ref().map_or(0, |b| b.messages.len());
+        let again = more && taken >= deliver::queue::PER_ROUND;
+        let inbound = p.inbound.clone();
+        let kept = t
+            .ask(|reply| Job::Queued {
+                inbound,
+                result: got,
+                again,
+                reply,
+            })
+            .await;
+        match kept {
+            Some(Ok(new)) => {
+                if new > 0 {
+                    t.usage.received(new as u64);
+                    t.inbox.notify_one();
+                }
+            }
+            // not kept: not acknowledged, the queue gives them again
+            _ => break,
+        }
+        let problem = match deliver::queue::ack(&e.client, r, e.public_only, &acks).await {
+            Ok(p) => p,
+            Err(why) => Some(format!("the messages were kept, not deleted from the queue: they come again, as duplicates ({why})")),
+        };
+        if let Some(why) = problem {
+            let inbound = p.inbound.clone();
+            t.ask(|reply| Job::Queued {
+                inbound,
+                result: Err(why),
+                again: false,
+                reply,
+            })
+            .await;
+            break;
+        }
+        if !more || again {
+            break;
+        }
+    }
+    deliver::queue::close(&e.client, r, e.public_only, &session).await;
+    rounds.lock().unwrap().remove(&p.inbound);
+    t.inbox.notify_one();
 }
 
 /// `/in/<connection>[/<path>]`: a message for an `inbound` or a request to an `endpoint`
@@ -3267,6 +3344,7 @@ async fn fetch_key(app: &App, t: &Tenant, f: &inbound::Fetch) -> Result<String, 
                 method: "GET".into(),
                 body: Vec::new(),
                 pager: None,
+                queue: None,
             }
         }
     };

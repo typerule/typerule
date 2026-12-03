@@ -76,6 +76,35 @@ pub struct Requests {
     /// `sca = "wise"` with `sca_key`: a request refused for a strong authentication is sent
     /// again once with the one-time token signed by this private key (Wise's flow)
     pub sca_key: Option<Setting>,
+    /// `queue = "sqs"`: what an inbound's `pull` on it consumes, a queue or a stream, instead of
+    /// asking a path
+    pub queue: Option<Queue>,
+}
+
+/// The queue or stream an HTTP connection's pulls consume (`queue = "…"`): each message taken
+/// is kept in the inbox, then deleted or acknowledged there (the cursor of a stream moved).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Queue {
+    /// Amazon SQS, its JSON protocol: `ReceiveMessage`, `DeleteMessageBatch`
+    Sqs,
+    /// Azure Service Bus over REST: peek-lock, then complete
+    ServiceBus,
+    /// Google Cloud Pub/Sub, a subscription pulled: `:pull`, `:acknowledge`
+    PubSub,
+    /// the Bayeux protocol over long polling (Salesforce's Streaming API): the replay id is the
+    /// cursor
+    Cometd,
+}
+
+impl Queue {
+    pub fn name(self) -> &'static str {
+        match self {
+            Queue::Sqs => "sqs",
+            Queue::ServiceBus => "service-bus",
+            Queue::PubSub => "pubsub",
+            Queue::Cometd => "cometd",
+        }
+    }
 }
 
 /// A token of OAuth2 that the server asks itself, with no user involved.
@@ -421,6 +450,7 @@ pub(super) const KEYS: &[&str] = &[
     "allow_urls",
     "sca",
     "sca_key",
+    "queue",
 ];
 
 /// The pieces `signature_signed` may have.
@@ -744,6 +774,23 @@ fn requests(
             return Err(format!(
                 "{at}: sca is \"wise\" (the one-time token of a refusal signed with sca_key and sent again)"
             ))
+        }
+    }
+    if let Some(v) = t.get("queue") {
+        r.queue = Some(match v.as_str() {
+            Some("sqs") => Queue::Sqs,
+            Some("service-bus") => Queue::ServiceBus,
+            Some("pubsub") => Queue::PubSub,
+            Some("cometd") => Queue::Cometd,
+            _ => return Err(format!(
+                "{at}: queue is \"sqs\" (Amazon SQS), \"service-bus\" (Azure Service Bus), \"pubsub\" (Google Pub/Sub) or \"cometd\" (Salesforce's Streaming API)"
+            )),
+        });
+        // the server holds what it took until it is kept: an agent would hold it elsewhere
+        if t.contains_key("location") {
+            return Err(format!(
+                "{at}: a queue is consumed by the server, not through an agent (no location)"
+            ));
         }
     }
     if let Some(v) = t.get("allow_urls") {

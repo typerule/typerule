@@ -382,6 +382,7 @@ impl Engine {
                 method: "GET".into(),
                 body: Vec::new(),
                 pager: None,
+                queue: None,
             },
         });
         // looked at again once answered, or after a while if the answer never comes

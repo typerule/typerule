@@ -11,6 +11,7 @@
 //! | `twilio`, `adyen`, `paypal`, `ebay`, `soldo` | each its own way (below) |
 //! | `jwt` | a JSON Web Token, checked with its public key or its keys (JWKS) |
 //! | `token`, `header`, `query`, `basic`, `field` | the secret itself, somewhere in the request |
+//! | `oauth2` | a token it asked this app for (client credentials at `/in/<connection>/oauth/token`) |
 //! | `none` | nothing: the code checks the message with the sender |
 //!
 //! A timestamp signed is accepted only within the tolerance (five minutes): a recorded message
@@ -53,6 +54,8 @@ pub struct Keys {
     pub webhook_id: Option<String>,
     pub issuer: Option<String>,
     pub audience: Option<String>,
+    /// the other claims a JWT must have, and their values (`inbound_jwt_claims`)
+    pub claims: Vec<(String, String)>,
 }
 
 fn same(a: &[u8], b: &[u8]) -> bool {
@@ -919,6 +922,22 @@ fn jwt(j: &typerule_sema::manifest::Jwt, k: &Keys, r: &Request) -> Result<(), St
             return Err(format!("the token's issuer is not {iss}"));
         }
     }
+    for (name, want) in &k.claims {
+        if want.is_empty() {
+            return Err(format!(
+                "the {name} a token must have is not set where the app runs"
+            ));
+        }
+        let got = match &claims[name.as_str()] {
+            J::String(s) => s.clone(),
+            J::Bool(b) => b.to_string(),
+            J::Number(n) => n.to_string(),
+            _ => return Err(format!("the token has no {name}")),
+        };
+        if !same(got.as_bytes(), want.as_bytes()) {
+            return Err(format!("the token's {name} is not {want}"));
+        }
+    }
     if let Some(aud) = &k.audience {
         let ok = match &claims["aud"] {
             J::String(a) => a == aud,
@@ -1037,8 +1056,146 @@ pub fn check(a: &InboundAuth, k: &Keys, r: &Request) -> Result<(), String> {
             }
         }
         Check::Field(path) => field(path, k, r),
+        Check::OAuth2 { .. } => {
+            let h = header(r.headers, "Authorization").ok_or("no Authorization header")?;
+            let got = h.trim().strip_prefix("Bearer ").unwrap_or(""); // fallback: not a bearer token, refused below
+            token_holds(k, got.trim(), r.now)
+        }
         Check::None => Ok(()),
     }
+}
+
+// ---- tokens this app issues (`oauth2`) ------------------------------------------------------
+
+/// How long a token issued at `/in/<connection>/oauth/token` holds, in seconds.
+pub const TOKEN_LASTS_S: i64 = 300;
+
+/// What signs a token: the client's secret, so that nothing is kept and a new secret ends the
+/// tokens of the old one.
+fn token_mac(secret: &str, payload: &str) -> Vec<u8> {
+    mac_with(
+        Digest::Sha256,
+        secret.as_bytes(),
+        format!("typerule inbound oauth2\n{payload}").as_bytes(),
+    )
+}
+
+fn b64url(b: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+/// A token for `client_id`, holding [`TOKEN_LASTS_S`] from `now`: its claims and their HMAC by
+/// the secret, `<claims>.<signature>` in base64url.
+pub fn issue_token(secret: &str, client_id: &str, now: i64) -> String {
+    let payload = b64url(
+        json!({ "cid": client_id, "exp": now + TOKEN_LASTS_S })
+            .to_string()
+            .as_bytes(),
+    );
+    format!("{payload}.{}", b64url(&token_mac(secret, &payload)))
+}
+
+/// Whether a bearer token is one this app issued to the connection's client, not expired.
+fn token_holds(k: &Keys, token: &str, now: i64) -> Result<(), String> {
+    let (payload, sig) = token.split_once('.').ok_or("not a token of this app")?;
+    let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(sig)
+        .map_err(|_| "not a token of this app")?;
+    if !k.secrets.iter().any(|s| same(&token_mac(s, payload), &sig)) {
+        return Err("the token's signature does not match".into());
+    }
+    let claims: J = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .map_err(|e| e.to_string())
+        .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+        .map_err(|e| format!("the token cannot be read: {e}"))?;
+    let client_ok = match (&k.user, claims["cid"].as_str()) {
+        (Some(want), Some(got)) => same(want.as_bytes(), got.as_bytes()),
+        _ => false,
+    };
+    if !client_ok {
+        return Err("the token is of another client".into());
+    }
+    if claims["exp"].as_i64().is_none_or(|exp| now >= exp) {
+        return Err("the token has expired".into());
+    }
+    Ok(())
+}
+
+/// `POST /in/<connection>/oauth/token`: a token for the client that proves itself with its id
+/// and secret (basic authentication, or `client_id` and `client_secret` in the form), the
+/// client credentials grant (RFC 6749, 4.4). `Err`: why it is refused, said in the log.
+pub fn token_endpoint(k: &Keys, r: &Request) -> Result<Answer, (Answer, String)> {
+    let oauth_error = |status: u16, e: &str, why: &str| {
+        let mut a = Answer::json(status, json!({ "error": e }));
+        a.headers.push(("Cache-Control".into(), "no-store".into()));
+        (a, why.to_string())
+    };
+    if !r.method.eq_ignore_ascii_case("POST") {
+        return Err(oauth_error(
+            405,
+            "invalid_request",
+            "the token is asked with a POST",
+        ));
+    }
+    let form = parse_query(std::str::from_utf8(r.body).unwrap_or("")); // fallback: a body that is not text has no fields
+    let field = |n: &str| form.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
+    if field("grant_type").as_deref() != Some("client_credentials") {
+        return Err(oauth_error(
+            400,
+            "unsupported_grant_type",
+            "the token is asked with grant_type=client_credentials",
+        ));
+    }
+    let basic = header(r.headers, "Authorization")
+        .and_then(|h| h.trim().strip_prefix("Basic "))
+        .and_then(unbase64)
+        .and_then(|b| String::from_utf8(b).ok()) // fallback: not UTF-8, as if not sent
+        .and_then(|c| {
+            let (u, p) = c.split_once(':')?;
+            Some((u.to_string(), p.to_string()))
+        });
+    let (id, secret) = match (basic, field("client_id"), field("client_secret")) {
+        (Some(b), _, _) => b,
+        (None, Some(i), Some(s)) => (i, s),
+        _ => {
+            return Err(oauth_error(
+                401,
+                "invalid_client",
+                "the client did not say its id and secret",
+            ))
+        }
+    };
+    // as written, or decoded as RFC 6749 asks a client to encode them in basic authentication
+    let id_ok = k.user.as_deref().is_some_and(|want| {
+        same(want.as_bytes(), id.as_bytes())
+            || same(want.as_bytes(), percent_decode(&id).as_bytes())
+    });
+    let secret_ok = any_secret(k, &secret) || any_secret(k, &percent_decode(&secret));
+    if !(id_ok && secret_ok) {
+        return Err(oauth_error(
+            401,
+            "invalid_client",
+            "the client's id or secret does not match",
+        ));
+    }
+    let Some(signing) = k.secrets.first() else {
+        return Err(oauth_error(
+            503,
+            "server_error",
+            "the secret is not set where the app runs",
+        ));
+    };
+    let mut a = Answer::json(
+        200,
+        json!({
+            "access_token": issue_token(signing, k.user.as_deref().unwrap_or(""), r.now), // fallback: checked above, the client's id is set
+            "token_type": "Bearer",
+            "expires_in": TOKEN_LASTS_S,
+        }),
+    );
+    a.headers.push(("Cache-Control".into(), "no-store".into()));
+    Ok(a)
 }
 
 /// The old entry point: `preset` (one of the first ones: `typerule`, `stripe`, `hmac`,

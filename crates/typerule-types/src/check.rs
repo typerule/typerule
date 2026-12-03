@@ -3279,6 +3279,7 @@ impl<'m> Checker<'m> {
                         "files" => "the files",
                         "table" => "the table",
                         "mailbox" => "the mailbox",
+                        "queue" => "the queue",
                         _ => "the path",
                     };
                     self.error(
@@ -3311,7 +3312,7 @@ impl<'m> Checker<'m> {
                 Some(c) if c.kind_name() == "smtp" => self.error(i.span, format!("`{}` sends emails: a mailbox is read with an imap connection", i.connection)),
                 Some(c) if c.kind_name() == "printer" => self.error(i.span, format!("`{}` is a printer: nothing comes in from it (it takes `print(…)` at the end of an outbound)", i.connection)),
                 // files, a database, a mailbox: only pulled
-                Some(c) if pulls != "path" && (i.pull.is_none() || i.path.is_some()) => self.error(i.span, format!("the messages of `{}` ({}) are fetched: `inbound {} via {} as m: {}:` with `pull \"{}\" every 5 minutes`", i.connection, c.kind_name(), i.name, i.connection, i.ty, match pulls { "files" => "in/*.csv", "table" => "ORDERS", _ => "INBOX" })),
+                Some(c) if pulls != "path" && (i.pull.is_none() || i.path.is_some()) => self.error(i.span, format!("the messages of `{}` ({}) are fetched: `inbound {} via {} as m: {}:` with `pull \"{}\" every 5 minutes`", i.connection, c.kind_name(), i.name, i.connection, i.ty, match pulls { "files" => "in/*.csv", "table" => "ORDERS", "queue" => requests::queue_example(c.queue()), _ => "INBOX" })),
                 Some(_) if pulls != "path" => {}
                 // a pull fetches its messages: only messages sent in prove their sender
                 Some(c) if c.inbound.is_none() && (i.pull.is_none() || i.path.is_some()) => self.error(i.span, format!("`{}` does not say how its messages are signed (`inbound_signature` and `inbound_secret` in typerule.toml): without it anyone could send them", i.connection)),
@@ -3342,6 +3343,7 @@ impl<'m> Checker<'m> {
             match (pulls, format.as_deref()) {
                 ("table", Some(f)) if f != "json" => self.error(i.span, format!("`{}`: a row of a table is read as a record `from json`, its fields (or their `at`) the columns", i.ty)),
                 ("mailbox", Some(f)) if f != "json" => self.error(i.span, format!("`{}`: a mail is read as a record `from json` (`from`, `subject`, `text`, `attachments`…)", i.ty)),
+                ("queue", Some(f)) if f != "json" => self.error(i.span, format!("`{}`: a message of a queue is read as a record `from json` (`id`, `body`, `attributes`, `sent_at`)", i.ty)),
                 ("path", Some("csv" | "fixed")) if i.pull.is_some() => self.error(i.span, format!("`{}`: an HTTP pull reads JSON: files of rows come from an sftp or ftp connection", i.ty)),
                 _ => {}
             }
@@ -3399,6 +3401,15 @@ impl<'m> Checker<'m> {
                             }
                         }
                     }
+                    "queue" => {
+                        let q = m.manifest.connection(&i.connection).and_then(|c| c.queue());
+                        if let Some(why) = requests::queue_path_wrong(q, &p.path) {
+                            self.error(i.span, why);
+                        }
+                        if p.cursor.is_some() {
+                            self.error(i.span, "a queue says itself what was taken: no `cursor` (a stream's replay id is kept by itself)");
+                        }
+                    }
                     _ => {
                         if p.path.is_empty() {
                             self.error(i.span, "the mailbox to read (`\"INBOX\"`)");
@@ -3408,7 +3419,7 @@ impl<'m> Checker<'m> {
                 if pulls != "path" && p.items.is_some() {
                     self.error(i.span, "`items` reads a page of an HTTP answer");
                 }
-                if p.path.contains("{cursor}") && p.cursor.is_none() {
+                if p.path.contains("{cursor}") && p.cursor.is_none() && pulls != "queue" {
                     self.error(
                         i.span,
                         "the path has `{cursor}`: say what it is with `cursor m.<field>`",

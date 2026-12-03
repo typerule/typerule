@@ -289,6 +289,7 @@ impl Engine {
                 method,
                 body,
                 pager: None,
+                queue: None,
             }
         } else {
             let (base, mut headers, mut creds, timeout) =
@@ -328,6 +329,7 @@ impl Engine {
                 method,
                 body,
                 pager: None,
+                queue: None,
             }
         };
         pull.pager = Some(run);

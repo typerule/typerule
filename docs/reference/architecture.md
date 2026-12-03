@@ -576,7 +576,7 @@ and [The outbox](/reference/flows-and-actions#the-outbox).
 flowchart TB
     subgraph incoming["In"]
         webhook["<b>Webhooks</b><br/><small>/in/conn · signatures checked</small>"]
-        pull["<b>pull … every …</b><br/><small>HTTP pages · GraphQL · SFTP · FTP · IMAP · PEC · databases</small>"]
+        pull["<b>pull … every …</b><br/><small>HTTP pages · GraphQL · SFTP · FTP · IMAP · PEC · databases<br/>queues: SQS · Service Bus · Pub/Sub · CometD</small>"]
         endpoint["<b>endpoint</b><br/><small>answered at once</small>"]
     end
 
@@ -626,9 +626,14 @@ credentials.
 The engine never waits for another system: what it needs of one is a job for the host. A pull
 of several pages is one job per page, the engine saying after each where the next is (the
 cursor moves once the last is read, `_typerule_cursors.page` keeps where a long one stops). A
-message whose inbound `fetch`es from its sender waits in the inbox while the host asks
-(`Job::Fetches`, `Job::Fetched`); what came back is kept with it (`_typerule_inbox.fetched`), so
-that it is handled again, replayed and tested the same. Files a request sends are read from the
+queue or a stream (`queue = "…"`, `deliver/queue.rs`) is consumed by a round the inbox task
+starts beside itself, one at a time per inbound, at the pull's interval: a batch taken, kept
+through the sequencer (`Job::Queued`, durable), and only then deleted or acknowledged at the
+queue; a stream's replay id is the cursor, written with its events. A receive waits a few
+seconds at most, so no connection outlives its round and a sleeping app is woken for the next
+one like for a pull. A message whose inbound `fetch`es from its sender waits in the inbox while
+the host asks (`Job::Fetches`, `Job::Fetched`); what came back is kept with it
+(`_typerule_inbox.fetched`), so that it is handled again, replayed and tested the same. Files a request sends are read from the
 store of files as its plan is made; files an answer or a message brings (`reply File`, a
 multipart part, base64 in a document) are kept there before the code that names them runs. See [Variables and connections](/reference/connections) and
 [Documents, labels and signatures](/reference/documents).

@@ -37,8 +37,8 @@ mod http;
 mod inbound;
 pub use http::{
     json_path_ok, oauth2_placeholders, Assertion, Aws, AzureSas, ClientAuth, Grant, HttpAuth,
-    JwtAlg, Login, OAuth1, OAuth1Method, OAuth2, RequestSignature, Requests, Scheme, SignAlg,
-    Signature, TimeFormat, TokenExtras, Userinfo, OUTBOUND_SIGNED_PIECES,
+    JwtAlg, Login, OAuth1, OAuth1Method, OAuth2, Queue, RequestSignature, Requests, Scheme,
+    SignAlg, Signature, TimeFormat, TokenExtras, Userinfo, OUTBOUND_SIGNED_PIECES,
 };
 pub use inbound::{
     Check, Digest, Format, Handshake, InboundAuth, Jwt, KeyAlg, Reply, SecretEncoding, Signed,
@@ -471,14 +471,24 @@ impl Connection {
         }
     }
 
+    /// The queue or stream its pulls consume (`queue = "sqs"`).
+    pub fn queue(&self) -> Option<Queue> {
+        match &self.kind {
+            ConnectionKind::Http { requests, .. } => requests.queue,
+            _ => None,
+        }
+    }
+
     /// Whether some answers of it wait for a person (`hold_on = [428]`).
     pub fn holds(&self) -> bool {
         matches!(&self.kind, ConnectionKind::Http { requests, .. } if !requests.hold_on.is_empty())
     }
 
-    /// What `pull "…"` names on it: a URL path (http), files (`in/*.csv`), a table, a mailbox.
+    /// What `pull "…"` names on it: a URL path (http), a queue or stream (http with `queue`),
+    /// files (`in/*.csv`), a table, a mailbox.
     pub fn pulls(&self) -> &'static str {
-        match self.kind {
+        match &self.kind {
+            ConnectionKind::Http { requests, .. } if requests.queue.is_some() => "queue",
             ConnectionKind::Http { .. } => "path",
             ConnectionKind::Files { .. } => "files",
             ConnectionKind::Database { .. } => "table",

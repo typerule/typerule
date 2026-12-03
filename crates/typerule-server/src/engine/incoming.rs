@@ -151,6 +151,7 @@ impl Engine {
                     method: "GET".into(),
                     body: Vec::new(),
                     pager: None,
+                    queue: None,
                 }))))
             }
         }
@@ -215,7 +216,11 @@ impl Engine {
         let as_message = ep.is_none()
             && inbound.is_some()
             && (method == "POST" || (method == "GET" && !r.raw_query.is_empty()));
-        if ep.is_none() && !as_message {
+        let token_ask = r.path == "/oauth/token"
+            && auth
+                .as_ref()
+                .is_some_and(|a| matches!(a.check, Check::OAuth2 { .. }));
+        if ep.is_none() && !as_message && !token_ask {
             return if method == "POST" {
                 Answer::json(
                     404,
@@ -303,11 +308,21 @@ impl Engine {
                 setting(self, j.issuer.as_ref()),
                 setting(self, j.audience.as_ref()),
             ),
-            Check::Basic { user } => (None, setting(self, Some(user)), None, None, None),
+            Check::Basic { user } | Check::OAuth2 { client_id: user } => {
+                (None, setting(self, Some(user)), None, None, None)
+            }
             Check::Paypal { webhook_id } => {
                 (None, None, setting(self, Some(webhook_id)), None, None)
             }
             _ => (None, None, None, None, None),
+        };
+        let claims = match &auth.check {
+            Check::Jwt(j) => j
+                .claims
+                .iter()
+                .map(|(c, v)| (c.clone(), setting(self, Some(v)).unwrap_or_default())) // fallback: a claim not set where the app runs is empty, and refuses every token
+                .collect(),
+            _ => Vec::new(),
         };
         let keys = inbound::Keys {
             secrets,
@@ -317,7 +332,22 @@ impl Engine {
             webhook_id,
             issuer,
             audience,
+            claims,
         };
+        // the tokens a sender asks before it sends (`oauth2`): issued here, nothing kept
+        if token_ask {
+            return match inbound::token_endpoint(&keys, &req) {
+                Ok(a) => a,
+                Err((a, why)) => {
+                    let (c, t) = (connection.to_string(), at.clone());
+                    let log = move |cn: &mut typerule_store::Conn| {
+                        typerule_store::deliveries::refuse(cn, "/oauth/token", &c, &t, &why)
+                    };
+                    let _ = self.side(log); // fallback: the log of a refusal is best effort; the client gets its answer
+                    a
+                }
+            };
+        }
         if matches!(auth.check, Check::None) && !auth.unsigned && self.delivers {
             return refuse(
                 self,

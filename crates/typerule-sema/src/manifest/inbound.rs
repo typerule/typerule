@@ -72,6 +72,9 @@ pub enum Check {
     Soldo { key: Setting },
     /// `Authorization: Bearer <secret>`
     Token,
+    /// `Authorization: Bearer <token>`, a token this app issued at `/in/<connection>/oauth/token`
+    /// to the client `client_id` (OAuth2 client credentials, the secret its client secret)
+    OAuth2 { client_id: Setting },
     /// a header equal to the secret
     Header(String),
     /// a query parameter equal to the secret
@@ -155,6 +158,9 @@ pub struct Jwt {
     pub jwks_url: Option<String>,
     pub issuer: Option<Setting>,
     pub audience: Option<Setting>,
+    /// `inbound_jwt_claims`: other claims it must have, each with this text (Google's `email`,
+    /// the service account that pushes)
+    pub claims: Vec<(String, Setting)>,
 }
 
 /// What a sender asks before it sends messages, answered at once and never kept.
@@ -239,6 +245,7 @@ pub const INBOUND_PRESETS: &[&str] = &[
     "query",
     "basic",
     "field",
+    "oauth2",
     "none",
 ];
 
@@ -280,6 +287,8 @@ pub(super) const KEYS: &[&str] = &[
     "inbound_jwks_url",
     "inbound_jwt_issuer",
     "inbound_jwt_audience",
+    "inbound_jwt_claims",
+    "inbound_client_id",
     "inbound_webhook_id",
     "inbound_secret_header",
     "inbound_secret_param",
@@ -723,6 +732,18 @@ fn generic(k: &Keys) -> Result<Check, String> {
                             "{at}: a JWT is checked with inbound_public_key (PEM) or inbound_jwks_url (the sender's keys): one of them"
                         ));
                     }
+                    let mut claims = Vec::new();
+                    if let Some(v) = t.get("inbound_jwt_claims") {
+                        let tab = v.as_table().ok_or(format!(
+                            "{at}: inbound_jwt_claims is a table of claims and the text each must be (`{{ email = \"push@acme.iam.gserviceaccount.com\" }}`)"
+                        ))?;
+                        for (c, v) in tab {
+                            if c.is_empty() || !c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                                return Err(format!("{at}: inbound_jwt_claims: `{c}` is not the name of a claim"));
+                            }
+                            claims.push((c.clone(), setting(m, at, &format!("inbound_jwt_claims.{c}"), v)?));
+                        }
+                    }
                     Check::Jwt(Jwt {
                         header: "Authorization".into(),
                         prefix: "Bearer ".into(),
@@ -730,6 +751,7 @@ fn generic(k: &Keys) -> Result<Check, String> {
                         jwks_url,
                         issuer: k.opt_setting("inbound_jwt_issuer")?,
                         audience: k.opt_setting("inbound_jwt_audience")?,
+                        claims,
                     })
                 }
                 "paypal" => Check::Paypal {
@@ -762,6 +784,16 @@ fn generic(k: &Keys) -> Result<Check, String> {
                         "inbound_user",
                         t.get("inbound_user").ok_or(format!(
                             "{at}: inbound_user is needed: the user of the basic authentication (inbound_secret is its password)"
+                        ))?,
+                    )?,
+                },
+                "oauth2" => Check::OAuth2 {
+                    client_id: setting(
+                        m,
+                        at,
+                        "inbound_client_id",
+                        t.get("inbound_client_id").ok_or(format!(
+                            "{at}: inbound_client_id is needed: the client id the sender is given, with inbound_secret as its secret, to ask its tokens at /in/<connection>/oauth/token"
                         ))?,
                     )?,
                 },
@@ -829,6 +861,7 @@ fn misplaced(k: &Keys, check: &Check) -> Result<(), String> {
         "inbound_jwks_url",
         "inbound_jwt_issuer",
         "inbound_jwt_audience",
+        "inbound_jwt_claims",
     ] {
         only(k, matches!(check, Check::Jwt(_)), "`jwt`")?;
     }
@@ -856,6 +889,11 @@ fn misplaced(k: &Keys, check: &Check) -> Result<(), String> {
         "inbound_user",
         matches!(check, Check::Basic { .. }),
         "`basic`",
+    )?;
+    only(
+        "inbound_client_id",
+        matches!(check, Check::OAuth2 { .. }),
+        "`oauth2`",
     )?;
     only("inbound_unsigned", matches!(check, Check::None), "`none`")?;
     Ok(())
@@ -999,6 +1037,7 @@ fn secrets(k: &Keys, check: &Check) -> Result<(Option<String>, Option<String>), 
                     Check::Soldo { .. } => "adds to its fingerprint (the fingerprint token)",
                     Check::Token | Check::Header(_) | Check::Query(_) | Check::Field(_) => "sends",
                     Check::Basic { .. } => "sends as the password",
+                    Check::OAuth2 { .. } => "asks its tokens with, as its client secret",
                     _ => "signs with",
                 }
             ))
@@ -1205,7 +1244,9 @@ impl InboundAuth {
                 settings.extend(j.key.iter());
                 settings.extend(j.issuer.iter());
                 settings.extend(j.audience.iter());
+                settings.extend(j.claims.iter().map(|(_, v)| v));
             }
+            Check::OAuth2 { client_id } => settings.push(client_id),
             Check::Paypal { webhook_id } => settings.push(webhook_id),
             Check::Basic { user } => settings.push(user),
             _ => {}
