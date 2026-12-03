@@ -19,6 +19,7 @@ use typerule_store::conn::{Idle, Pooled};
 use typerule_store::source::{head, load_renames, renamed, Cache, DbSource, Renames};
 use typerule_store::{materialized_formulas, Conn, Database, Sink};
 
+mod ai;
 mod apps;
 mod comments;
 mod complete;
@@ -484,6 +485,19 @@ pub enum Req {
     Explain {
         body: J,
     },
+    /// `POST /v1/ai-agents` (engine/ai.rs)
+    AiAgents {
+        body: J,
+    },
+    /// the MCP's `diagram` (engine/ai.rs)
+    Diagram {
+        kind: String,
+        subject: String,
+    },
+    /// the MCP's `preview_transaction`: `/v1/tx` tried, nothing committed (engine/ai.rs)
+    Preview {
+        body: J,
+    },
     DevRename {
         from: String,
         to: String,
@@ -607,6 +621,11 @@ pub enum Job {
     CodeVerify {
         id: String,
         code: String,
+        reply: oneshot::Sender<Reply>,
+    },
+    /// the OAuth server of the AI agents (engine/ai.rs): register, code, exchange, refresh
+    OAuth {
+        op: J,
         reply: oneshot::Sender<Reply>,
     },
     /// an admin invites a user: where to write
@@ -3379,6 +3398,9 @@ impl Engine {
                 Job::CodeStart { login, reply } => {
                     let _ = reply.send(self.code_start(&login));
                 }
+                Job::OAuth { op, reply } => {
+                    let _ = reply.send(self.oauth(&op));
+                }
                 Job::CodeVerify { id, code, reply } => {
                     let _ = reply.send(self.code_verify(&id, &code));
                 }
@@ -3666,6 +3688,9 @@ impl Engine {
             Req::DevCommit { message } => self.dev_commit(&who, &message),
             Req::DevIde { body } => self.dev_ide(&who, &body),
             Req::Explain { body } => self.explain(&who, &body),
+            Req::AiAgents { body } => self.ai_agents_api(&who, &body),
+            Req::Diagram { kind, subject } => self.diagram(&kind, &subject),
+            Req::Preview { body } => self.preview(&who, &body),
             Req::DevRename { from, to } => self.dev_rename(&who, &from, &to),
             Req::DevMkdir { path } => self.dev_mkdir(&who, &path),
             Req::DevRmdir { path } => self.dev_rmdir(&who, &path),
@@ -4987,9 +5012,13 @@ impl Engine {
             let created: RefCell<serde_json::Map<String, J>> = RefCell::new(serde_json::Map::new());
             let user = who.user_id;
             // the host's support writing as one of the users: said in the cause of every value
-            let cause = match who.name.strip_prefix("support:") {
-                Some(staff) => format!("support:{staff}, as user {user}: API request {key}"),
-                None => format!("API request {key}"),
+            let cause = match (
+                who.name.strip_prefix("support:"),
+                typerule_store::oauth_server::agent_name(&who.name),
+            ) {
+                (Some(staff), _) => format!("support:{staff}, as user {user}: API request {key}"),
+                (None, Some(agent)) => format!("agent {agent}, as user {user}: API request {key}"),
+                (None, None) => format!("API request {key}"),
             };
             i.request = Some(request_of(ops));
             let r = i.with_cause(cause, |i| {

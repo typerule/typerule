@@ -66,6 +66,10 @@ const SYSTEM_DDL: &[&str] = &[
     "CREATE TABLE \"_typerule_files_unused\" (\"hash\" TEXT PRIMARY KEY, \"since\" TEXT NOT NULL)",
     // the values naming files moved by a checkpoint to an archive of the history: what keeps
     // their files (crate::files::referenced) until they are erased
+    // the agents registered as OAuth clients of the project, and the codes they change for
+    // tokens (crate::oauth_server)
+    "CREATE TABLE \"_typerule_oauth_clients\" (\"client_id\" TEXT PRIMARY KEY, \"name\" TEXT NOT NULL, \"redirect_uris\" TEXT NOT NULL, \"created_at\" TEXT NOT NULL)",
+    "CREATE TABLE \"_typerule_oauth_codes\" (\"hash\" TEXT PRIMARY KEY, \"client_id\" TEXT NOT NULL, \"user_id\" BIGINT NOT NULL, \"redirect_uri\" TEXT NOT NULL, \"challenge\" TEXT NOT NULL, \"scope\" TEXT NOT NULL, \"expires_at\" TEXT NOT NULL)",
     // what explains each transaction (typerule_runtime::Interp::summary): who wrote each field,
     // what was asked, its seed and code, in the commit's hash; `params`, the values asked, out
     // of it (their digest is in the summary), emptied when the record `target` is erased
@@ -186,7 +190,9 @@ pub const SYSTEM_INDEXES: &[(&str, &str, &[&str])] = &[
 /// are not pruned, an unused one goes after a grace (crate::files); `_typerule_cursors.ok_at`.
 /// 20: `_typerule_requests`, what explains each transaction (who wrote each field, what was
 /// asked, its seed, its code), in the commit's hash as `["r", summary]`.
-const SYSTEM_VERSION: &str = "20";
+/// 21: `_typerule_oauth_clients`, `_typerule_oauth_codes`: the project as the OAuth server of
+/// the AI agents that connect to it (crate::oauth_server).
+const SYSTEM_VERSION: &str = "21";
 
 /// The system tables as created on a dialect (SQLite: a `BIGINT PRIMARY KEY` is the table's
 /// rowid, `INTEGER PRIMARY KEY`: one B-tree instead of two).

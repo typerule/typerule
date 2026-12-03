@@ -13,6 +13,7 @@
 
 mod engine;
 mod files;
+mod mcp;
 
 pub mod agent;
 pub mod agents;
@@ -3399,6 +3400,30 @@ impl Host {
             )
             .route("/v1/connections/{name}/disconnect", post(outbox_api))
             .route("/oauth/{connection}/callback", get(oauth::http::callback))
+            // the project for AI agents: its MCP endpoint and the OAuth server it signs in by
+            .route(
+                "/.well-known/oauth-protected-resource",
+                get(mcp::resource).options(mcp::preflight),
+            )
+            .route(
+                "/.well-known/oauth-protected-resource/mcp",
+                get(mcp::resource).options(mcp::preflight),
+            )
+            .route(
+                "/.well-known/oauth-authorization-server",
+                get(mcp::server).options(mcp::preflight),
+            )
+            .route(
+                "/oauth/register",
+                post(mcp::register).options(mcp::preflight),
+            )
+            .route("/oauth/authorize", get(mcp::authorize).post(mcp::allow))
+            .route("/oauth/token", post(mcp::token).options(mcp::preflight))
+            .route(
+                "/mcp",
+                post(mcp::mcp).get(mcp::mcp_get).options(mcp::preflight),
+            )
+            .route("/v1/ai-agents", get(mcp::ai_agents).post(mcp::ai_agents))
             .route("/v1/integrations", get(outbox_api))
             .route("/v1/integrations/{*rest}", get(outbox_api).post(outbox_api))
             .route("/v1/agents", get(agents_admin).post(agents_admin))

@@ -24,6 +24,7 @@ pub mod deploy_types;
 pub mod files;
 pub mod grants;
 pub mod hints;
+pub mod oauth_server;
 pub mod schema;
 pub mod segments;
 pub mod sequencer;
