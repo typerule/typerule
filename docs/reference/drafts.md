@@ -5,6 +5,18 @@ computer of their own, and without touching production until the change is ready
 a **draft**: a copy of the app with production's data as it was when the draft was made, and
 production's code.
 
+## Starting a project in the browser
+
+Nothing to install: in the console, **Start in the browser** takes a name, makes the project and
+deploys the app `typerule init` makes (customers, products, orders, with its tests), through the
+pipeline as any deploy. When it is online, its code opens in a new tab: your draft, signed in as
+the app's user with your email (added for it, without an invitation). From there it is the
+editor below; **Publish to production** makes the next version of the app. A project made from
+the command line, with nothing deployed yet, has the same button on its page.
+
+The sources are the same as on a computer: `typerule init` there and the console's project are
+the same project, and `typerule cloud deploy` from a folder replaces what the browser published.
+
 ## Opening a draft
 
 In the app, **your account → Edit the code** (shown to who may edit `User.roles`) opens your

@@ -3820,6 +3820,18 @@ impl Host {
         email: &str,
         roles: Vec<String>,
     ) -> Result<J, (u16, String)> {
+        self.add_user_as(host, email, roles, true).await
+    }
+
+    /// The same, with no invitation sent when `invite` is false: the user signs in otherwise
+    /// (the cloud's creator of an app, sent to its code at once).
+    pub async fn add_user_as(
+        &self,
+        host: &str,
+        email: &str,
+        roles: Vec<String>,
+        invite: bool,
+    ) -> Result<J, (u16, String)> {
         let t = self
             .app
             .tenant(host)
@@ -3841,7 +3853,7 @@ impl Host {
         }
         let mut invited = false;
         if let (Some(send), Some(sign_in)) = (
-            take_send(&mut r.body).filter(|s| !s.is_null()),
+            take_send(&mut r.body).filter(|s| invite && !s.is_null()),
             self.app.sign_in.clone(),
         ) {
             let mail = SignInMail::Invite {

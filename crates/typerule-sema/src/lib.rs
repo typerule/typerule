@@ -8,6 +8,7 @@ pub mod ide;
 pub mod locales;
 pub mod manifest;
 mod resolve;
+pub mod starter;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

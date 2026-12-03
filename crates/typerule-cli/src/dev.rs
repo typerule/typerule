@@ -6,11 +6,6 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const STARTER_MAIN: &str = include_str!("../templates/starter/main.tr");
-const GITATTRIBUTES: &str = include_str!("../templates/starter/gitattributes");
-const AGENTS: &str = include_str!("../templates/starter/AGENTS.md");
-const STARTER_TEST: &str = include_str!("../templates/starter/tests/main.test.tr");
-
 /// Ask on the terminal, with a default (`--yes` or no terminal: the default).
 fn ask(interactive: bool, question: &str, default: &str) -> String {
     if !interactive {
@@ -123,21 +118,7 @@ pub fn init(args: &[String]) -> ExitCode {
         Some(u) => format!("[database]\nurl = \"{u}\"\n"),
         None => format!("[database]\n# SQLite, in .typerule/ (nothing to install). For PostgreSQL:\n# url = \"postgres://localhost:5432/{}\"\nurl = \"sqlite:.typerule/data.db\"\n", name.replace('-', "_")),
     };
-    let files: Vec<(&str, String)> = vec![
-        ("typerule.toml", format!("[project]\nname = \"{name}\"\n\n{database}")),
-        ("main.tr", STARTER_MAIN.to_string()),
-        ("tests/main.test.tr", STARTER_TEST.to_string()),
-        (".gitignore", ".typerule/\n".to_string()),
-        (".gitattributes", GITATTRIBUTES.to_string()),
-        // what TypeRule is and where its documentation is, for coding agents
-        ("AGENTS.md", AGENTS.replace("{name}", &name)),
-        (
-            "README.md",
-            format!(
-                "# {name}\n\nA [TypeRule](https://typerule.com) project.\n\n```bash\ntyperule dev      # the app and the code editor on http://127.0.0.1:8080, applying every change you save\ntyperule test     # the tests\ntyperule check    # names, types, rules\n```\n"
-            ),
-        ),
-    ];
+    let files = typerule_sema::starter::files(&name, &database);
     for (path, text) in &files {
         let p = dir.join(path);
         // one the folder already has is the user's: kept as it is
