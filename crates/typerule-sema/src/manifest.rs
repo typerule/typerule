@@ -37,8 +37,8 @@ mod http;
 mod inbound;
 pub use http::{
     json_path_ok, oauth2_placeholders, Assertion, Aws, AzureSas, ClientAuth, Grant, HttpAuth,
-    JwtAlg, Login, OAuth1, OAuth1Method, OAuth2, RequestSignature, Scheme, SignAlg, Signature,
-    TimeFormat, TokenExtras, Userinfo, OUTBOUND_SIGNED_PIECES,
+    JwtAlg, Login, OAuth1, OAuth1Method, OAuth2, RequestSignature, Requests, Scheme, SignAlg,
+    Signature, TimeFormat, TokenExtras, Userinfo, OUTBOUND_SIGNED_PIECES,
 };
 pub use inbound::{
     Check, Digest, Format, Handshake, InboundAuth, Jwt, KeyAlg, Reply, SecretEncoding, Signed,
@@ -261,6 +261,8 @@ pub enum ConnectionKind {
         headers: Vec<(String, Setting)>,
         /// the header of the idempotency key (`Idempotency-Key`); none: not sent
         idempotency_header: Option<String>,
+        /// what it adds to each request besides its authentication, and how it reads answers
+        requests: Box<Requests>,
     },
     /// an SMTP server (`smtps://` on 465, `smtp://` with STARTTLS on 587)
     Smtp {
@@ -467,6 +469,11 @@ impl Connection {
             ConnectionKind::Mail { .. } => "imap",
             ConnectionKind::Printer { .. } => "printer",
         }
+    }
+
+    /// Whether some answers of it wait for a person (`hold_on = [428]`).
+    pub fn holds(&self) -> bool {
+        matches!(&self.kind, ConnectionKind::Http { requests, .. } if !requests.hold_on.is_empty())
     }
 
     /// What `pull "…"` names on it: a URL path (http), files (`in/*.csv`), a table, a mailbox.

@@ -243,6 +243,15 @@ fn resolve(
 pub(super) fn parse(m: &Model, rec: &str, text: &str) -> Result<V, String> {
     let doc = read_document(text)?;
     let e = record(m, rec)?;
+    // a SOAP envelope (1.1 or 1.2): the record is what its Body holds, unless the record is
+    // the envelope itself
+    let wants_envelope = options(e)?
+        .root
+        .is_some_and(|r| r.rsplit(':').next() == Some("Envelope"));
+    let doc = match soap_body(&doc) {
+        Some(inner) if !wants_envelope => inner,
+        _ => &doc,
+    };
     if let Some(root) = options(e)?.root {
         let (ns, local) = resolve(&root, &bindings(e), true)?;
         if doc.ns != ns || doc.local != local {
@@ -256,7 +265,55 @@ pub(super) fn parse(m: &Model, rec: &str, text: &str) -> Result<V, String> {
             ));
         }
     }
-    read_record(m, rec, &doc, rec)
+    read_record(m, rec, doc, rec)
+}
+
+/// The namespaces of SOAP 1.1 and 1.2 envelopes.
+pub const SOAP11: &str = "http://schemas.xmlsoap.org/soap/envelope/";
+pub const SOAP12: &str = "http://www.w3.org/2003/05/soap-envelope";
+
+/// The first element in the Body of a SOAP envelope.
+fn soap_body(doc: &El) -> Option<&El> {
+    let soap = |e: &El| matches!(e.ns.as_deref(), Some(SOAP11 | SOAP12));
+    if !(soap(doc) && doc.local == "Envelope") {
+        return None;
+    }
+    doc.children
+        .iter()
+        .find(|c| soap(c) && c.local == "Body")?
+        .children
+        .first()
+}
+
+/// A SOAP Fault in a document, if it is an envelope with one: its code (`soap:Client`,
+/// `env:Sender`; the subcode of 1.2 after it) and its text.
+pub fn soap_fault(text: &str) -> Option<(String, String)> {
+    let doc = read_document(text).ok()?; // fallback: not XML: no fault in it
+    let f = soap_body(&doc).filter(|f| f.local == "Fault")?;
+    let child = |e: &'_ El, n: &str| {
+        e.children
+            .iter()
+            .find(|c| c.local == n)
+            .map(|c| c.text.trim().to_string())
+    };
+    // 1.1: faultcode, faultstring; 1.2: Code/Value (Subcode/Value), Reason/Text
+    if let Some(code) = child(f, "faultcode") {
+        return Some((code, child(f, "faultstring").unwrap_or_default())); // fallback: a fault that says no text
+    }
+    let code_el = f.children.iter().find(|c| c.local == "Code")?;
+    let mut code = child(code_el, "Value").unwrap_or_default(); // fallback: a code without its value
+    if let Some(sub) = code_el.children.iter().find(|c| c.local == "Subcode") {
+        if let Some(v) = child(sub, "Value") {
+            code = format!("{code} {v}");
+        }
+    }
+    let reason = f
+        .children
+        .iter()
+        .find(|c| c.local == "Reason")
+        .and_then(|r| child(r, "Text"))
+        .unwrap_or_default(); // fallback: a fault that says no reason
+    Some((code, reason))
 }
 
 /// What a path reaches: elements, or the values of attributes.

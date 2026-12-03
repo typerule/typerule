@@ -45,6 +45,36 @@ pub enum HttpAuth {
     AzureSas(Box<AzureSas>),
 }
 
+/// What an HTTP connection adds to each request besides its authentication (credentials in the
+/// body or the query, an id per attempt, Meta's proof, WS-Security), the addresses besides its
+/// url it may send to, and the answers that wait for a person.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Requests {
+    /// `body_credentials = { apiKey = { var = "FATTURA24_KEY" } }`: fields added to every JSON
+    /// object or form sent, as it goes out
+    pub body: Vec<(String, Setting)>,
+    /// `query_credentials = { consumer_key = { var = "WC_KEY" } }`: query parameters of every
+    /// request, added as it goes out
+    pub query: Vec<(String, Setting)>,
+    /// `request_id_header = "Correlation-Id"`: a new UUID in it at every attempt
+    pub request_id: Option<String>,
+    /// `oauth2_appsecret_proof = { var = "META_APP_SECRET" }`: `appsecret_proof`, the hex
+    /// HMAC-SHA256 of the access token with the app's secret, in the query
+    pub appsecret_proof: Option<Setting>,
+    /// `soap_version = "1.2"` (1.1 when not said)
+    pub soap12: bool,
+    /// `soap_user` and `soap_password`: a WS-Security UsernameToken in each SOAP request
+    pub soap_user: Option<Setting>,
+    pub soap_password: Option<Setting>,
+    /// `soap_password_type = "digest"`: PasswordDigest instead of PasswordText
+    pub soap_digest: bool,
+    /// `hold_on = [428]`: answers that wait for a person instead of failing
+    pub hold_on: Vec<u16>,
+    /// `allow_urls = ["https://hooks.zapier.com/"]`: absolute addresses a request may go to
+    /// besides the connection's url
+    pub allow_urls: Vec<String>,
+}
+
 /// A token of OAuth2 that the server asks itself, with no user involved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OAuth2 {
@@ -122,12 +152,16 @@ pub struct TokenExtras {
     pub values: Vec<String>,
     /// values asked of a url with the token, once it is got
     pub userinfo: Option<Userinfo>,
+    /// `oauth2_callback_values = ["realmId"]`: values the provider adds to the consent's
+    /// redirect (QuickBooks' `realmId`), kept with the tokens
+    pub callback: Vec<String>,
 }
 
 impl TokenExtras {
     /// The names of the values it keeps: `{oauth2.<name>}` in the url and the headers.
     pub fn names(&self) -> Vec<&str> {
         let mut out: Vec<&str> = self.values.iter().map(String::as_str).collect();
+        out.extend(self.callback.iter().map(String::as_str));
         if let Some(u) = &self.userinfo {
             out.extend(u.values.iter().map(|(n, _)| n.as_str()));
         }
@@ -371,6 +405,17 @@ pub(super) const KEYS: &[&str] = &[
     "pause_after",
     "location",
     "headers",
+    "body_credentials",
+    "query_credentials",
+    "request_id_header",
+    "oauth2_appsecret_proof",
+    "oauth2_callback_values",
+    "soap_version",
+    "soap_user",
+    "soap_password",
+    "soap_password_type",
+    "hold_on",
+    "allow_urls",
 ];
 
 /// The pieces `signature_signed` may have.
@@ -554,6 +599,7 @@ pub(super) fn read(
         ),
     };
     let headers = headers(m, at, t, idempotency_header.as_deref())?;
+    let requests = requests(m, at, t, insecure, &auth)?;
     // the values of a sign-in exist only with a token that brings them
     let names: Vec<&str> = match &auth {
         HttpAuth::OAuth2(o) => o.extras.names(),
@@ -588,7 +634,121 @@ pub(super) fn read(
         insecure,
         headers,
         idempotency_header,
+        requests: Box::new(requests),
     })
+}
+
+/// The keys of [`Requests`].
+fn requests(
+    m: &Manifest,
+    at: &str,
+    t: &toml::Table,
+    insecure: bool,
+    auth: &HttpAuth,
+) -> Result<Requests, String> {
+    let mut r = Requests::default();
+    for (key, out, what) in [
+        ("body_credentials", &mut r.body, "fields of the body"),
+        ("query_credentials", &mut r.query, "query parameters"),
+    ] {
+        let Some(v) = t.get(key) else { continue };
+        let tab = v.as_table().ok_or(format!(
+            "{at}: {key} is a table of {what} and secret variables (`{{ apiKey = {{ var = \"KEY\" }} }}`)"
+        ))?;
+        for (k, v) in tab {
+            let ok = !k.is_empty()
+                && k.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.[]".contains(&b));
+            if !ok {
+                return Err(format!("{at}: {key}: `{k}` is not a name of {what}"));
+            }
+            out.push((k.clone(), secret(m, at, &format!("{key}.{k}"), v)?));
+        }
+    }
+    if let Some(h) = header_of(at, t, "request_id_header")? {
+        let l = h.to_ascii_lowercase();
+        if OWNED.contains(&l.as_str()) || l.starts_with("typerule-") {
+            return Err(format!(
+                "{at}: request_id_header: `{h}` is a header TypeRule writes itself"
+            ));
+        }
+        r.request_id = Some(h);
+    }
+    if let Some(v) = t.get("oauth2_appsecret_proof") {
+        if matches!(
+            auth,
+            HttpAuth::None | HttpAuth::ApiKey { .. } | HttpAuth::Basic { .. }
+        ) {
+            return Err(format!(
+                "{at}: oauth2_appsecret_proof proves an access token: with bearer, OAuth2 or a login"
+            ));
+        }
+        r.appsecret_proof = Some(secret(m, at, "oauth2_appsecret_proof", v)?);
+    }
+    r.soap12 = match t.get("soap_version").map(|v| v.as_str()) {
+        None | Some(Some("1.1")) => false,
+        Some(Some("1.2")) => true,
+        _ => {
+            return Err(format!(
+                "{at}: soap_version is \"1.1\" (the default) or \"1.2\""
+            ))
+        }
+    };
+    r.soap_user = opt_setting(m, at, t, "soap_user")?;
+    r.soap_password = opt_secret(m, at, t, "soap_password")?;
+    if r.soap_user.is_some() != r.soap_password.is_some() {
+        return Err(format!(
+            "{at}: soap_user and soap_password go together (a WS-Security UsernameToken)"
+        ));
+    }
+    r.soap_digest = match t.get("soap_password_type").map(|v| v.as_str()) {
+        None | Some(Some("text")) => false,
+        Some(Some("digest")) => true,
+        _ => {
+            return Err(format!(
+                "{at}: soap_password_type is \"text\" (the default) or \"digest\""
+            ))
+        }
+    };
+    if let Some(v) = t.get("hold_on") {
+        r.hold_on = v
+            .as_array()
+            .and_then(|a| {
+                a.iter()
+                    .map(|s| {
+                        s.as_integer()
+                            .filter(|s| (400..=599).contains(s))
+                            .map(|s| s as u16)
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .filter(|l| !l.is_empty())
+            .ok_or(format!(
+                "{at}: hold_on is a list of statuses of refusals, 400 to 599 (`[428]`)"
+            ))?;
+    }
+    if let Some(v) = t.get("allow_urls") {
+        r.allow_urls = v
+            .as_array()
+            .and_then(|a| {
+                a.iter()
+                    .map(|u| {
+                        u.as_str()
+                            .filter(|u| {
+                                (u.starts_with("https://") || insecure && u.starts_with("http://"))
+                                    && u.ends_with('/')
+                                    && u.split("://").nth(1).is_some_and(|h| h.len() > 1)
+                                    && !u.chars().any(|c| c.is_whitespace() || c.is_control())
+                            })
+                            .map(str::to_string)
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .ok_or(format!(
+                "{at}: allow_urls is a list of addresses that end with `/` (`[\"https://hooks.zapier.com/\"]`)"
+            ))?;
+    }
+    Ok(r)
 }
 
 /// `headers = { "Stripe-Version" = "2026-01-28", "Api-Key" = { var = "FABRICK_KEY" } }`.
@@ -716,7 +876,21 @@ fn auth(m: &Manifest, at: &str, t: &toml::Table, insecure: bool) -> Result<HttpA
         }
     }
     let user = opt_setting(m, at, t, "user")?;
-    let password = opt_secret(m, at, t, "password")?;
+    let user_secret = user.as_ref().is_some_and(|u| match u {
+        Setting::Var(n) => m.var(n).is_some_and(|v| v.secret),
+        Setting::Template(p) => p
+            .iter()
+            .any(|p| matches!(p, Piece::Var(n) if m.var(n).is_some_and(|v| v.secret))),
+        Setting::Literal(_) => false,
+    });
+    // the key as the user and a fixed password that is no secret: Stripe's and Pleo's empty
+    // one, Freshdesk's `X`
+    let password = match t.get("password") {
+        Some(toml::Value::String(p)) if user_secret && !p.chars().any(|c| c.is_control()) => {
+            Some(Setting::Literal(p.clone()))
+        }
+        _ => opt_secret(m, at, t, "password")?,
+    };
     if !password_grant {
         match (user, password) {
             (None, None) => {}
@@ -761,6 +935,7 @@ fn auth(m: &Manifest, at: &str, t: &toml::Table, insecure: bool) -> Result<HttpA
             "oauth2_token_prefix",
             "oauth2_token_params",
             "oauth2_values",
+            "oauth2_callback_values",
             "oauth2_userinfo_url",
             "oauth2_userinfo_values",
         ] {
@@ -934,6 +1109,27 @@ fn extras(m: &Manifest, at: &str, t: &toml::Table, insecure: bool) -> Result<Tok
                 "{at}: oauth2_values is a list of fields of the token's answer (`[\"instance_url\"]`)"
             ))?;
         x.values = names.into_iter().map(str::to_string).collect();
+    }
+    if let Some(v) = t.get("oauth2_callback_values") {
+        if t.get("oauth2_grant").and_then(|g| g.as_str()) != Some("authorization_code") {
+            return Err(format!(
+                "{at}: oauth2_callback_values are what the provider adds to the redirect of a consent: oauth2_grant = \"authorization_code\""
+            ));
+        }
+        let names = v
+            .as_array()
+            .and_then(|a| a.iter().map(|n| n.as_str().filter(|n| name_ok(n))).collect::<Option<Vec<_>>>())
+            .ok_or(format!(
+                "{at}: oauth2_callback_values is a list of parameters of the redirect (`[\"realmId\"]`)"
+            ))?;
+        for n in &names {
+            if x.values.iter().any(|v| v == n) || matches!(*n, "code" | "state" | "error") {
+                return Err(format!(
+                    "{at}: oauth2_callback_values: `{n}` is not a new name"
+                ));
+            }
+        }
+        x.callback = names.into_iter().map(str::to_string).collect();
     }
     match (
         t.get("oauth2_userinfo_url"),
@@ -1566,12 +1762,18 @@ impl Connection {
             client_certificate,
             server_ca,
             headers,
+            requests,
             ..
         } = kind
         else {
             return;
         };
         let mut s: Vec<&Setting> = vec![url];
+        s.extend(requests.body.iter().map(|(_, v)| v));
+        s.extend(requests.query.iter().map(|(_, v)| v));
+        s.extend(requests.appsecret_proof.iter());
+        s.extend(requests.soap_user.iter());
+        s.extend(requests.soap_password.iter());
         match auth {
             HttpAuth::None => {}
             HttpAuth::Bearer(v) => s.push(v),

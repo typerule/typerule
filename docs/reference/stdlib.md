@@ -161,6 +161,7 @@ lines that checks the number.
 | Function | Result |
 |---|---|
 | `sha256(text)` | the SHA-256 of the text (UTF-8), 64 hexadecimal digits |
+| `base64(text)` | the text (UTF-8) in base64: a document a JSON body carries as text (Aruba's `dataFile`) |
 | `hmac_sha256(text, key)` · `hmac_sha256(text, key=k)` | the HMAC-SHA256 of the text with the key, in hexadecimal: the signature many services ask of a request |
 
 ## Values drawn at random

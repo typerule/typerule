@@ -1,0 +1,222 @@
+# The shapes of requests and answers of common integrations: GraphQL with its errors and its
+# pages, an answer that waits for a person, a webhook that says only what changed, a job
+# that takes a while, a document sent in a multipart form, SOAP.
+
+enum OrderState:
+    New, Synced, Refused
+
+entity Order:
+    number: Text unique
+    total: Decimal
+    state: OrderState default New
+    shop_id: Text?
+    note: Text?
+
+# ---- Shopify: a mutation, its user errors, and the orders pulled page by page ----------
+
+record OrderInput from json:
+    name: Text
+    total: Decimal at "totalPriceSet.shopMoney.amount"
+
+record OrderVars from json:
+    order: OrderInput
+
+record ShopOrder from json:
+    id: Text
+    name: Text
+
+record ShopProblem from json:
+    message: Text
+
+event OrderToShop(order: Order)
+
+on Order created as o:
+    emit OrderToShop(order=o)
+
+outbound OrderToShop via shop as e:
+    reply ShopOrder at "data.orderCreate.order"
+    errors at "data.orderCreate.userErrors"
+    graphql("mutation($order: OrderCreateOrderInput!) { orderCreate(order: $order) { order { id name } userErrors { field message } } }", OrderVars(order=OrderInput(name=e.order.number, total=e.order.total)))
+
+on OrderToShop delivered as d:
+    d.event.order.shop_id = d.reply?.id
+    d.event.order.state = Synced
+
+on OrderToShop failed as f:
+    f.event.order.state = Refused
+    f.event.order.note = f.error
+
+record ShopOrders from json:
+    orders: [ShopOrder] at "data.orders.nodes"
+    end: Text? at "data.orders.pageInfo.endCursor"
+    more: Bool at "data.orders.pageInfo.hasNextPage"
+
+inbound OrdersFromShop via shop as m: ShopOrder:
+    pull graphql "query($page: String) { orders(first: 100, after: $page) { nodes { id name } pageInfo { hasNextPage endCursor } } }" every 15 minutes
+    items ShopOrders.orders
+    next ShopOrders.end while ShopOrders.more
+    key m.id
+    if let o = Order.where(x => x.number == m.name).first():
+        o.shop_id = m.id
+
+# ---- Qonto: a transfer a person approves first ---------------------------------------------
+
+enum TransferState:
+    Asked, ToApprove, Sent
+
+entity Transfer:
+    reference: Text unique
+    iban: Text
+    amount: Decimal
+    state: TransferState default Asked
+    sca_session: Text?
+
+    action approved():
+        emit TransferOut(transfer=self, sca=sca_session)
+
+record QontoTransfer from json:
+    reference: Text
+    iban: Text at "beneficiary.iban"
+    amount: Decimal
+
+event TransferOut(transfer: Transfer, sca: Text?)
+
+on Transfer created as t:
+    emit TransferOut(transfer=t)
+
+outbound TransferOut via qonto as e:
+    key f"transfer-{e.transfer.reference}"
+    post("/sepa/transfers", QontoTransfer(reference=e.transfer.reference, iban=e.transfer.iban, amount=e.transfer.amount), headers = {"X-Qonto-Sca-Session-Token": e.sca})
+
+on TransferOut held as h:
+    h.event.transfer.sca_session = h.header("X-Qonto-Sca-Session-Token")
+    h.event.transfer.state = ToApprove
+
+on TransferOut delivered as d:
+    d.event.transfer.state = Sent
+
+# ---- Mollie: the webhook says only the id; the payment is fetched back ----------------------
+
+entity Payment:
+    mollie_id: Text unique
+    status: Text
+
+record MollieHook from form:
+    id: Text
+
+record MolliePayment from json:
+    id: Text
+    status: Text
+    order: Text? at "metadata.order"
+
+inbound PaymentFromMollie via mollie path "/payments" as m: MollieHook:
+    key m.id
+    fetch f"/v2/payments/{m.id}" as p: MolliePayment?
+    if let pay = p:
+        let known = Payment.where(x => x.mollie_id == pay.id).first()
+        if let k = known:
+            k.status = pay.status
+        else:
+            let n = Payment(mollie_id=pay.id, status=pay.status)
+
+# ---- a report made in a while: asked, polled, downloaded ------------------------------------
+
+enum ReportState:
+    Asked, Running, Ready, Kept
+
+entity Report:
+    period: Text
+    state: ReportState default Asked
+    job: Text?
+    asked_at: DateTime?
+    url: Text?
+    file: File?
+
+record ReportJob from json:
+    id: Text
+    status: Text
+    url: Text? at "result.url"
+
+event ReportWanted(report: Report)
+event ReportPolled(report: Report)
+event ReportFetched(report: Report)
+
+on Report created as r:
+    r.asked_at = now()
+    emit ReportWanted(report=r)
+
+outbound ReportWanted via reports as e:
+    reply ReportJob
+    post("/reports", f"{{\"period\": \"{e.report.period}\"}}")
+
+on ReportWanted delivered as d:
+    d.event.report.job = d.reply?.id
+    d.event.report.state = Running
+
+# asked again a minute after the last time, while it runs
+on Report becomes state is Running and now() >= (asked_at ?? now()) + 1 minutes as r converges:
+    r.asked_at = now()
+    emit ReportPolled(report=r)
+
+outbound ReportPolled via reports as e:
+    reply ReportJob
+    let job = e.report.job ?? ""
+    get(f"/reports/{job}")
+
+on ReportPolled delivered as d:
+    if d.reply?.status == "done":
+        d.event.report.url = d.reply?.url
+        d.event.report.state = Ready
+        emit ReportFetched(report=d.event.report)
+
+outbound ReportFetched via reports as e:
+    reply File
+    get(e.report.url ?? "")
+
+on ReportFetched delivered as d:
+    d.event.report.file = d.reply
+    d.event.report.state = Kept
+
+# ---- Yousign: a document to sign, in a multipart form ---------------------------------------
+
+entity Contract:
+    title: Text
+    pdf: File?
+
+record SignatureUpload from multipart:
+    nature: Text
+    file: File
+
+event ContractToSign(contract: Contract, request: Text)
+
+outbound ContractToSign via yousign as e:
+    post(f"/signature_requests/{e.request}/documents", SignatureUpload(nature="signable_document", file=e.contract.pdf ?? ""))
+
+# ---- the SdI: an invoice sent over SOAP -----------------------------------------------------
+
+record SdiFile from xml(root="fileSdI"):
+    ns "http://www.fatturapa.gov.it/sdi/ws/trasmissione/v1.0/types"
+    name: Text at "NomeFile"
+    file: Text at "File"
+
+record SdiReceipt from xml:
+    ns t "http://www.fatturapa.gov.it/sdi/ws/trasmissione/v1.0/types"
+    id: Text? at "IdentificativoSdI"
+    error: Text? at "Errore"
+
+entity EInvoice:
+    file_name: Text
+    content: Text
+    sdi_id: Text?
+
+event EInvoiceSent(invoice: EInvoice)
+
+on EInvoice created as i:
+    emit EInvoiceSent(invoice=i)
+
+outbound EInvoiceSent via sdi as e:
+    reply SdiReceipt
+    soap("", SdiFile(name=e.invoice.file_name, file=e.invoice.content), action="http://www.fatturapa.it/SdIRiceviFile/RiceviFile")
+
+on EInvoiceSent delivered as d:
+    d.event.invoice.sdi_id = d.reply?.id

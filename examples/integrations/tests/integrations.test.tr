@@ -1,0 +1,42 @@
+test "an order created in the shop keeps its id":
+    let o = Order(number="A-1", total=10.00)
+    expect sent OrderToShop(order=o)
+    deliver OrderToShop reply ShopOrder(id="gid://shopify/Order/1", name="A-1")
+    expect o.shop_id == "gid://shopify/Order/1"
+    expect o.state is Synced
+
+test "an order the shop refuses says why":
+    let o = Order(number="A-2", total=10.00)
+    deliver OrderToShop failed "acme.myshopify.com refused it: Name has already been taken"
+    expect o.state is Refused
+
+test "a transfer approved is sent again with the session of its approval":
+    let t = Transfer(reference="T-1", iban="IT60X0542811101000000123456", amount=250.00)
+    expect sent TransferOut(transfer=t)
+    t.sca_session = "sca-123"
+    t.approved()
+    expect sent TransferOut(transfer=t, sca="sca-123")
+
+test "a payment is asked back of Mollie":
+    receive PaymentFromMollie "id=tr_WDqYK6vllg" with p = file "tests/payloads/payment-tr_WDqYK6vllg.json"
+    expect Payment.where(x => x.mollie_id == "tr_WDqYK6vllg").first()?.status == "paid"
+
+test "a payment Mollie does not know changes nothing":
+    receive PaymentFromMollie "id=tr_missing" with p = none
+    expect Payment.where(x => x.mollie_id == "tr_missing").count() == 0
+
+test "a report is polled until it is ready":
+    clock 2026-12-01 09:00
+    let r = Report(period="2026-11")
+    deliver ReportWanted reply ReportJob(id="job-1", status="running")
+    expect r.state is Running
+    clock 2026-12-01 09:02
+    expect sent ReportPolled(report=r)
+    deliver ReportPolled reply ReportJob(id="job-1", status="done", url="https://files.reports.example.com/r/job-1.csv")
+    expect r.state is Ready
+    expect sent ReportFetched(report=r)
+
+test "an invoice sent to the SdI keeps its id":
+    let i = EInvoice(file_name="IT01234567890_00001.xml", content="PD94bWwgdmVyc2lvbj0iMS4wIj8+")
+    deliver EInvoiceSent reply SdiReceipt(id="111", error=none)
+    expect i.sdi_id == "111"

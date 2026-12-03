@@ -123,6 +123,25 @@ pub(crate) fn stmt(p: &mut Parser) {
                         p.bump_ctx();
                     }
                     expr(p);
+                    // `with p = file "tests/payment.json"`: what each `fetch` of the inbound
+                    // gets back, by its name (`none`: not found)
+                    if p.at_ctx("with") && p.nth(1) == IDENT && p.nth(2) == EQ {
+                        p.bump_ctx();
+                        loop {
+                            let c = p.start();
+                            super::name(p);
+                            p.expect(EQ);
+                            if p.at_ctx("file") && p.nth(1) != L_PAREN {
+                                p.bump_ctx();
+                            }
+                            expr(p);
+                            c.complete(p, OUTBOUND_CLAUSE);
+                            if !(p.at(COMMA) && p.nth(1) == IDENT && p.nth(2) == EQ) {
+                                break;
+                            }
+                            p.bump();
+                        }
+                    }
                     end_line(p);
                     m.complete(p, TEST_STMT);
                     return;

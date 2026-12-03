@@ -20,6 +20,7 @@ use typerule_store::source::{head, load_renames, renamed, Cache, DbSource, Renam
 use typerule_store::{materialized_formulas, Conn, Database, Sink};
 
 mod ai;
+mod answers;
 mod apps;
 mod comments;
 mod complete;
@@ -32,7 +33,10 @@ pub(crate) mod incoming;
 mod interfaces;
 mod local;
 mod merge;
+mod pages;
 mod sandbox;
+pub use answers::FetchAsk;
+pub use pages::PageRun;
 pub use sandbox::Modes;
 mod params;
 mod schema;
@@ -756,11 +760,24 @@ pub enum Job {
         version: String,
         reply: oneshot::Sender<Option<String>>,
     },
-    /// what a pull brought: its messages kept in the inbox, its cursor moved; how many new
+    /// what a pull brought: its messages kept in the inbox, its cursor moved; how many new,
+    /// and the request of its next page when it has one
     Pulled {
         inbound: String,
         result: crate::deliver::PullResult,
-        reply: oneshot::Sender<usize>,
+        run: Option<PageRun>,
+        reply: oneshot::Sender<(usize, Option<crate::deliver::Pull>)>,
+    },
+    /// the `fetch` lines of the messages to ask of their senders
+    Fetches {
+        reply: oneshot::Sender<Vec<FetchAsk>>,
+    },
+    /// what a fetch of message `id` got
+    Fetched {
+        id: u64,
+        index: usize,
+        result: Result<(u16, String, Option<u64>), String>,
+        reply: oneshot::Sender<()>,
     },
     /// the host's inbox: up to `limit` messages received handled; how many, and whether the
     /// model has any `inbound`
@@ -802,7 +819,9 @@ pub enum Job {
         /// its outcome (`d.reply`)
         fields: J,
         attempts: u64,
-        answer: Option<String>,
+        answer: Option<crate::deliver::Answer>,
+        /// the idempotency key it was sent with (`d.idempotency_key`)
+        key: String,
         reply: oneshot::Sender<Result<(), String>>,
     },
     People {
@@ -961,6 +980,10 @@ pub struct Engine {
     /// message among them can have been handled without being marked (the server stopped in
     /// between), so only those are looked for in the whole log
     inbox_recent: Option<Vec<String>>,
+    /// the `fetch` lines asked of the senders and not answered yet (`answers.rs`)
+    fetch_queue: Vec<FetchAsk>,
+    /// a fetch that failed, by message: the error its handling fails with
+    fetch_failed: HashMap<u64, String>,
     /// the analysis of each model in use (the project's, an app's), shared by the requests: kept
     /// with the model it is of, so that it never outlives it
     statics: Vec<(Rc<Checked>, Rc<typerule_runtime::Statics>)>,
@@ -1175,6 +1198,8 @@ impl Engine {
             uploads_pruned_at: None,
             agents_seen: HashMap::new(),
             inbox_recent: None,
+            fetch_queue: Vec::new(),
+            fetch_failed: HashMap::new(),
             statics: Vec::new(),
             tickets: Rc::new(RefCell::new(Vec::new())),
             unlogged: false,
@@ -1529,6 +1554,7 @@ impl Engine {
                     d.tx,
                 )
                 .and_then(|v| crate::deliver::built_of(&v))
+                .and_then(|b| self.read_files(b))
             });
             let mut plan = crate::deliver::plan(
                 &model.manifest,
@@ -1538,6 +1564,10 @@ impl Engine {
                 o.path.as_deref(),
                 built,
             );
+            plan.key = sent_key.clone();
+            if let crate::deliver::Send::Http { reads, .. } = &mut plan.send {
+                reads.errors_at = o.answer.errors_at.clone();
+            }
             let mut retry = crate::deliver::Retry::default();
             if let Some(s) = seconds(&p.retry_for) {
                 retry.for_s = s;
@@ -1882,59 +1912,25 @@ impl Engine {
                         headers: Vec::new(),
                         creds: Default::default(),
                         timeout: std::time::Duration::from_secs(60),
+                        method: "GET".into(),
+                        body: Vec::new(),
+                        pager: None,
                     }),
                     Err(e) => crate::ops!("error", "pull", "pull {}: {e}", i.name),
                 }
                 continue;
             }
-            // an HTTP service of another network: its agent makes the request
-            if let Some(c) = model
-                .manifest
-                .connection(&i.connection)
-                .filter(|c| c.agent.is_some())
-            {
-                let path = p
-                    .path
-                    .replace("{cursor}", &encode(cursor.as_deref().unwrap_or("")));
-                match crate::transport::Conn::of(&model.manifest, &i.connection) {
-                    Ok(conn) => out.push(crate::deliver::Pull {
-                        inbound: i.name.clone(),
-                        job: Some(crate::deliver::JobPull {
-                            job: crate::transport::Job::Fetch {
-                                conn,
-                                ask: crate::transport::Ask::Http { path },
-                            },
-                            agent: c.agent.clone(),
-                            env: self.env.clone(),
-                            // consent runs on the server only: refused for an agent's connection
-                            consent: None,
-                        }),
-                        url: String::new(),
-                        headers: Vec::new(),
-                        creds: Default::default(),
-                        timeout: std::time::Duration::from_secs(60),
-                    }),
-                    Err(e) => crate::ops!("error", "pull", "pull {}: {e}", i.name),
-                }
-                continue;
-            }
-            match crate::deliver::connection_request(&model.manifest, &self.env, &i.connection) {
-                Ok((base, headers, mut creds, timeout)) => {
-                    if let Some(u) = creds.consent.as_mut() {
-                        self.fill_consent(u);
-                    }
-                    let path = p
-                        .path
-                        .replace("{cursor}", &encode(cursor.as_deref().unwrap_or("")));
-                    out.push(crate::deliver::Pull {
-                        inbound: i.name.clone(),
-                        job: None,
-                        url: format!("{base}{path}"),
-                        headers,
-                        creds,
-                        timeout,
-                    })
-                }
+            // where it stopped within its pages, or the first page from the cursor
+            let run = typerule_store::deliveries::pull_page(&mut self.conn, &i.name)
+                .ok() // fallback: unreadable: the first page
+                .flatten()
+                .and_then(|p| serde_json::from_str::<PageRun>(&p).ok()) // fallback: a page not readable: the first one again
+                .unwrap_or(PageRun {
+                    from: cursor.clone(),
+                    ..Default::default()
+                });
+            match self.page_request(model, i, run) {
+                Ok(p) => out.push(p),
                 Err(e) => crate::ops!("error", "pull", "pull {}: {e}", i.name),
             }
         }
@@ -2080,15 +2076,20 @@ impl Engine {
     /// key, its hash; read as its record, else `rejected`), the cursor moved to the largest of
     /// theirs, and the time of the next pull, in one write. A failed pull is tried again sooner
     /// (or after `Retry-After`). Returns how many messages are new.
-    fn pulled(&mut self, inbound: &str, result: crate::deliver::PullResult) -> usize {
+    fn pulled(
+        &mut self,
+        inbound: &str,
+        result: crate::deliver::PullResult,
+        run: Option<PageRun>,
+    ) -> (usize, Option<crate::deliver::Pull>) {
         let checked = self.checked.clone();
         let Some(model) = checked.model.as_ref() else {
-            return 0;
+            return (0, None);
         };
         let Some(i) = model.inbounds.iter().find(|i| i.name == inbound) else {
-            return 0;
+            return (0, None);
         };
-        let Some(p) = &i.pull else { return 0 };
+        let Some(p) = &i.pull else { return (0, None) };
         let at = now();
         let stamp = |t: chrono::NaiveDateTime| t.format("%Y-%m-%dT%H:%M:%S").to_string();
         let every = match typerule_store::ops::eval_fixed(model, &p.every) {
@@ -2106,13 +2107,13 @@ impl Engine {
             let _ = s.side(move |c| {
                 typerule_store::deliveries::pulled(c, &n, &t, &nx, None, Some(&why))
             });
-            0
+            (0, None)
         };
         // what came, each with its origin on the other side, as bytes; and what was settled
         let mut items: Vec<(Option<String>, Vec<u8>, Option<String>)> = Vec::new();
         let mut settled: Vec<String> = Vec::new();
         let mut problems: Vec<String> = Vec::new();
-        let (status, body, retry_after) = match result {
+        let (status, body, retry_after, link) = match result {
             crate::deliver::PullResult::Http(Ok(r)) => r,
             crate::deliver::PullResult::Http(Err(e)) => return fail(self, e, None),
             crate::deliver::PullResult::Job(crate::transport::Outcome::Fetched(f)) => {
@@ -2121,7 +2122,7 @@ impl Engine {
                 }
                 settled = f.settled;
                 problems = f.problems;
-                (200, String::new(), None)
+                (200, String::new(), None, None)
             }
             crate::deliver::PullResult::Job(crate::transport::Outcome::Failed(f)) => {
                 return fail(self, f.text().to_string(), None)
@@ -2131,7 +2132,7 @@ impl Engine {
                 status,
                 body,
                 retry_after,
-            }) => (status, body, retry_after),
+            }) => (status, body, retry_after, None),
             crate::deliver::PullResult::Job(crate::transport::Outcome::Put) => {
                 return fail(self, "the job answered with no messages".into(), None)
             }
@@ -2155,6 +2156,27 @@ impl Engine {
                 Err(e) => return fail(self, format!("the answer is not JSON: {e}"), None),
             }
         };
+        // a GraphQL answer's errors are a pull that failed
+        if p.graphql {
+            if let Some(J::Array(errors)) = doc
+                .get("errors")
+                .filter(|e| e.as_array().is_some_and(|a| !a.is_empty()))
+            {
+                let said: Vec<String> = errors
+                    .iter()
+                    .map(|e| {
+                        e["message"]
+                            .as_str()
+                            .map_or_else(|| e.to_string(), str::to_string)
+                    })
+                    .collect();
+                return fail(
+                    self,
+                    format!("the query answered errors: {}", said.join("; ")),
+                    None,
+                );
+            }
+        }
         // the messages: the list in the page (`items Page.field`), or the answer itself
         let list = match &p.items {
             Some((page, field)) => {
@@ -2264,6 +2286,30 @@ impl Engine {
             stamp(at),
             stamp(at + chrono::Duration::seconds(every)),
         );
+        // the pages: the next one asked at once; the cursor moved once the last is read
+        let mut next_pull = None;
+        let mut page_kept: Option<Option<String>> = None;
+        if let Some(r) = run.as_ref().filter(|_| p.next.is_some()) {
+            match self.after_page(
+                model,
+                i,
+                &doc,
+                link.as_deref(),
+                kept.len(),
+                r,
+                cursor.take(),
+            ) {
+                Ok(a) => {
+                    cursor = a.cursor;
+                    if a.now {
+                        nx = t.clone();
+                    }
+                    page_kept = a.page;
+                    next_pull = a.next;
+                }
+                Err(e) => return fail(self, e, None),
+            }
+        }
         // a full page of a table that moved the cursor: more rows wait, the next pull is at
         // once (held back while the inbox has two pages of them to handle: `pulls`)
         if full && cursor.is_some() && cursor != old_cursor {
@@ -2312,19 +2358,23 @@ impl Engine {
             // the others came: the pull worked, and what did not is said with it
             let problem = (!problems.is_empty()).then(|| problems.join("; "));
             typerule_store::deliveries::pulled_with(cn, &n, &t, &nx, cursor.as_deref(), problem.as_deref(), true)?;
+            if let Some(page) = &page_kept {
+                typerule_store::deliveries::set_pull_page(cn, &n, page.as_deref())?;
+            }
             if again {
                 typerule_store::deliveries::pull_soon(cn, &n, &t)?;
             }
             Ok(new)
         });
-        r.unwrap_or_else(|e| {
+        let new = r.unwrap_or_else(|e| {
             crate::ops!(
                 "error",
                 "pull",
                 "pull {inbound}: the messages were not kept: {e}"
             );
             0
-        })
+        });
+        (new, next_pull)
     }
 
     /// Up to `limit` messages of the inbox handled, oldest first, each in a transaction of its
@@ -2396,6 +2446,15 @@ impl Engine {
                 .inbox_recent
                 .as_ref()
                 .is_some_and(|r| r.iter().any(|c| c.contains(&mark)));
+            // `fetch` lines: asked of the sender first, what they got kept with the message
+            let fetched = match inbound.filter(|i| !i.fetches.is_empty()) {
+                Some(i) => match self.fetch_step(model, i, &m) {
+                    Ok(Some(v)) => Ok(v),
+                    Ok(None) => continue,
+                    Err(e) => Err(e),
+                },
+                None => Ok(Vec::new()),
+            };
             let result: Result<u64, String> = (|| {
                 let i = model
                     .inbounds
@@ -2430,7 +2489,12 @@ impl Engine {
                     return r;
                 }
                 let doc = typerule_runtime::formats::read_message(model, &i.ty, &bytes)
+                    .and_then(|d| typerule_runtime::formats::take_files(model, d))
                     .map_err(|e| format!("{}: {e}", i.ty))?;
+                // its files (a part of a form, base64 in a document) kept before the code
+                let (doc, files) = doc;
+                self.keep_files(files)?;
+                let fetched = fetched.clone()?;
                 typerule_store::ops::handle_inbound(
                     &self.url,
                     model,
@@ -2439,6 +2503,7 @@ impl Engine {
                     self.sequencer.as_ref(),
                     i,
                     doc,
+                    &fetched,
                     m.marks.headers.as_deref(),
                     format!("inbound:{}#{} handled", i.name, m.id),
                     Some(self.schema.clone()),
@@ -2652,121 +2717,6 @@ impl Engine {
             want,
             value,
             format!("outbound:{event}#{id} {word}"),
-        );
-        if let Err(e) = r {
-            crate::ops!(
-                "error",
-                "delivery",
-                "outbound {event}#{id}: the reaction failed: {e}"
-            );
-            let (ev, stamp) = (
-                event.to_string(),
-                at.format("%Y-%m-%dT%H:%M:%S").to_string(),
-            );
-            let _ = self
-                .side(move |c| typerule_store::deliveries::log_reaction(c, id, &ev, &stamp, &e));
-        }
-    }
-
-    /// The reactions to the final outcome of event `id` (`on E delivered as d:`, `on E failed as
-    /// f:`), in a transaction of their own with the cause `outbound:E#id`. One that fails leaves
-    /// the outcome as it is (it is true: the receiver got it, or not) and goes to the event's log.
-    #[allow(clippy::too_many_arguments)]
-    fn outcome_reactions(
-        &mut self,
-        id: u64,
-        event: &str,
-        outcome: &typerule_store::deliveries::Outcome,
-        attempt: &typerule_store::deliveries::Attempt,
-        fields: &J,
-        attempts: u64,
-        answer: Option<&str>,
-    ) {
-        use typerule_runtime::V;
-        use typerule_store::deliveries::Outcome;
-        let (delivered, error) = match outcome {
-            Outcome::Delivered => (true, None),
-            Outcome::Failed { error } => (false, Some(error.clone())),
-            Outcome::Retry { .. } => return,
-        };
-        let checked = self.checked.clone();
-        let Some(model) = checked.model.as_ref() else {
-            return;
-        };
-        let at = now();
-        let text = |s: &str| V::Text(std::rc::Rc::from(s));
-        let event_fields: Vec<(Option<String>, V)> = fields
-            .as_object()
-            .map(|o| {
-                o.iter()
-                    .map(|(k, v)| (Some(k.clone()), typerule_runtime::codec::from_json(v)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut parts = vec![
-            (
-                Some("event".to_string()),
-                V::Tuple(std::rc::Rc::new(event_fields)),
-            ),
-            (Some("at".to_string()), V::DateTime(at)),
-            (Some("attempts".to_string()), V::Int(attempts as i64)),
-            (
-                Some("status".to_string()),
-                attempt.status.map_or(V::None, |s| V::Int(s as i64)),
-            ),
-            (
-                Some("response".to_string()),
-                attempt.excerpt.as_deref().map_or(V::None, text),
-            ),
-        ];
-        if let Some(e) = &error {
-            parts.push((Some("error".to_string()), text(e)));
-        }
-        // `reply T`: the answer read as a record `from json` or `from xml` (none if it does not
-        // fit, said in the log)
-        let mut reply_error = None;
-        if let Some(t) = model
-            .outbounds
-            .iter()
-            .find(|o| o.event == event)
-            .and_then(|o| o.reply.clone())
-        {
-            let reply = match answer.map(|a| typerule_runtime::formats::parse(model, &t, a)) {
-                Some(Ok(v)) => v,
-                Some(Err(e)) => {
-                    reply_error = Some(format!("the answer is not a {t}: {e}"));
-                    V::None
-                }
-                None => V::None,
-            };
-            parts.push((Some("reply".to_string()), reply));
-        }
-        let value = V::Tuple(std::rc::Rc::new(parts));
-        if let Some(e) = reply_error {
-            let (ev, stamp) = (
-                event.to_string(),
-                at.format("%Y-%m-%dT%H:%M:%S").to_string(),
-            );
-            let _ = self
-                .side(move |c| typerule_store::deliveries::log_reaction(c, id, &ev, &stamp, &e));
-        }
-        let r = typerule_store::ops::outcome_reactions(
-            &self.url,
-            model,
-            &checked.report,
-            at,
-            self.sequencer.as_ref(),
-            event,
-            if delivered {
-                typerule_ir::Trigger::Delivered
-            } else {
-                typerule_ir::Trigger::Failed
-            },
-            value,
-            format!(
-                "outbound:{event}#{id} {}",
-                if delivered { "delivered" } else { "failed" }
-            ),
         );
         if let Err(e) = r {
             crate::ops!(
@@ -3323,10 +3273,24 @@ impl Engine {
                 Job::Pulled {
                     inbound,
                     result,
+                    run,
                     reply,
                 } => {
                     self.save_consents();
-                    let _ = reply.send(self.pulled(&inbound, result));
+                    let _ = reply.send(self.pulled(&inbound, result, run));
+                }
+                Job::Fetches { reply } => {
+                    let _ = reply.send(std::mem::take(&mut self.fetch_queue));
+                }
+                Job::Fetched {
+                    id,
+                    index,
+                    result,
+                    reply,
+                } => {
+                    self.save_consents();
+                    self.fetched(id, index, result);
+                    let _ = reply.send(());
                 }
                 Job::Consent { step, reply } => {
                     let _ = reply.send(self.consent_step(step));
@@ -3350,6 +3314,7 @@ impl Engine {
                     fields,
                     attempts,
                     answer,
+                    key,
                     reply,
                 } => {
                     self.save_consents();
@@ -3366,7 +3331,8 @@ impl Engine {
                             &attempt,
                             &fields,
                             attempts + 1,
-                            answer.as_deref(),
+                            answer.as_ref(),
+                            &key,
                         );
                     }
                     let _ = reply.send(r.map(|_| ()));

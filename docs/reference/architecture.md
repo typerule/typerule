@@ -576,11 +576,11 @@ and [The outbox](/reference/flows-and-actions#the-outbox).
 flowchart TB
     subgraph incoming["In"]
         webhook["<b>Webhooks</b><br/><small>/in/conn · signatures checked</small>"]
-        pull["<b>pull … every …</b><br/><small>SFTP · FTP · IMAP · PEC · databases</small>"]
+        pull["<b>pull … every …</b><br/><small>HTTP pages · GraphQL · SFTP · FTP · IMAP · PEC · databases</small>"]
         endpoint["<b>endpoint</b><br/><small>answered at once</small>"]
     end
 
-    formats["<b>Formats</b><br/><small>record … from · JSON · XML · CSV · fixed width</small>"]
+    formats["<b>Formats</b><br/><small>record … from · JSON · XML · CSV · fixed width · multipart</small>"]
     inbox[("<b>Inbox</b>")]
     tx[["<b>A transaction</b><br/><small>reactions · rules · emit</small>"]]
     outbox[("<b>Outbox</b>")]
@@ -621,7 +621,16 @@ flowchart TB
 
 A connection in another network runs on an **agent**, the same `typerule` program installed
 there: it opens connections only outwards, takes the jobs of its connections and keeps their
-credentials. See [Variables and connections](/reference/connections) and
+credentials.
+
+The engine never waits for another system: what it needs of one is a job for the host. A pull
+of several pages is one job per page, the engine saying after each where the next is (the
+cursor moves once the last is read, `_typerule_cursors.page` keeps where a long one stops). A
+message whose inbound `fetch`es from its sender waits in the inbox while the host asks
+(`Job::Fetches`, `Job::Fetched`); what came back is kept with it (`_typerule_inbox.fetched`), so
+that it is handled again, replayed and tested the same. Files a request sends are read from the
+store of files as its plan is made; files an answer or a message brings (`reply File`, a
+multipart part, base64 in a document) are kept there before the code that names them runs. See [Variables and connections](/reference/connections) and
 [Documents, labels and signatures](/reference/documents).
 
 A file is uploaded once and named by its content:

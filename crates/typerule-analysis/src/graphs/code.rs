@@ -47,6 +47,7 @@ pub(super) fn word(t: &Trigger) -> &'static str {
     match t {
         Trigger::Delivered => "delivered",
         Trigger::Failed => "failed",
+        Trigger::Held => "held",
         Trigger::Expired => "expired",
         Trigger::Skipped => "skipped",
         Trigger::Rejected => "rejected",

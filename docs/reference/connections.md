@@ -151,7 +151,7 @@ side; the others are variables `<NAME>__<SETTING>`.
 | `url` | the base address, `https://` (plain `http://` only with `insecure = true`); it may start with a value of the sign-in, `"{oauth2.instance_url}/services/data/v60.0"` ([below](#values-that-come-with-a-sign-in)) |
 | `bearer` | sends `Authorization: Bearer <value>` |
 | `api_key`, `api_key_header`, `api_key_prefix`, `api_key_query` | sends the key in a header (`X-Api-Key` when not given), after a prefix (`api_key_prefix = "apikey "`: `Authorization: apikey <key>`), or as a query parameter of every request (`api_key_query = "token"`) |
-| `user`, `password` | HTTP basic authentication |
+| `user`, `password` | HTTP basic authentication; with a secret `user`, the password may be written here when it is no secret (`password = ""`: Stripe's and Pleo's key as the user, Freshdesk's `"X"`) |
 | `login_url`, `login_…` | a login that returns a token ([below](#a-login-that-returns-a-token)) |
 | `oauth2_token_url`, `client_id`, `client_secret`, `scope`, `client_auth` | OAuth2 client credentials (below) |
 | `oauth2_grant` | `"password"`, `"jwt_bearer"` ([below](#more-grants-of-oauth2)), or `"authorization_code"` with `oauth2_authorize_url`: the consent of a user ([below](#oauth2-with-the-users-consent)) |
@@ -168,6 +168,10 @@ side; the others are variables `<NAME>__<SETTING>`.
 | `insecure` | `true` allows `http://`: for a test receiver on your machine |
 | `headers` | headers sent with every request: `headers = { "Stripe-Version" = "2025-09-30.clover" }`, the version of an API pinned; a value may be a variable, secret ones too (`{ var = "FABRICK_KEY" }`), a template (`{ template = "dev:{DEV_TOKEN}" }`) or use a value of the sign-in (`"{oauth2.account_id}"`). Not the authentication, the type of the body, the idempotency key nor `TypeRule-…`, which are TypeRule's |
 | `idempotency_header` | the header the idempotency key goes in: `Idempotency-Key` when not given, `"PayPal-Request-Id"`, or `false` to send none ([below](#idempotency)) |
+| `body_credentials`, `query_credentials`, `request_id_header`, `oauth2_appsecret_proof` | credentials added to each body or query as it goes out, a new id per attempt, Meta's proof of the token ([below](#credentials-in-the-body-and-the-query)) |
+| `soap_version`, `soap_user`, `soap_password`, `soap_password_type` | SOAP's envelope and WS-Security ([below](#soap)) |
+| `hold_on` | statuses of an answer that wait for a person instead of failing: `[428]` ([below](#answers-that-wait-for-a-person)) |
+| `allow_urls` | addresses a request may go to besides the connection's url: `["https://hooks.zapier.com/"]` ([below](#addresses-besides-the-connections)) |
 
 One authentication at most: `bearer`, `api_key`, `user` and `password`, OAuth2 (any grant), a
 login, OAuth 1.0a, AWS or Azure; two are refused (`one authentication only: bearer, login_url`).
@@ -217,6 +221,47 @@ headers = { "Auth-Schema" = "S2S", "Api-Key" = { var = "FABRICK_KEY" }, "X-Time-
 A key in the query is added as the request goes out: it is never in the log, an error or a
 captured request, which show the host only. A header whose value is a secret is hidden in a
 captured request like the authentication.
+
+### Credentials in the body and the query
+
+Some APIs want their key where no header goes: in each body (Fattura24's `apiKey`), as several
+parameters of the query (WooCommerce's `consumer_key` and `consumer_secret`), with a new id per
+request (Nexi's `Correlation-Id`), or with a proof of the token (Meta's `appsecret_proof`):
+
+```toml
+[connections.fattura24]
+kind = "http"
+url = "https://www.app.fattura24.com/api/v0.3"
+body_credentials = { apiKey = { var = "F24_KEY" } }
+
+[connections.woo]
+kind = "http"
+url = "https://shop.example.com/wp-json/wc/v3"
+query_credentials = { consumer_key = { var = "WC_KEY" }, consumer_secret = { var = "WC_SECRET" } }
+
+[connections.nexi]
+kind = "http"
+url = "https://xpay.nexigroup.com/api/phoenix-0.0/psp/api/v1"
+api_key = { var = "NEXI_KEY" }
+api_key_header = "X-Api-Key"
+request_id_header = "Correlation-Id"
+
+[connections.meta]
+kind = "http"
+url = "https://graph.facebook.com/v21.0"
+bearer = { var = "META_TOKEN" }
+oauth2_appsecret_proof = { var = "META_APP_SECRET" }
+```
+
+| Key | Meaning |
+|---|---|
+| `body_credentials` | fields added to every body that is a JSON object or a form, each a secret variable (or a template of one) |
+| `query_credentials` | parameters of the query of every request and pull, each a secret variable |
+| `request_id_header` | a header with a new UUID at every attempt |
+| `oauth2_appsecret_proof` | `appsecret_proof`, the hex HMAC-SHA256 of the access token with this secret, in the query of every request: with `bearer`, OAuth2 or a login |
+
+All of them are added as the request goes out, before its signatures: never in a plan, a
+captured request, the log or an error.
 
 ### A login that returns a token
 
@@ -325,6 +370,7 @@ token (DocuSign's `base_uri` at `/oauth/userinfo`). The connection names them:
 |---|---|
 | `oauth2_values` | fields of the token's answer kept with the token: `["instance_url"]` |
 | `oauth2_userinfo_url`, `oauth2_userinfo_values` | a url asked with the token once it is got (in the token's header, with its prefix), and the values read from its answer by name and path: `{ base_uri = "accounts[0].base_uri" }`; an answer that is a list starts with its index (Xero's `https://api.xero.com/connections`: `{ tenant = "[0].tenantId" }`) |
+| `oauth2_callback_values` | with the user's consent: parameters the provider adds to the redirect of the consent, kept with the tokens: `["realmId"]` (QuickBooks' company), `["domain_prefix"]` (Lightspeed's store) |
 
 `url` and `headers` use them as `{oauth2.<name>}`: `url = "{oauth2.instance_url}/services/data/v60.0"`,
 `headers = { "xero-tenant-id" = "{oauth2.tenant}" }`. A url made of them is checked when it is
@@ -333,6 +379,23 @@ asked after the consent and kept sealed with the tokens; a refresh keeps them, a
 userinfo again only when a value is missing. For the other grants they are kept with the token
 in memory. They are never shown in the log, the API or the studio. A request whose sign-in
 did not give a value waits, saying which one.
+
+```toml
+[connections.quickbooks]
+kind = "http"
+url = "https://quickbooks.api.intuit.com/v3/company/{oauth2.realmId}"
+oauth2_grant = "authorization_code"
+oauth2_authorize_url = "https://appcenter.intuit.com/connect/oauth2"
+oauth2_token_url = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
+client_id = { var = "QBO_CLIENT_ID" }
+client_secret = { var = "QBO_CLIENT_SECRET" }
+scope = "com.intuit.quickbooks.accounting"
+oauth2_callback_values = ["realmId"]
+```
+
+Where the host keeps the tokens ([below](#tokens-given-by-the-host)), it gives the values of the
+redirect in its `values` like the others, by the names of `oauth2_callback_values`
+(`{"realmId": "9130…"}`).
 
 ### Signing each request
 
@@ -882,14 +945,219 @@ on OrderPlaced delivered as d:
 | `e` | the event: its fields, as they were emitted |
 | The data | read **as it was when the event was emitted**: every attempt builds the same request, even a day later and after the order changed. The content is decided at `emit`; the block decides its shape |
 | No writes | the block builds the request and nothing else: an assignment of a field, an `emit`, a record created (`Lookup(…)`, not a value of a `record`), an action run, a `delete` there is an error (write in the transaction that emits, or in `on … delivered`) |
-| The request | the block ends with it. HTTP: `post(path, body)`, `put(path, body)`, `patch(path, body)`, `delete(path)`; the path is appended to the connection's url (and to the outbound's `path`), the body is a record `from json` (sent as `application/json`), a record `from xml` (sent as `application/xml`) or text. SMTP: `email(to=…, subject=…, body=…, html=…, attachments=[…])`, by name, `to` always (`to`, `subject`, `body` and `html` are text; with `html`, the email has both versions; `attachments`, the [documents](/reference/documents) rendered) |
-| `reply T` | the first line of the block: the answer of a 2xx, read as a record `from json` or `from xml`, is `d.reply` in `on … delivered` (none when it does not fit, said in the log) |
+| The request | the block ends with it. HTTP: `post(path, body)`, `put(path, body)`, `patch(path, body)`, `delete(path)`, `get(path)`, `head(path)`, and [`soap(…)`](#soap) and [`graphql(…)`](#graphql); the path is appended to the connection's url (and to the outbound's `path`), or is an address its [`allow_urls`](#addresses-besides-the-connections) allow; the body is a record `from json` (sent as `application/json`), `from form`, `from xml` (sent as `application/xml`) or `from multipart`, text, a `File` or a document rendered ([Files and forms](#files-and-forms)). Every request takes `headers = {"Dropbox-API-Arg": json(args)}`: pairs of a name and a text, a pair whose value is none not sent; not the authentication, the type and length of the body, the idempotency key nor `TypeRule-…`, which are TypeRule's. A body of text written by the code says its type with `content_type = "text/csv"` (Salesforce Bulk's CSV, `application/vnd.api+json`). SMTP: `email(to=…, subject=…, body=…, html=…, attachments=[…])`, by name, `to` always (`to`, `subject`, `body` and `html` are text; with `html`, the email has both versions; `attachments`, the [documents](/reference/documents) rendered) |
+| `reply T` | the first line of the block: the answer of a 2xx, read as a record `from json` or `from xml`, is `d.reply` in `on … delivered` (none when it does not fit, said in the log); `reply File` keeps the answer as it is, as a file ([Files and forms](#files-and-forms)) |
+| `reply T at "data.orderCreate.order"` | the reply is the value at that path of a JSON answer (a SOAP answer's Body is read without it) |
+| `reply T else E` | an answer that is not a 2xx is read as `E`: `d.error_reply` in `on … failed` and `on … held` (none when it does not fit) |
+| `errors at "data.orderCreate.userErrors"` | a GraphQL answer whose list at that path is not empty fails for good, with their messages ([GraphQL](#graphql)) |
 | A block that fails | (a bug, a record that no longer exists) the event waits, without a time limit, for a deploy that fixes it; the error is in its log |
 
 The headers, the authentication, the signature and the idempotency key are the connection's,
 as for a webhook. The block reads `e.idempotency_key`, the key the request is sent with, and
 `e.idempotency_uuid`, a UUID made from it, for a receiver that wants it in the body
 ([Idempotency](#idempotency)); a field of the event with one of those names wins.
+
+```typerule
+outbound OrderAsked via shop as e:
+    reply ShopStatus else ShopError
+    get(f"/orders/{e.order.number}", headers = {"X-Trace": e.idempotency_key})
+
+on OrderAsked delivered as d:
+    d.event.order.note = d.header("Location") ?? d.reply?.status
+
+on OrderAsked failed as f:
+    f.event.order.note = f.error_reply?.message ?? f.error
+```
+
+### Answers that wait for a person
+
+Some answers say that a person must act before the request can go: Qonto answers a transfer
+with `428` and the session of a strong authentication, Wise with `403` and `x-2fa-approval`.
+The connection names those statuses; such an answer leaves the event **held**, not failed, and
+runs `on E held as h:` with the answer (`h.status`, `h.header(…)`, `h.body`, `h.error`):
+
+```toml
+[connections.qonto]
+kind = "http"
+url = "https://thirdparty.qonto.com/v2"
+api_key = { template = "{QONTO_LOGIN}:{QONTO_SECRET}" }
+api_key_header = "Authorization"
+idempotency_header = "X-Qonto-Idempotency-Key"
+hold_on = [428]
+```
+
+```typerule
+entity Transfer:
+    reference: Text unique
+    iban: Text
+    amount: Decimal
+    sca_session: Text?
+
+    action approved():
+        emit TransferOut(transfer=self, sca=sca_session)
+
+event TransferOut(transfer: Transfer, sca: Text?)
+
+outbound TransferOut via qonto as e:
+    key f"transfer-{e.transfer.reference}"         # the same key when it goes again
+    post("/sepa/transfers", QontoTransfer(reference=e.transfer.reference, iban=e.transfer.iban, amount=e.transfer.amount), headers = {"X-Qonto-Sca-Session-Token": e.sca})
+
+on TransferOut held as h:
+    h.event.transfer.sca_session = h.header("X-Qonto-Sca-Session-Token")
+```
+
+The person approves in their app; the app learns it (polling the session with a `get` on a
+timed rule, or a webhook) and emits the event again with what the provider wants, here the
+session's header: a new event, with the same `key`, so the provider sees the same request.
+A held event stays in the outbox, `held`, until it is skipped (or retried as it was:
+`typerule outbox retry`); one of an `ordered by` holds back the next of its value. A connection
+whose statuses only sometimes need a person (Wise's `403` is also a refused key) gets a
+connection of its own for those requests. The whole flow, tested: `examples/integrations`.
+
+### Files and forms
+
+| Request | Sent as |
+|---|---|
+| `put(path, f)`, `post(path, f)`, `f` a `File` | its bytes, with the type of the file kept (Dropbox's and Drive's uploads, Graph's `PUT …/content`) |
+| `post(path, render(Doc(…)))` | the bytes of the document rendered, with its type |
+| `post(path, Upload(…))`, a record `from multipart` | `multipart/form-data`: each field a part, a `File` field a part with its name and type (DocuSign, Yousign, Sendcloud) |
+| a record `from json` or `from xml` with a `File` field | the document, the file's bytes in base64 where the field is (DocuSign's `documentBase64`) |
+
+```typerule
+record SignatureUpload from multipart:
+    nature: Text
+    file: File                                   # the part `file`, its name and type kept
+
+outbound ContractToSign via yousign as e:
+    post(f"/signature_requests/{e.request}/documents", SignatureUpload(nature="signable_document", file=e.contract.pdf ?? ""))
+
+outbound LabelAsked via carrier as e:
+    reply File                                   # a label in PDF or ZPL, as it is
+    get(f"/shipments/{e.shipment.number}/label")
+
+on LabelAsked delivered as d:
+    d.event.shipment.label = d.reply
+```
+
+A file of an answer (`reply File`) or of a message is kept in the store of files, named by
+its hash, with its name (`Content-Disposition`) and its type (told from its bytes when it is
+not said), before the code that names it runs. A `File` field of a record `from json` or
+`from xml` is read from base64 text (the labels inside DHL's and UPS's answers):
+`pdf: File at "label.data"`.
+
+### Addresses besides the connection's
+
+A request goes to the connection's url, unless its path is an address one of the
+connection's `allow_urls` starts: Zapier's REST hooks give the address to post to when they
+subscribe, the app keeps it and posts there.
+
+```toml
+[connections.zapier]
+kind = "http"
+url = "https://hooks.zapier.com"
+allow_urls = ["https://hooks.zapier.com/"]
+```
+
+```typerule
+outbound OrderToZap via zapier as e:
+    post(e.subscription.target_url, ZapOrder(number=e.order.number))
+```
+
+Each address ends with `/` and is matched from its start; an address under the connection's
+own url is allowed too; any other is refused, the event waiting (`not under the connection's
+url nor one of its allow_urls`). The connection's
+authentication goes with these requests too, and on TypeRule Cloud they reach public
+addresses only, like the others.
+
+### SOAP
+
+`soap(path, body, action = "…")` sends the record `from xml` in a SOAP envelope; `reply T`
+reads the element in the Body of the answer; a Fault fails it, for good when it is the
+sender's (`soap:Client`, `env:Sender`), tried again when it is the receiver's.
+
+```toml
+[connections.sdi]
+kind = "http"
+url = "https://servizi.fatturapa.it/ricevi_file"
+soap_version = "1.1"                      # the default; "1.2" puts the action in the type
+soap_user = "acme"
+soap_password = { var = "SDI_PASSWORD" }  # a WS-Security UsernameToken in each envelope
+```
+
+```typerule
+record SdiFile from xml(root="fileSdI"):
+    ns "http://www.fatturapa.gov.it/sdi/ws/trasmissione/v1.0/types"
+    name: Text at "NomeFile"
+    file: Text at "File"
+
+outbound EInvoiceSent via sdi as e:
+    reply SdiReceipt
+    soap("", SdiFile(name=e.invoice.file_name, file=e.invoice.content), action="http://www.fatturapa.it/SdIRiceviFile/RiceviFile")
+```
+
+| Key | Meaning |
+|---|---|
+| `soap_version` | `"1.1"`: `text/xml` with the header `SOAPAction`; `"1.2"`: `application/soap+xml; action="…"` |
+| `soap_user`, `soap_password` | a WS-Security `UsernameToken` in the envelope's Header, added as it goes out (never in a capture) |
+| `soap_password_type` | `"text"` (PasswordText, the default) or `"digest"` (PasswordDigest: base64 of the SHA-1 of a nonce, the time and the password) |
+
+### GraphQL
+
+`graphql(query, variables)` posts `{"query", "variables"}` (a record `from json`, or none) to
+the connection's url and the outbound's `path`. `reply T at "…"` reads the reply in `data`;
+`errors` in the answer fail it (for good, but a cost limit, `THROTTLED`, is tried again), and
+so do the errors of the mutation's own payload with `errors at`:
+
+```typerule
+outbound OrderToShop via shop as e:
+    reply ShopOrder at "data.orderCreate.order"
+    errors at "data.orderCreate.userErrors"
+    graphql("mutation($order: OrderCreateOrderInput!) { orderCreate(order: $order) { order { id name } userErrors { field message } } }", OrderVars(order=OrderInput(name=e.order.number, total=e.order.total)))
+```
+
+A GraphQL pull: [Pages](#pages).
+
+### A job that takes a while
+
+Bulk exports and reports (Shopify's bulk operations, Amazon's reports, Salesforce Bulk) are
+asked, polled, then downloaded: three outbounds and a timed rule, each step a record's state.
+
+```typerule
+on Report created as r:
+    r.asked_at = now()
+    emit ReportWanted(report=r)
+
+outbound ReportWanted via reports as e:
+    reply ReportJob
+    post("/reports", f"{{\"period\": \"{e.report.period}\"}}")
+
+on ReportWanted delivered as d:
+    d.event.report.job = d.reply?.id
+    d.event.report.state = Running
+
+on Report becomes state is Running and now() >= (asked_at ?? now()) + 1 minutes as r converges:
+    r.asked_at = now()
+    emit ReportPolled(report=r)
+
+outbound ReportPolled via reports as e:
+    reply ReportJob
+    let job = e.report.job ?? ""
+    get(f"/reports/{job}")
+
+on ReportPolled delivered as d:
+    if d.reply?.status == "done":
+        d.event.report.url = d.reply?.url
+        d.event.report.state = Ready
+        emit ReportFetched(report=d.event.report)
+
+outbound ReportFetched via reports as e:
+    reply File
+    get(e.report.url ?? "")                     # the address of its allow_urls
+
+on ReportFetched delivered as d:
+    d.event.report.file = d.reply
+    d.event.report.state = Kept
+```
 
 ### The policy: how long, when, in what order
 
@@ -1126,12 +1394,19 @@ on OrderPlaced failed as f:
 | `d.attempts` | the attempts made, this one included |
 | `d.status` | the HTTP status or the SMTP reply code (optional) |
 | `d.response` | the beginning of the answer (optional) |
-| `f.error` | for `failed` only: why |
+| `d.body` | the answer, its first 64 KB as text (optional) |
+| `d.header("Location")` | a header of the answer, by its name in any case (optional); `d.headers`, all of them as pairs |
+| `d.idempotency_key` | the key it was sent with |
+| `d.error_reply` | with `reply T else E`: an answer that is not a 2xx, read as an `E` (optional) |
+| `f.error` | for `failed` and `held` only: why |
 
 The event must have an `outbound`: `` `Orphan` has no `outbound`: nothing delivers it, so it is
 never delivered or failed ``. A reaction that fails does not change the outcome (the receiver
 got the event, or not): the error goes to the event's log (`typerule outbox log`), as a step
 `reaction`.
+
+An answer that waits for a person runs `on OrderPlaced held as h:`, with what `failed` has
+([Answers that wait for a person](#answers-that-wait-for-a-person)).
 
 An event that is not sent has reactions too: `on OrderPlaced expired as x:` (its `expires
 after` passed) and `on OrderPlaced skipped as x:` (its `unless` held), with `x.event`, `x.at`,
@@ -1162,12 +1437,14 @@ on OrderIn rejected as r:
 | HTTP 2xx, SMTP accepted | delivered |
 | HTTP 408, 429 or 5xx, a timeout, no connection, SMTP 4xx | tried again: after 30 s, then twice as long each time up to an hour, for a day; a 429 or 503 with `Retry-After` (in seconds) waits at least that long, up to an hour |
 | HTTP 401 or 403 | tried again in the same way: the connection's credentials were refused, and a renewed token should not cost the events |
+| a status of the connection's `hold_on` | held: it waits for a person, `on … held` runs |
+| GraphQL `errors` (or those `errors at` names) in a 2xx, a SOAP Fault of the sender | failed for good (a cost limit, `THROTTLED`, or the receiver's Fault: tried again) |
 | any other HTTP answer (a 4xx, a redirect: redirects are not followed), SMTP 5xx | failed for good |
 | a day of failed attempts | failed for good |
 | a value missing where the app runs (a variable the connection needs) | waits, without a time limit, until the configuration is fixed |
 
 Each event has a state: `pending` (waiting for its next attempt), `delivered`, `failed` (for
-good), `skipped` (by `unless`, or by hand with a reason), `expired` (`expires after`) or
+good), `held` (for a person), `skipped` (by `unless`, or by hand with a reason), `expired` (`expires after`) or
 `superseded` (`latest by`). Every attempt is written to the event's **log**
 with the date and time, the connection, how long it took, the HTTP status or SMTP reply, the
 error and the beginning of the answer; so is every `retry` and `skip`, with who asked and why.
@@ -1400,10 +1677,46 @@ What is echoed is sent as `text/plain` with `X-Content-Type-Options: nosniff`.
 
 ### What comes in, what is answered
 
-A message is read as its record: a body `from json`, `from xml` (a SOAP message, the SdI), or
-`from form` (`application/x-www-form-urlencoded`: Twilio, Mollie's `id=…`, Mailchimp). A `GET`
-with a query to an inbound's path is a message too (a sender that calls back with a `GET`): its
-query is read as the record, `from form` as it is, `from json` as an object of texts.
+A message is read as its record: a body `from json`, `from xml`, `from form`
+(`application/x-www-form-urlencoded`: Twilio, Mollie's `id=…`, Mailchimp) or `from multipart`
+(`multipart/form-data`: a program that uploads a file, Danea Easyfatt's catalogue; its files
+kept in the store of files, the fields naming them). A `GET` with a query to an inbound's path
+is a message too (a sender that calls back with a `GET`): its query is read as the record,
+`from form` as it is, `from json` as an object of texts.
+
+A SOAP message (Salesforce's Outbound Messages, the SdI calling an intermediary) is read in its
+Body: the record `from xml` is the element inside it (unless its `root` is the `Envelope`
+itself), and `inbound_reply` answers with the envelope the sender wants:
+
+```toml
+[connections.salesforce]
+kind = "http"
+url = "https://acme.my.salesforce.com"
+inbound_signature = "query"                    # a secret in the address given to Salesforce
+inbound_secret_param = "key"
+inbound_secret = { var = "SF_OUTBOUND_KEY" }
+inbound_reply = "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\"><soapenv:Body><notificationsResponse xmlns=\"http://soap.sforce.com/2005/09/outbound\"><Ack>true</Ack></notificationsResponse></soapenv:Body></soapenv:Envelope>"
+inbound_reply_type = "text/xml"
+```
+
+```typerule
+record SfAccount from xml:
+    ns sf "urn:sobject.enterprise.soap.sforce.com"
+    id: Text at "sf:Id"
+    name: Text at "sf:Name"
+
+record SfNotifications from xml(root="o:notifications"):
+    ns o "http://soap.sforce.com/2005/09/outbound"
+    organization: Text at "o:OrganizationId"
+    accounts: [SfAccount] at "o:Notification/o:sObject"
+
+inbound AccountsFromSalesforce via salesforce path "/accounts" as m: SfNotifications:
+    if m.organization != env.SF_ORGANIZATION_ID:
+        fail "another organization"
+    for a in m.accounts:
+        let c = Customer.where(x => x.salesforce_id == a.id).first() ?? Customer(salesforce_id=a.id, name=a.name)
+        c.name = a.name
+```
 
 The sender gets `202` and `{"id": …}` (`200` for a duplicate). A sender that wants another
 answer has it with `inbound_reply`, sent with `200` for every message kept: `"[accepted]"`
@@ -1432,6 +1745,50 @@ A message is kept with its headers, so that it is handled again as it came (`typ
 retry`, a replay): all of them but its credentials, never kept: `Authorization`, cookies, the
 signature's header and any header whose name says signature, secret, token, password or API
 key.
+
+### Asked back: `fetch`
+
+Some senders say only what changed, not what it is: Mollie's classic webhook is `id=tr_…`,
+SumUp's, Satispay's, BigCommerce's, Dropbox's and Microsoft Graph's notifications name the
+object. `fetch` lines, after `key`, ask the sender for it through the inbound's connection
+(its url, its authentication) before the code runs:
+
+```toml
+[connections.mollie]
+kind = "http"
+url = "https://api.mollie.com"
+bearer = { var = "MOLLIE_KEY" }
+inbound_signature = "none"                # the payment is asked of Mollie: what it says is true
+inbound_unsigned = true
+```
+
+```typerule
+record MollieHook from form:
+    id: Text
+
+record MolliePayment from json:
+    id: Text
+    status: Text
+    order: Text? at "metadata.order"
+
+inbound PaymentFromMollie via mollie path "/payments" as m: MollieHook:
+    key m.id
+    fetch f"/v2/payments/{m.id}" as p: MolliePayment?
+    if let pay = p:
+        let n = Payment(mollie_id=pay.id, status=pay.status)
+```
+
+| Rule | Detail |
+|---|---|
+| The request | a `GET` of the path (text, made of the message and the lines before it) on the connection's url, or an address under it or under its `allow_urls` (Etsy's `resource_url`), with its authentication |
+| In order | several lines ask one after the other: a later path may use what an earlier one got |
+| The answer | read as the line's record (`from json` or `from xml`, its files kept), bound for the lines after it and the code; with `T?`, a `404` is none, else it fails the message |
+| A failure | (no answer, a `5xx`, a `404` of a `T`) fails the message as its code would: tried again as `retry for` says, else `rejected` |
+| Kept | what each line got is kept with the message: `typerule inbox retry`, a replay and a test handle it with the same answers, without asking again |
+| Where | asked only where the app delivers its events (production on TypeRule Cloud, `typerule dev` with its values); elsewhere the message waits |
+
+A test gives what each line gets back: `receive PaymentFromMollie "id=tr_1" with p = file
+"tests/payloads/tr_1.json"` ([Testing](/reference/testing#integrations)).
 
 ### The policy of an inbound
 
@@ -1496,6 +1853,57 @@ inbound OrderPulled via shop as m: ShopOrder:
 | `pull "path" every D` | a `GET` of the connection's url and `path` every `D` (a minute at least), with the connection's authentication; `{cursor}` in the path is replaced by the cursor (empty the first time), encoded for a url |
 | `items Page.field` | the answer is a `Page` and its `field` (a list of the inbound's record) holds the messages; without it the answer is that list |
 | `cursor m.field` | of each message; the largest becomes the cursor, kept with the messages in one write, so that the next pull starts there. Ask for `>=` rather than `>`: what is seen twice is a duplicate of its `key`, what falls between two pulls is not lost |
+
+### Pages
+
+An answer that holds one page of what changed says where the next is; `next` follows the
+pages until there are none, one after the other, in the same pull:
+
+| Line | The next page | The last |
+|---|---|---|
+| `next link` | the address of the answer's `Link: <…>; rel="next"` (GitHub, Shopify's REST) | no `rel="next"` |
+| `next page` | `{page}` in the path, from 1 (`next page 0`: from 0) | a page without messages |
+| `next offset 100` | `{offset}` in the path, from 0, by 100; `{limit}` is 100 | a page with fewer than 100 |
+| `next Page.next_cursor` | the value of the answer at that field (`Text?` or `Int?`, by its `at`): `{page}` in the path, empty the first time, or the address of the next page itself when it is one (`@odata.nextLink`, HubSpot's `paging.next.link`, Salesforce's `nextRecordsUrl` from `/`) | none or empty |
+| `… while Page.has_more` | (with any of them) | a page whose `Bool` field is not true (Stripe's `has_more`, `pageInfo.hasNextPage`) |
+
+```typerule
+record Invoices from json:
+    data: [XeroInvoice] at "Invoices"
+
+inbound InvoicesFromXero via xero as m: XeroInvoice:
+    pull "/Invoices?where=UpdatedDateUTC>={cursor}&page={page}" every 15 minutes
+    items Invoices.data
+    next page
+    cursor m.updated
+    key m.id
+    let i = Bill(number=m.number)
+```
+
+Every page of a pull asks from the same `{cursor}`: the cursor moves once the last page is
+read. A pull reads at most 50 pages; one with more keeps where it stopped and goes on at once,
+from there. A page that fails fails the pull, which starts again from its cursor (what was read
+twice is a duplicate of its `key`). An address of a next page must be on the connection's
+host. Through an agent, only the pages of a path (`page`, `offset`, a token in `{page}`).
+
+**GraphQL.** `pull graphql "query(…) { … }" every 15 minutes` posts the query to the
+connection's url with the variables `cursor` (the cursor) and `page` (the page: the token of
+`next Page.field`, the number of `next page`; `offset` and `limit` for `next offset`); the
+messages are in `data` (`items Page.field`, with its `at`), and `errors` fail the pull:
+
+```typerule
+record ShopOrders from json:
+    orders: [ShopOrder] at "data.orders.nodes"
+    end: Text? at "data.orders.pageInfo.endCursor"
+    more: Bool at "data.orders.pageInfo.hasNextPage"
+
+inbound OrdersFromShop via shop as m: ShopOrder:
+    pull graphql "query($page: String) { orders(first: 100, after: $page) { nodes { id name } pageInfo { hasNextPage endCursor } } }" every 15 minutes
+    items ShopOrders.orders
+    next ShopOrders.end while ShopOrders.more
+    key m.id
+    let o = Order(number=m.name)
+```
 
 Each message pulled is kept and handled as one sent in: the same states, duplicates, log
 and commands. A pull that fails (no answer, not a 2xx, not JSON) is tried again within five
@@ -1901,6 +2309,7 @@ there, where it is, what type it has. Five formats are read and written:
 | CSV | `record PosRow from csv(sep=";"):` | `PosRow.parse_rows(text)`, a `[PosRow]` | `rows.csv()` |
 | Fixed-width | `record CbiRow from fixed:` | `CbiRow.parse_rows(text)`, a `[CbiRow]` | `rows.fixed()` |
 | Form | `record StripeCharge from form:` | `StripeCharge.parse(text)` | `charge.form()` |
+| Multipart form | `record Upload from multipart:` | a message of an `inbound` | the body of a request |
 
 Reading and writing are pure functions, the same text always giving the same records: they
 can be used in functions and tests, and to build what an [`outbound`](#outbound) sends (a
@@ -2048,6 +2457,23 @@ StripeSession(mode="payment", reference="A-1", lines=[StripeLine(quantity=2, nam
 The values are text: an optional without a value is left out, `true` and `false` are read as
 such (and `1`, `0`), a list may also come as `tags[]=a&tags[]=b`.
 
+### Multipart forms
+
+A multipart form (`multipart/form-data`) is how files are uploaded with their fields: a field
+is the part of its name, or of `at "name"`; a value as text (the types of a form), or a `File`
+(its bytes, its name and its type); a list of files is the parts of one name.
+
+```typerule
+record CatalogueUpload from multipart:
+    shop: Text at "shopname"
+    catalogue: File at "file"
+    pictures: [File] at "picture"
+```
+
+An `inbound` of such a record keeps its files in the store of files before the code runs (the
+field names each by its hash); a request with one sends each file's bytes with its name and
+type ([Files and forms](#files-and-forms)). A part may not be a record.
+
 ### Fixed-width
 
 The files of banks (CBI), of legacy systems and of AS/400: each field has its columns, from 1,
@@ -2107,6 +2533,7 @@ record 3, bytes 16..19 (`amount`): not a packed decimal: its last half-byte (0x7
 | `format "…"` | how a date or an instant is written (`format "%d/%m/%Y"`, chrono's patterns), or the text of true and false (`format "S/N"`). Refused on other types |
 | `decimals N` | a `Decimal` is written with exactly `N` decimals (`12.50`); one with more is refused, not rounded (round it first). Refused on other types |
 | Not in a format | a record of the database (`Customer`): send its id, or a record `from` the format made of its fields; amounts with a currency: a `Decimal` and a `Code`. A record inside one is `from` the same format |
+| `File` | in a record `from json` or `from xml`: base64 text, read as a file kept in the store of files (a label inside an answer); sent in a request, the file's bytes in base64 (`.json()` and `.xml()` in the code keep its reference, `sha256:…`); a part of its own in one `from multipart` |
 | Refused | what the format cannot hold (a list in a CSV cell, a list of lists in XML), an `at` that is not in the syntax of the format, an unknown option, a prefix not declared, `parse` on a file of rows (`parse_rows`), and `at`, `format`, `decimals`, `ns` outside a record `from` a format |
 | Only records | `entity X from json` is refused: what comes from outside has no identity until the code makes a record of it |
 | Equality | a record read equals the same record built in code (`PosRow.parse_rows(rows.csv()) == rows`) |

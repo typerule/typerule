@@ -241,6 +241,9 @@ pub struct Extra {
     /// the header the token goes in and its prefix (`oauth2_token_header`, `_prefix`); none:
     /// `Authorization: Bearer`
     pub token_at: Option<(String, String)>,
+    /// the parameters of the consent's redirect kept with the tokens (`oauth2_callback_values`:
+    /// QuickBooks' `realmId`)
+    pub callback: Vec<String>,
 }
 
 /// The text at `path` of a JSON value (`accounts[0].base_uri`): a string as it is, a number or
@@ -1094,7 +1097,15 @@ pub(crate) mod http {
         )
         .await
         {
-            Ok(t) => t,
+            Ok(mut t) => {
+                // what the provider added to the redirect, kept with the tokens
+                for n in &client.extra.callback {
+                    if let Some(v) = q.get(n).filter(|v| !v.is_empty() && v.len() <= 512) {
+                        t.values.insert(n.clone(), v.clone());
+                    }
+                }
+                t
+            }
             Err(e) => {
                 return page(
                     502,

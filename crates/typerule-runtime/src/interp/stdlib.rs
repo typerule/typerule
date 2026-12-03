@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 pub(crate) const FNS: &[&str] = &[
     "sha256",
     "hmac_sha256",
+    "base64",
     "iban_valid",
     "luhn_valid",
     "vat_valid",
@@ -48,6 +49,13 @@ impl<'m> Interp<'m> {
         let named_arg = |k: &str| named.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         Ok(Some(match n {
             "sha256" => text(&hex(&Sha256::digest(text_of(n, &arg(0))?.as_bytes()))),
+            "base64" => {
+                use base64::Engine as _;
+                text(
+                    &base64::engine::general_purpose::STANDARD
+                        .encode(text_of(n, &arg(0))?.as_bytes()),
+                )
+            }
             "hmac_sha256" => {
                 let key = named_arg("key").unwrap_or_else(|| arg(1));
                 text(&hex(&hmac_sha256(

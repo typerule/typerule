@@ -173,6 +173,7 @@ expect add(2, 3) == 5
 | Set | `{Receivable, Payable}` |
 | Tuple | `(1, "a")` |
 | Named tuple | `(due: date, amount: total)`; fields read with `.due` |
+| Pairs | `{"Dropbox-API-Arg": json(args), "X-Trace": id}`: the list of `(name, value)` pairs, `[("Dropbox-API-Arg", …), (…)]`, its names written as text (the headers of a request: [connections](/reference/connections#the-request-outbound--as-e)) |
 | Index | `items[0]` (from 0); an index past the end, or negative, is an error: `index 3 out of range: the collection has 3 elements` |
 | Positional and named arguments | `exchange_rate(USD, EUR, on=today())`; the number, names and types of the arguments are checked: `` `half` takes 1 argument, not 2 ``, `` `tax` has no argument `amont` ``, `` cannot store Text in the argument `x` of `half` of type Int `` |
 | Record construction | `Customer(name="Anna")`: see [Entities](/reference/entities#creating-records) |

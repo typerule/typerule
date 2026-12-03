@@ -3067,27 +3067,54 @@ async fn inbox(t: Arc<Tenant>, egress: Option<Arc<Egress>>) {
         if let Some((pulls, next)) = t.ask(|reply| Job::Pulls { reply }).await {
             next_pull = next;
             if let Some(e) = &egress {
-                for p in pulls {
-                    if t.draining.load(std::sync::atomic::Ordering::SeqCst) {
-                        break;
-                    }
-                    let _way = OnItsWay::new(&t);
-                    let result = deliver::pull(&e.client, &p, e.public_only, Some(&t.agents)).await;
-                    let inbound = p.inbound.clone();
-                    let new = t
-                        .ask(|reply| Job::Pulled {
-                            inbound,
-                            result,
-                            reply,
-                        })
-                        .await
-                        .unwrap_or(0);
-                    if new > 0 {
-                        t.usage.received(new as u64);
-                        t.inbox.notify_one();
+                for first in pulls {
+                    // a pull and its next pages, one after the other
+                    let mut page = Some(first);
+                    while let Some(p) = page.take() {
+                        if t.draining.load(std::sync::atomic::Ordering::SeqCst) {
+                            break;
+                        }
+                        let _way = OnItsWay::new(&t);
+                        let result =
+                            deliver::pull(&e.client, &p, e.public_only, Some(&t.agents)).await;
+                        let (inbound, run) = (p.inbound.clone(), p.pager.clone());
+                        let (new, next) = t
+                            .ask(|reply| Job::Pulled {
+                                inbound,
+                                result,
+                                run,
+                                reply,
+                            })
+                            .await
+                            .unwrap_or((0, None)); // fallback: the engine is gone: nothing kept, the pull is tried again
+                        if new > 0 {
+                            t.usage.received(new as u64);
+                            t.inbox.notify_one();
+                        }
+                        page = next;
                     }
                     // the next one of the same is due later: look again
                     next_pull = Some(chrono::Utc::now().naive_utc());
+                }
+                // the `fetch` lines of the messages, asked of their senders
+                let asks = t
+                    .ask(|reply| Job::Fetches { reply })
+                    .await
+                    .unwrap_or_default(); // fallback: the engine is gone: nothing to ask
+                for f in asks {
+                    let _way = OnItsWay::new(&t);
+                    let result = deliver::fetch(&e.client, &f.pull, e.public_only)
+                        .await
+                        .map(|(s, b, r, _)| (s, b, r));
+                    let (id, index) = (f.id, f.index);
+                    t.ask(|reply| Job::Fetched {
+                        id,
+                        index,
+                        result,
+                        reply,
+                    })
+                    .await;
+                    t.inbox.notify_one();
                 }
             }
         }
@@ -3237,10 +3264,13 @@ async fn fetch_key(app: &App, t: &Tenant, f: &inbound::Fetch) -> Result<String, 
                 headers: vec![("User-Agent".into(), "TypeRule".into())],
                 creds: Default::default(),
                 timeout: Duration::from_secs(10),
+                method: "GET".into(),
+                body: Vec::new(),
+                pager: None,
             }
         }
     };
-    let (status, text, _) =
+    let (status, text, _, _) =
         deliver::fetch(&app.egress.client, &pull, app.egress.public_only).await?;
     if !(200..300).contains(&status) {
         return Err(format!("{} answered {status}", deliver::host_of(&url)));
@@ -3410,6 +3440,11 @@ async fn deliveries(t: Arc<Tenant>, egress: Arc<Egress>) {
                                 duration_ms: 0,
                                 excerpt: Some("captured, not sent".into()),
                             };
+                            let answer = answer.map(|a| deliver::Answer {
+                                status: 200,
+                                headers: Vec::new(),
+                                body: a.into_bytes(),
+                            });
                             (p, outcome, attempt, answer, way)
                         });
                         continue;
@@ -3501,6 +3536,7 @@ async fn deliveries(t: Arc<Tenant>, egress: Arc<Egress>) {
                         fields,
                         attempts,
                         answer: ans,
+                        key: p.key.clone(),
                         reply,
                     })
                     .await

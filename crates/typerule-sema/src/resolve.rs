@@ -1291,9 +1291,12 @@ impl<'p> Resolver<'p> {
         if words.iter().any(|w| w == "rejected") {
             return;
         }
-        let outcome = words
-            .iter()
-            .any(|w| matches!(w.as_str(), "delivered" | "failed" | "expired" | "skipped"));
+        let outcome = words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "delivered" | "failed" | "held" | "expired" | "skipped"
+            )
+        });
         if outcome {
             match self
                 .a

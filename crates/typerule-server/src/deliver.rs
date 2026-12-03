@@ -33,9 +33,12 @@ use std::time::Duration;
 use typerule_sema::manifest::{ConnectionKind, Manifest, Setting};
 use typerule_store::deliveries::{Attempt, Due, Outcome};
 
+pub mod answer;
 pub(crate) mod auth;
 pub(crate) mod keys;
+pub mod request;
 pub(crate) mod signing;
+pub use answer::{Answer, Reads};
 pub use auth::{Credentials, Each, Jwt, Login, OAuth, Parts};
 pub use keys::uuid5;
 
@@ -59,6 +62,8 @@ pub struct Plan {
     /// each given the same outcome
     pub batch: Vec<(u64, J, u64)>,
     pub send: Send,
+    /// the idempotency key it is sent with
+    pub key: String,
 }
 
 /// How an event is tried again: for how long or how many times, and how long it waits
@@ -86,6 +91,7 @@ impl Default for Retry {
 impl Plan {
     /// The idempotency key of its request: `key` of its outbound instead of the event's own.
     pub fn set_key(&mut self, key: &str) {
+        self.key = key.to_string();
         if let Send::Http {
             headers,
             key_header: Some(name),
@@ -107,12 +113,14 @@ pub enum Send {
         method: String,
         url: String,
         headers: Vec<(String, String)>,
-        body: String,
+        body: Vec<u8>,
         /// what proves who sends it beyond its headers: a token, a certificate, a signature
         creds: Box<Credentials>,
         timeout: Duration,
         /// the header of its idempotency key (`Idempotency-Key`); none: not sent
         key_header: Option<String>,
+        /// how its answer is read besides its status (GraphQL, SOAP, held)
+        reads: Reads,
     },
     Smtp {
         url: String,
@@ -232,7 +240,10 @@ pub fn captured(plan: &Plan) -> (&'static str, J) {
             ..
         } => (
             "http",
-            json!({ "method": method, "url": url, "headers": headers(hs), "body": text(body) }),
+            json!({ "method": method, "url": url, "headers": headers(hs), "body": match std::str::from_utf8(body) {
+                Ok(t) => text(t),
+                Err(_) => bytes(body, "application/octet-stream"),
+            } }),
         ),
         Send::Smtp {
             from,
@@ -407,12 +418,7 @@ fn text_field(fields: &J, name: &str) -> Option<String> {
 /// What the block of an `outbound … as e:` built for an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Built {
-    Http {
-        method: String,
-        path: String,
-        body: Option<String>,
-        content_type: Option<String>,
-    },
+    Http(request::Http),
     Email {
         to: String,
         subject: String,
@@ -428,7 +434,10 @@ pub enum Built {
         body: Vec<u8>,
     },
     /// `print(content)`: what a printer prints, its bytes (ZPL, text, a PDF) and their type
-    Print { body: Vec<u8>, content_type: String },
+    Print {
+        body: Vec<u8>,
+        content_type: String,
+    },
 }
 
 /// A pull of an `inbound` to make: a `GET` of `url` with the connection's authentication.
@@ -442,6 +451,11 @@ pub struct Pull {
     pub headers: Vec<(String, String)>,
     pub creds: Credentials,
     pub timeout: Duration,
+    /// `GET`; `POST` with its body for a GraphQL query
+    pub method: String,
+    pub body: Vec<u8>,
+    /// which page of the pull this is (`next …`)
+    pub pager: Option<crate::engine::PageRun>,
 }
 
 /// The fetch of a pull of a connection that is not HTTP.
@@ -454,10 +468,11 @@ pub struct JobPull {
     pub consent: Option<crate::oauth::Use>,
 }
 
-/// What a pull brought: an HTTP answer (status, body, `Retry-After`), or what a job fetched.
+/// What a pull brought: an HTTP answer (status, body, `Retry-After`, the next page's `Link`),
+/// or what a job fetched.
 #[derive(Clone, Debug)]
 pub enum PullResult {
-    Http(Result<(u16, String, Option<u64>), String>),
+    Http(Result<(u16, String, Option<u64>, Option<String>), String>),
     Job(crate::transport::Outcome),
 }
 
@@ -500,18 +515,19 @@ pub fn connection_request(
     Ok((base, headers, creds, timeout))
 }
 
-/// What came of a pull: the status, the body (up to 16 MB), `Retry-After` in seconds.
+/// What came of a pull: the status, the body (up to 16 MB), `Retry-After` in seconds and the
+/// `Link` header.
 pub async fn fetch(
     client: &reqwest::Client,
     pull: &Pull,
     public_only: bool,
-) -> Result<(u16, String, Option<u64>), String> {
+) -> Result<(u16, String, Option<u64>, Option<String>), String> {
     let client = client_for(client, &pull.creds, public_only)?;
     let out = auth::Out {
-        method: "GET",
+        method: &pull.method,
         url: &pull.url,
         headers: &pull.headers,
-        body: "",
+        body: &pull.body,
         timeout: pull.timeout,
     };
     let resp = auth::send(&client, &out, &pull.creds, public_only)
@@ -523,8 +539,13 @@ pub async fn fetch(
         .get(reqwest::header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
+    let link = resp
+        .headers()
+        .get(reqwest::header::LINK)
+        .and_then(|v| v.to_str().ok()) // fallback: a header that is not text is none
+        .map(str::to_string);
     let body = read_up_to(resp, 16 << 20).await;
-    Ok((status, body, retry_after))
+    Ok((status, body, retry_after, link))
 }
 
 /// What a block's last expression gave (`Interp::request`), as a request.
@@ -614,12 +635,7 @@ pub fn built_of(v: &typerule_runtime::V) -> Result<Built, String> {
             attachments,
         });
     }
-    Ok(Built::Http {
-        method,
-        path: get("path").unwrap_or_default(),
-        body: get("body"),
-        content_type: get("content_type"),
-    })
+    Ok(Built::Http(request::http_of(parts, method)?))
 }
 
 /// The plan of a due event of the outbound `(connection, path)`; `built`, what its block built
@@ -646,6 +662,7 @@ pub fn plan(
             .unwrap_or_default(),
         batch: Vec::new(),
         send,
+        key: idempotency_key(&due),
     };
     let value = |name: &str| -> Result<String, String> {
         manifest
@@ -673,17 +690,17 @@ pub fn plan(
             // an HTTP service of another network: the agent makes the request, with its values
             ConnectionKind::Http { .. } if conn.agent.is_some() => {
                 let (method, path, body, content_type) = match &built {
-                    Some(Built::Http {
-                        method,
-                        path: p,
-                        body,
-                        content_type,
-                    }) => (
-                        method.clone(),
-                        format!("{}{}", path.unwrap_or(""), p),
-                        body.clone().unwrap_or_default(),
-                        content_type.clone(),
-                    ),
+                    Some(Built::Http(h)) => {
+                        let (b, ctype, _) = request::body_bytes(h, &idempotency_key(&due), false)?;
+                        (
+                            h.method.clone(),
+                            format!("{}{}", path.unwrap_or(""), h.path),
+                            String::from_utf8(b).map_err(|_| {
+                                "a binary body does not go through an agent".to_string()
+                            })?,
+                            ctype,
+                        )
+                    }
                     Some(_) => return Err("only a request goes through an HTTP connection".into()),
                     None => (
                         "POST".to_string(),
@@ -729,79 +746,19 @@ pub fn plan(
                 })
             }
             ConnectionKind::Http {
-                idempotency_header, ..
-            } => {
-                let (base, auth, creds, timeout) = auth::http_parts(manifest, env, connection)?;
-                // the request its block built, or the envelope of the event
-                let (method, path, body, content_type) = match &built {
-                    Some(Built::Http {
-                        method,
-                        path: p,
-                        body,
-                        content_type,
-                    }) => (
-                        method.clone(),
-                        format!("{}{}", path.unwrap_or(""), p),
-                        body.clone().unwrap_or_default(),
-                        content_type.clone(),
-                    ),
-                    Some(Built::Put { .. }) => {
-                        return Err(
-                            "`write` and `insert` are for file and database connections".into()
-                        )
-                    }
-                    Some(Built::Email { .. }) => {
-                        return Err("an email cannot go through an HTTP connection".into())
-                    }
-                    Some(Built::Print { .. }) => {
-                        return Err("`print` is for printer connections".into())
-                    }
-                    None => (
-                        "POST".to_string(),
-                        path.unwrap_or("").to_string(),
-                        json!({
-                            "id": due.id,
-                            "event": due.event,
-                            "tx": due.tx,
-                            "created_at": format!("{}Z", due.created_at),
-                            "data": plain_fields(&due.fields),
-                        })
-                        .to_string(),
-                        Some("application/json".to_string()),
-                    ),
-                };
-                if !path.is_empty()
-                    && (!path.starts_with('/')
-                        || path.contains("..")
-                        || path.contains("://")
-                        || path.chars().any(|c| c.is_whitespace() || c.is_control()))
-                {
-                    return Err(format!("the path `{path}` is not a path of the connection's url (from `/`, no spaces, no `..`)"));
-                }
-                let url = format!("{base}{path}");
-                let mut headers = vec![
-                    (
-                        "Content-Type".to_string(),
-                        content_type.unwrap_or_else(|| "application/json".to_string()),
-                    ),
-                    ("User-Agent".to_string(), "TypeRule".to_string()),
-                    ("TypeRule-Event".to_string(), due.event.clone()),
-                    ("TypeRule-Delivery".to_string(), due.id.to_string()),
-                ];
-                if let Some(h) = idempotency_header {
-                    headers.push((h.clone(), idempotency_key(&due)));
-                }
-                headers.extend(auth);
-                Ok(Send::Http {
-                    method,
-                    url,
-                    headers,
-                    body,
-                    creds: Box::new(creds),
-                    timeout,
-                    key_header: idempotency_header.clone(),
-                })
-            }
+                idempotency_header,
+                requests,
+                ..
+            } => http_send(
+                manifest,
+                env,
+                connection,
+                &due,
+                path,
+                built.as_ref(),
+                idempotency_header,
+                requests,
+            ),
             ConnectionKind::Smtp {
                 url,
                 user,
@@ -919,6 +876,95 @@ pub fn plan(
         }
     })();
     base(send.unwrap_or_else(Send::Broken))
+}
+
+/// The HTTP request of a due event through `connection`: what its block built, or the
+/// envelope of the event, with the connection's headers and credentials.
+#[allow(clippy::too_many_arguments)]
+fn http_send(
+    manifest: &Manifest,
+    env: &BTreeMap<String, String>,
+    connection: &str,
+    due: &Due,
+    path: Option<&str>,
+    built: Option<&Built>,
+    idempotency_header: &Option<String>,
+    requests: &typerule_sema::manifest::Requests,
+) -> Result<Send, String> {
+    let (base, auth, creds, timeout) = auth::http_parts(manifest, env, connection)?;
+    let mut reads = Reads {
+        hold_on: requests.hold_on.clone(),
+        ..Default::default()
+    };
+    let mut mine = Vec::new();
+    // the request its block built, or the envelope of the event
+    let (method, url, body, content_type) = match &built {
+        Some(Built::Http(h)) => {
+            let (b, ctype, extra) = request::body_bytes(h, &idempotency_key(due), requests.soap12)?;
+            reads.soap = h.soap.is_some();
+            reads.graphql = h.graphql;
+            mine.extend(extra);
+            mine.extend(h.headers.iter().cloned());
+            (
+                h.method.clone(),
+                request::address(&base, path, &h.path, &requests.allow_urls)?,
+                b,
+                ctype,
+            )
+        }
+        Some(Built::Put { .. }) => {
+            return Err("`write` and `insert` are for file and database connections".into())
+        }
+        Some(Built::Email { .. }) => {
+            return Err("an email cannot go through an HTTP connection".into())
+        }
+        Some(Built::Print { .. }) => return Err("`print` is for printer connections".into()),
+        None => (
+            "POST".to_string(),
+            request::address(&base, path, "", &[])?,
+            json!({
+                "id": due.id,
+                "event": due.event,
+                "tx": due.tx,
+                "created_at": format!("{}Z", due.created_at),
+                "data": plain_fields(&due.fields),
+            })
+            .to_string()
+            .into_bytes(),
+            Some("application/json".to_string()),
+        ),
+    };
+    // a `get` and a `head` have no body, nor its type
+    let mut headers = Vec::new();
+    if !matches!(method.as_str(), "GET" | "HEAD") {
+        headers.push((
+            "Content-Type".to_string(),
+            content_type.unwrap_or_else(|| "application/json".to_string()),
+        ));
+    }
+    headers.extend([
+        ("User-Agent".to_string(), "TypeRule".to_string()),
+        ("TypeRule-Event".to_string(), due.event.clone()),
+        ("TypeRule-Delivery".to_string(), due.id.to_string()),
+    ]);
+    if let Some(h) = idempotency_header {
+        headers.push((h.clone(), idempotency_key(due)));
+    }
+    headers.extend(auth);
+    let mut reserved: Vec<&str> = idempotency_header.iter().map(String::as_str).collect();
+    reserved.extend(requests.request_id.as_deref());
+    reserved.extend(creds.token_at.as_ref().map(|(h, _)| h.as_str()));
+    request::add_headers(&mut headers, &mine, &reserved)?;
+    Ok(Send::Http {
+        method,
+        url,
+        headers,
+        body,
+        creds: Box::new(creds),
+        timeout,
+        key_header: idempotency_header.clone(),
+        reads,
+    })
 }
 
 /// A duration said as a person would: `1 day`, `3 hours`, `90 s`.
@@ -1129,7 +1175,11 @@ fn builder(public_only: bool) -> reqwest::ClientBuilder {
 impl Failure {
     fn text(self) -> String {
         match self {
-            Failure::Again(e) | Failure::Later(e, _) | Failure::Never(e) | Failure::Waiting(e) => e,
+            Failure::Again(e)
+            | Failure::Later(e, _)
+            | Failure::Never(e)
+            | Failure::Waiting(e)
+            | Failure::Held(e) => e,
         }
     }
 }
@@ -1152,6 +1202,8 @@ pub(crate) enum Failure {
     Never(String),
     /// it cannot be sent as configured: it waits for the configuration, without a time limit
     Waiting(String),
+    /// the answer waits for a person (`hold on 428`)
+    Held(String),
 }
 
 /// Runs a plan: what came of it, given when it was first emitted (after a day it is not tried
@@ -1161,13 +1213,13 @@ pub async fn run(
     client: &reqwest::Client,
     public_only: bool,
     agents: Option<&crate::agents::Agents>,
-) -> (Outcome, Attempt, Option<String>) {
+) -> (Outcome, Attempt, Option<Answer>) {
     let started = std::time::Instant::now();
     let mut seen = Attempt {
         connection: plan.connection.clone(),
         ..Default::default()
     };
-    let mut answer: Option<String> = None;
+    let mut answer: Option<Answer> = None;
     let result = match &plan.send {
         Send::Broken(why) => Err(Failure::Waiting(why.clone())),
         Send::Job { job, agent, env } => {
@@ -1189,8 +1241,12 @@ pub async fn run(
                     seen.status = Some(status);
                     let short: String = body.chars().take(500).collect();
                     seen.excerpt = (!short.trim().is_empty()).then_some(short);
+                    answer = Some(Answer {
+                        status,
+                        headers: Vec::new(),
+                        body: body.clone().into_bytes(),
+                    });
                     if (200..300).contains(&status) {
-                        answer = Some(body);
                         Ok(())
                     } else {
                         let text: String = body.chars().take(200).collect();
@@ -1220,6 +1276,7 @@ pub async fn run(
             body,
             creds,
             timeout,
+            reads,
             ..
         } => match client_for(client, creds, public_only) {
             Err(e) => Err(Failure::Waiting(e)),
@@ -1232,7 +1289,7 @@ pub async fn run(
                     timeout: *timeout,
                 };
                 match auth::send(&client, &out, creds, public_only).await {
-                    Ok(resp) => answered(resp, url, &mut seen, &mut answer).await,
+                    Ok(resp) => answered(resp, url, reads, &mut seen, &mut answer).await,
                     Err(f) => Err(f),
                 }
             }
@@ -1273,6 +1330,7 @@ fn outcome(plan: &Plan, result: Result<(), Failure>) -> Outcome {
     match result {
         Ok(()) => Outcome::Delivered,
         Err(Failure::Never(e)) => Outcome::Failed { error: e },
+        Err(Failure::Held(e)) => Outcome::Held { error: e },
         Err(f) => {
             let now = chrono::Utc::now().naive_utc();
             let (e, at_least, ages) = match f {
@@ -1280,7 +1338,7 @@ fn outcome(plan: &Plan, result: Result<(), Failure>) -> Outcome {
                 Failure::Later(e, d) => (e, Some(d), true),
                 // a configuration to fix (a value missing where it runs) is no reason to give up
                 Failure::Waiting(e) => (e, None, false),
-                Failure::Never(_) => unreachable!(),
+                Failure::Never(_) | Failure::Held(_) => unreachable!(),
             };
             let first =
                 chrono::NaiveDateTime::parse_from_str(&plan.created_at, "%Y-%m-%dT%H:%M:%S")
@@ -1324,19 +1382,12 @@ fn outcome(plan: &Plan, result: Result<(), Failure>) -> Outcome {
 async fn answered(
     resp: reqwest::Response,
     url: &str,
+    reads: &Reads,
     seen: &mut Attempt,
-    answer: &mut Option<String>,
+    answer: &mut Option<Answer>,
 ) -> Result<(), Failure> {
     let status = resp.status();
     seen.status = Some(status.as_u16());
-    if status.is_success() {
-        // the whole answer (up to 1 MB) for `reply`, its beginning for the log
-        let text = read_up_to(resp, 1 << 20).await;
-        let short: String = text.chars().take(500).collect();
-        seen.excerpt = (!short.trim().is_empty()).then_some(short);
-        *answer = Some(text);
-        return Ok(());
-    }
     // `Retry-After` in seconds (a date is read as no hint)
     let retry_after = resp
         .headers()
@@ -1344,8 +1395,28 @@ async fn answered(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(Duration::from_secs);
-    let text = excerpt(resp, 500).await;
+    let headers: Vec<(String, String)> = resp
+        .headers()
+        .iter()
+        .filter_map(|(k, v)| Some((k.as_str().to_string(), v.to_str().ok()?.to_string()))) // fallback: a header that is not text is not shown
+        .collect();
+    // the whole answer (up to 1 MB) for the reactions, its beginning for the log
+    let body = read_bytes(resp, answer::ANSWER_MAX).await;
+    let text: String = String::from_utf8_lossy(&body).chars().take(500).collect();
     seen.excerpt = (!text.trim().is_empty()).then(|| text.clone());
+    let got = Answer {
+        status: status.as_u16(),
+        headers,
+        body,
+    };
+    let refused = answer::refusal(reads, &got, &host_of(url));
+    *answer = Some(got);
+    if let Some(f) = refused {
+        return Err(f);
+    }
+    if status.is_success() {
+        return Ok(());
+    }
     let text: String = text.chars().take(200).collect();
     let code = status.as_u16();
     let msg = format!(
@@ -1405,7 +1476,7 @@ pub(crate) async fn job_http(
         method,
         url: &url,
         headers: &headers,
-        body,
+        body: body.as_bytes(),
         timeout,
     };
     let resp = auth::send(&client, &out, &creds, public_only)
@@ -1424,18 +1495,13 @@ pub(crate) async fn job_http(
     Ok((status, read_up_to(resp, 16 << 20).await, retry_after))
 }
 
-/// The first `chars` characters of a response's body, reading no more than 64 KB of it: a huge
-/// or endless answer does not fill the node's memory.
-async fn excerpt(resp: reqwest::Response, chars: usize) -> String {
-    read_up_to(resp, 64 << 10)
-        .await
-        .chars()
-        .take(chars)
-        .collect()
+/// A response's body, reading no more than `max` bytes of it.
+async fn read_up_to(resp: reqwest::Response, max: usize) -> String {
+    String::from_utf8_lossy(&read_bytes(resp, max).await).to_string()
 }
 
-/// A response's body, reading no more than `max` bytes of it.
-async fn read_up_to(mut resp: reqwest::Response, max: usize) -> String {
+/// A response's bytes, no more than `max` of them.
+async fn read_bytes(mut resp: reqwest::Response, max: usize) -> Vec<u8> {
     let mut buf: Vec<u8> = Vec::new();
     while buf.len() < max {
         match resp.chunk().await {
@@ -1444,7 +1510,7 @@ async fn read_up_to(mut resp: reqwest::Response, max: usize) -> String {
         }
     }
     buf.truncate(max);
-    String::from_utf8_lossy(&buf).to_string()
+    buf
 }
 
 pub(crate) fn host_of(url: &str) -> String {

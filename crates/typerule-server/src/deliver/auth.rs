@@ -39,6 +39,22 @@ pub struct Credentials {
     pub request: Option<Box<ReqSig>>,
     /// `insecure = true`: a url from a sign-in's values may be `http://`
     pub plain: bool,
+    /// what is added as each request goes out: credentials in the body or the query, an id,
+    /// Meta's proof, a WS-Security header
+    pub added: Option<Box<Added>>,
+}
+
+/// What a connection adds to each request as it goes out (never in a plan, a capture or the
+/// log): its `body_credentials`, `query_credentials`, `request_id_header`,
+/// `oauth2_appsecret_proof`, `soap_user` and `soap_password`.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Added {
+    pub body: Vec<(String, String)>,
+    pub query: Vec<(String, String)>,
+    pub request_id: Option<String>,
+    pub appsecret: Option<String>,
+    /// the user, the password, whether it is digested
+    pub soap: Option<(String, String, bool)>,
 }
 
 impl std::fmt::Debug for Credentials {
@@ -52,6 +68,7 @@ impl std::fmt::Debug for Credentials {
             .field("sign", &self.sign.is_some())
             .field("request", &self.request.is_some())
             .field("identity", &self.identity.is_some())
+            .field("added", &self.added.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -182,6 +199,7 @@ pub(super) fn http_parts(
         timeout_s,
         insecure,
         headers: fixed,
+        requests,
         ..
     } = &conn.kind
     else {
@@ -349,6 +367,24 @@ pub(super) fn http_parts(
     }
     creds.identity = client_certificate.as_deref().map(value).transpose()?;
     creds.ca = server_ca.as_deref().map(value).transpose()?;
+    let pairs = |l: &[(String, Setting)]| -> Result<Vec<(String, String)>, String> {
+        l.iter()
+            .map(|(k, v)| Ok((k.clone(), setting(v)?)))
+            .collect()
+    };
+    let added = Added {
+        body: pairs(&requests.body)?,
+        query: pairs(&requests.query)?,
+        request_id: requests.request_id.clone(),
+        appsecret: opt(&requests.appsecret_proof)?,
+        soap: match (&requests.soap_user, &requests.soap_password) {
+            (Some(u), Some(p)) => Some((setting(u)?, setting(p)?, requests.soap_digest)),
+            _ => None,
+        },
+    };
+    if added != Added::default() {
+        creds.added = Some(Box::new(added));
+    }
     Ok((base, headers, creds, Duration::from_secs(*timeout_s)))
 }
 
@@ -387,6 +423,7 @@ pub(crate) fn extra_of(
             Some(u) => Some((setting(&u.url)?, u.values.clone())),
         },
         token_at: token_at(&x.header, &x.prefix),
+        callback: x.callback.clone(),
     })
 }
 
@@ -742,7 +779,7 @@ pub(crate) struct Out<'a> {
     pub method: &'a str,
     pub url: &'a str,
     pub headers: &'a [(String, String)],
-    pub body: &'a str,
+    pub body: &'a [u8],
     pub timeout: Duration,
 }
 
@@ -840,6 +877,74 @@ async fn renewed(
     }
 }
 
+/// What a connection adds as a request goes out, before its signatures (which sign the
+/// request as it goes): the query's credentials and Meta's `appsecret_proof` of the token, a
+/// new id, and the body with its credentials (a JSON object's fields, a form's) or the
+/// WS-Security header of a SOAP envelope.
+fn add(
+    a: &Added,
+    token: Option<&Token>,
+    headers: &mut Vec<(String, String)>,
+    url: &mut reqwest::Url,
+    body: &[u8],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<u8> {
+    for (k, v) in &a.query {
+        url.query_pairs_mut().append_pair(k, v);
+    }
+    if let Some(secret) = &a.appsecret {
+        // the token sent: one asked, or the connection's bearer
+        let sent = token.map(|t| t.text.clone()).or_else(|| {
+            headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+                .and_then(|(_, v)| v.strip_prefix("Bearer ").map(str::to_string))
+        });
+        if let Some(t) = sent {
+            use hmac::{Hmac, Mac};
+            let mut mac =
+                Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("any key length");
+            mac.update(t.as_bytes());
+            url.query_pairs_mut()
+                .append_pair("appsecret_proof", &hex::encode(mac.finalize().into_bytes()));
+        }
+    }
+    if let Some(h) = &a.request_id {
+        headers.push((h.clone(), keys::uuid4()));
+    }
+    let ctype = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+        .map(|(_, v)| v.to_ascii_lowercase())
+        .unwrap_or_default(); // fallback: no type: the body is sent as it is
+    let mut out = body.to_vec();
+    if !a.body.is_empty() {
+        if ctype.starts_with("application/json") {
+            if let Ok(J::Object(mut o)) = serde_json::from_slice::<J>(body) {
+                for (k, v) in &a.body {
+                    o.insert(k.clone(), J::String(v.clone()));
+                }
+                out = J::Object(o).to_string().into_bytes();
+            }
+        } else if ctype.starts_with("application/x-www-form-urlencoded") {
+            let mut s = String::from_utf8_lossy(body).to_string();
+            for (k, v) in &a.body {
+                if !s.is_empty() {
+                    s.push('&');
+                }
+                s.push_str(&format!("{}={}", signing::enc(k), signing::enc(v)));
+            }
+            out = s.into_bytes();
+        }
+    }
+    if let Some((user, password, digest)) = &a.soap {
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).expect("random bytes");
+        out = super::request::with_security(&out, user, password, *digest, now, &nonce);
+    }
+    out
+}
+
 /// `{oauth2.<name>}` replaced with the values of the sign-in.
 fn filled(text: &str, values: &BTreeMap<String, String>) -> Result<String, String> {
     let names = typerule_sema::manifest::oauth2_placeholders(text);
@@ -926,7 +1031,14 @@ async fn once(
         parsed.query_pairs_mut().append_pair(name, key);
     }
     let now = chrono::Utc::now();
-    let body = out.body.as_bytes();
+    let added_body;
+    let body = match &creds.added {
+        Some(a) => {
+            added_body = add(a, token, &mut headers, &mut parsed, out.body, now);
+            added_body.as_slice()
+        }
+        None => out.body,
+    };
     let made = {
         let r = Req {
             method: out.method,
@@ -973,8 +1085,8 @@ async fn once(
     let method = reqwest::Method::from_bytes(out.method.as_bytes())
         .map_err(|_| Failure::Never(format!("`{}` is not an HTTP method", out.method)))?;
     let mut req = client.request(method, parsed).timeout(out.timeout);
-    if !out.body.is_empty() {
-        req = req.body(out.body.to_string());
+    if !body.is_empty() {
+        req = req.body(body.to_vec());
     }
     for (k, v) in &headers {
         req = req.header(k, v);

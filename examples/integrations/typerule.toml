@@ -1,0 +1,55 @@
+[project]
+name = "integrations"
+
+[vars]
+SHOPIFY_TOKEN = { secret = true, description = "the Admin API's access token of the app" }
+QONTO_LOGIN = { secret = true }
+QONTO_SECRET = { secret = true }
+MOLLIE_KEY = { secret = true }
+REPORTS_TOKEN = { secret = true }
+YOUSIGN_KEY = { secret = true }
+SDI_PASSWORD = { secret = true }
+
+# Shopify's Admin API in GraphQL: orders created, and pulled page by page
+[connections.shop]
+kind = "http"
+url = "https://acme.myshopify.com/admin/api/2026-10/graphql.json"
+api_key = { var = "SHOPIFY_TOKEN" }
+api_key_header = "X-Shopify-Access-Token"
+
+# a transfer may need the strong authentication of a person: 428, then the same again
+[connections.qonto]
+kind = "http"
+url = "https://thirdparty.qonto.com/v2"
+api_key = { template = "{QONTO_LOGIN}:{QONTO_SECRET}" }
+api_key_header = "Authorization"
+idempotency_header = "X-Qonto-Idempotency-Key"
+hold_on = [428]
+
+# Mollie's classic webhook says only `id=tr_…`: the payment is asked back
+[connections.mollie]
+kind = "http"
+url = "https://api.mollie.com"
+bearer = { var = "MOLLIE_KEY" }
+inbound_signature = "none"
+inbound_unsigned = true
+
+# an API that makes a report in a while: asked, polled, then downloaded from where it says
+[connections.reports]
+kind = "http"
+url = "https://reports.example.com/v1"
+bearer = { var = "REPORTS_TOKEN" }
+allow_urls = ["https://files.reports.example.com/"]
+
+# a signature request with its document, as a multipart form
+[connections.yousign]
+kind = "http"
+url = "https://api.yousign.app/v3"
+bearer = { var = "YOUSIGN_KEY" }
+
+# the SdI's web service for intermediaries: SOAP 1.1, WS-Security
+[connections.sdi]
+kind = "http"
+url = "https://servizi.fatturapa.it/ricevi_file"
+soap_user = "acme"
+soap_password = { var = "SDI_PASSWORD" }

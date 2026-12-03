@@ -84,6 +84,28 @@ pub enum CommitError {
 
 pub type R<T> = Result<T, Flow>;
 
+/// Whether a record `from` a format has `File` fields, in records inside it too.
+fn has_files(m: &Model, ent: &str, depth: usize) -> bool {
+    let Some(e) = m.entity(ent).filter(|_| depth < 16) else {
+        return false;
+    };
+    m.all_fields(e).iter().any(|f| {
+        f.ty.as_ref().is_some_and(|t| {
+            typerule_ir::formats::is_file(t)
+                || record_of(t).is_some_and(|r| r != ent && has_files(m, &r, depth + 1))
+        })
+    })
+}
+
+/// The record a field's type names, through lists and optionals.
+fn record_of(t: &typerule_ir::Ty) -> Option<String> {
+    match t {
+        typerule_ir::Ty::Optional(i) | typerule_ir::Ty::List(i) => record_of(i),
+        typerule_ir::Ty::Path { segments, .. } if segments.len() == 1 => Some(segments[0].clone()),
+        _ => None,
+    }
+}
+
 impl<'m> Interp<'m> {
     /// `post(path, body)`, `put`, `patch`, `delete(path)`, `email(to=, subject=, body=, html=)`:
     /// what an `outbound … as e:` block sends, as a tuple the engine reads (`method`, `path`,
@@ -200,24 +222,135 @@ impl<'m> Interp<'m> {
                 out.push((Some(k.into()), get(k, None)));
             }
         } else {
-            let path = as_text(&get("path", Some(0))).unwrap_or_default();
-            let (body, ctype) = match get("body", Some(1)) {
-                V::None => (V::None, V::None),
-                rec @ V::Rec { .. } => {
-                    let (body, ctype) = crate::formats::render(self.m, &rec).or_else(fail)?;
-                    (text(&body), text(ctype))
-                }
-                other => (
-                    as_text(&other).map(|t| text(&t)).unwrap_or(V::None),
-                    text("text/plain; charset=utf-8"),
-                ),
-            };
-            out.push((Some("method".into()), text(&n.to_uppercase())));
-            out.push((Some("path".into()), text(&path)));
-            out.push((Some("body".into()), body));
-            out.push((Some("content_type".into()), ctype));
+            self.http_request(n, &get, &mut out)?;
         }
         Ok(V::Tuple(Rc::new(out)))
+    }
+
+    /// The parts of an HTTP request (`post`, `get`, `soap`, `graphql`…): its method, path,
+    /// body and its type, and what the server completes as it sends it (a file's bytes, the
+    /// parts of a form, a SOAP envelope), with the headers of the code.
+    fn http_request(
+        &mut self,
+        n: &str,
+        get: &dyn Fn(&str, Option<usize>) -> V,
+        out: &mut Vec<(Option<String>, V)>,
+    ) -> R<()> {
+        let as_text = |v: &V| -> Option<String> {
+            match v {
+                V::None => None,
+                V::Text(t) => Some(t.to_string()),
+                other => Some(other.to_string()),
+            }
+        };
+        let mut method = n.to_uppercase();
+        let (path, body) = match n {
+            "graphql" => (get("path", None), V::None),
+            "get" | "head" => (get("path", Some(0)), V::None),
+            _ => (get("path", Some(0)), get("body", Some(1))),
+        };
+        let path = as_text(&path).unwrap_or_default(); // fallback: no path: the connection's url itself
+        let m = self.m;
+        let multipart = |v: &V| matches!(v, V::Rec { ent, .. } if m.entity(ent).is_some_and(|e| e.format.as_deref() == Some("multipart")));
+        let (body, ctype) = match (n, body) {
+            ("graphql", _) => {
+                method = "POST".into();
+                let query = as_text(&get("query", Some(0))).unwrap_or_default(); // fallback: the checker asks for the query
+                let vars = match get("variables", Some(1)) {
+                    V::None => "{}".to_string(),
+                    rec => crate::formats::render_json(self.m, &rec).or_else(fail)?,
+                };
+                let vars: serde_json::Value =
+                    serde_json::from_str(&vars).or_else(|e| fail(e.to_string()))?;
+                out.push((Some("graphql".into()), V::Bool(true)));
+                let b = serde_json::json!({ "query": query, "variables": vars }).to_string();
+                (text(&b), text("application/json"))
+            }
+            ("soap", rec) => {
+                method = "POST".into();
+                let (b, _) = crate::formats::render(self.m, &rec).or_else(fail)?;
+                // the record's element alone: the envelope is the server's (its version, its
+                // WS-Security header)
+                let b = b
+                    .strip_prefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+                    .unwrap_or(&b)
+                    .trim_start()
+                    .to_string();
+                out.push((
+                    Some("soap".into()),
+                    text(&as_text(&get("action", None)).unwrap_or_default()), // fallback: SOAP 1.1 allows an empty action
+                ));
+                (text(&b), V::None)
+            }
+            (_, V::None) => (V::None, V::None),
+            (_, rec @ V::Rec { .. }) if multipart(&rec) => {
+                let parts = crate::formats::multipart::parts(self.m, &rec).or_else(fail)?;
+                out.push((
+                    Some("parts".into()),
+                    V::List(Rc::new(
+                        parts
+                            .into_iter()
+                            .map(|(k, v, file)| {
+                                V::Tuple(Rc::new(vec![
+                                    (None, text(&k)),
+                                    (None, text(&v)),
+                                    (None, V::Bool(file)),
+                                ]))
+                            })
+                            .collect(),
+                    )),
+                ));
+                (V::None, text("multipart/form-data"))
+            }
+            (_, rec @ V::Rec { .. }) => {
+                let (b, ctype) = crate::formats::render(self.m, &rec).or_else(fail)?;
+                // its files go as their bytes in base64, put in by the server
+                if let V::Rec { ent, .. } = &rec {
+                    if has_files(m, ent, 0) {
+                        out.push((Some("inline_files".into()), V::Bool(true)));
+                    }
+                }
+                (text(&b), text(ctype))
+            }
+            // a document rendered: its bytes, a character per byte
+            (_, V::Tuple(f)) if f.iter().any(|(k, _)| k.as_deref() == Some("content")) => {
+                use base64::Engine as _;
+                let field = |k: &str| {
+                    f.iter()
+                        .find(|(x, _)| x.as_deref() == Some(k))
+                        .map(|(_, v)| v.to_string())
+                        .unwrap_or_default()
+                };
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(field("content"))
+                    .or_else(|_| fail("the document's bytes are not readable"))?;
+                out.push((Some("encoding".into()), text("bytes")));
+                (
+                    text(&bytes.iter().map(|b| *b as char).collect::<String>()),
+                    text(&field("type")),
+                )
+            }
+            // a `File`: its bytes, which the server reads from the store of files
+            (_, V::Text(t)) if crate::formats::file_hash(&t).is_some() => {
+                out.push((Some("file".into()), V::Text(t)));
+                (V::None, V::None)
+            }
+            (_, other) => (
+                as_text(&other).map(|t| text(&t)).unwrap_or(V::None), // fallback: no body
+                text("text/plain; charset=utf-8"),
+            ),
+        };
+        // `content_type = "text/csv"`: the type of a body the code wrote itself
+        let ctype = match get("content_type", None) {
+            V::Text(t) if !t.is_empty() => V::Text(t),
+            _ => ctype,
+        };
+        out.push((Some("method".into()), text(&method)));
+        out.push((Some("path".into()), text(&path)));
+        out.push((Some("body".into()), body));
+        out.push((Some("content_type".into()), ctype));
+        out.push((Some("headers".into()), get("headers", None)));
+        Ok(())
     }
 
     /// `env.NAME`: the value of a variable where the model runs (its default when the
@@ -4282,7 +4415,18 @@ impl<'m> Interp<'m> {
         if self.building_request
             && matches!(
                 n,
-                "post" | "put" | "patch" | "delete" | "email" | "write" | "insert" | "print"
+                "post"
+                    | "put"
+                    | "patch"
+                    | "delete"
+                    | "get"
+                    | "head"
+                    | "soap"
+                    | "graphql"
+                    | "email"
+                    | "write"
+                    | "insert"
+                    | "print"
             )
         {
             let (pos, named) = self.eval_args(args, ctx)?;
@@ -4635,6 +4779,23 @@ impl<'m> Interp<'m> {
     }
 
     fn method(&mut self, base: V, name: &str, args: &[Arg], ctx: &mut Ctx) -> R<V> {
+        // the answer of a delivery: `d.header("Location")`, by its name in any case
+        if let (V::Tuple(fs), "header") = (&base, name) {
+            if let Some((_, V::List(hs))) = fs.iter().find(|(k, _)| k.as_deref() == Some("headers"))
+            {
+                let (pos, _) = self.eval_args(args, ctx)?;
+                let want = pos.first().map(|v| v.to_string()).unwrap_or_default(); // fallback: the checker asks for the name
+                let found = hs.iter().find_map(|h| match h {
+                    V::Tuple(p)
+                        if p.len() == 2 && p[0].1.to_string().eq_ignore_ascii_case(&want) =>
+                    {
+                        Some(p[1].1.clone())
+                    }
+                    _ => None,
+                });
+                return Ok(found.unwrap_or(V::None)); // fallback: a header not sent is none, as its type says
+            }
+        }
         // an instant read in a zone: `dt.in("America/New_York").date`
         if let (V::DateTime(dt), "in") = (&base, name) {
             let (pos, _) = self.eval_args(args, ctx)?;
@@ -5808,6 +5969,7 @@ impl<'m> Interp<'m> {
             Trigger::Changes => format!("on {} changes", r.entity),
             Trigger::Delivered => format!("on {} delivered", r.entity),
             Trigger::Failed => format!("on {} failed", r.entity),
+            Trigger::Held => format!("on {} held", r.entity),
             Trigger::Expired => format!("on {} expired", r.entity),
             Trigger::Skipped => format!("on {} skipped", r.entity),
             Trigger::Rejected => format!("on {} rejected", r.entity),

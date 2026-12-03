@@ -39,6 +39,11 @@ pub enum Outcome {
     Failed {
         error: String,
     },
+    /// the answer said a person must act first (`hold on 428`): it waits, `held`, until the
+    /// code sends it again or someone retries or skips it
+    Held {
+        error: String,
+    },
 }
 
 fn in_list(events: &[String]) -> (String, Vec<Sql>) {
@@ -64,7 +69,7 @@ pub fn due(
     params.push(Sql::Text(now.to_string()));
     params.push(Sql::Int(durable.min(i64::MAX as u64) as i64));
     let rows = conn.query(
-        &format!("SELECT CAST(o.\"id\" AS TEXT), CAST(o.\"tx\" AS TEXT), o.\"event\", o.\"fields\", o.\"created_at\", CAST(o.\"attempts\" AS TEXT), c.\"hash\" FROM \"_typerule_outbox\" o LEFT JOIN \"_typerule_commits\" c ON c.\"tx\" = o.\"tx\" WHERE o.\"state\" = 'pending' AND o.\"event\" IN ({marks}) AND (o.\"next_at\" IS NULL OR o.\"next_at\" <= ?text) AND o.\"tx\" <= ?bigint AND (o.\"lane\" IS NULL OR NOT EXISTS (SELECT 1 FROM \"_typerule_outbox\" b WHERE b.\"event\" = o.\"event\" AND b.\"lane\" = o.\"lane\" AND b.\"id\" < o.\"id\" AND b.\"state\" IN ('pending', 'failed'))) ORDER BY o.\"id\" LIMIT {limit}"),
+        &format!("SELECT CAST(o.\"id\" AS TEXT), CAST(o.\"tx\" AS TEXT), o.\"event\", o.\"fields\", o.\"created_at\", CAST(o.\"attempts\" AS TEXT), c.\"hash\" FROM \"_typerule_outbox\" o LEFT JOIN \"_typerule_commits\" c ON c.\"tx\" = o.\"tx\" WHERE o.\"state\" = 'pending' AND o.\"event\" IN ({marks}) AND (o.\"next_at\" IS NULL OR o.\"next_at\" <= ?text) AND o.\"tx\" <= ?bigint AND (o.\"lane\" IS NULL OR NOT EXISTS (SELECT 1 FROM \"_typerule_outbox\" b WHERE b.\"event\" = o.\"event\" AND b.\"lane\" = o.\"lane\" AND b.\"id\" < o.\"id\" AND b.\"state\" IN ('pending', 'failed', 'held'))) ORDER BY o.\"id\" LIMIT {limit}"),
         &params,
     )?;
     let num = |v: &Option<String>| v.as_deref().and_then(|s| s.parse().ok()).unwrap_or(0u64);
@@ -395,6 +400,14 @@ pub fn record(
             "failed",
             Some(error.as_str()),
         ),
+        Outcome::Held { error } => (
+            conn.exec(
+                &format!("UPDATE \"_typerule_outbox\" SET \"attempts\" = \"attempts\" + 1, \"state\" = 'held', \"next_at\" = NULL, \"error\" = ?text WHERE {pending}"),
+                &[Sql::Text(error.clone()), key],
+            )?,
+            "held",
+            Some(error.as_str()),
+        ),
     };
     if n > 0 {
         log_step(
@@ -420,7 +433,7 @@ pub fn retry(conn: &mut Conn, ids: &[u64], now: &str, by: &str) -> Result<usize,
     for id in ids {
         let name = event_name(conn, *id)?;
         let done = conn.exec(
-            "UPDATE \"_typerule_outbox\" SET \"state\" = 'pending', \"failed_at\" = NULL, \"next_at\" = NULL WHERE \"id\" = ?bigint AND \"state\" IN ('failed', 'skipped')",
+            "UPDATE \"_typerule_outbox\" SET \"state\" = 'pending', \"failed_at\" = NULL, \"next_at\" = NULL WHERE \"id\" = ?bigint AND \"state\" IN ('failed', 'skipped', 'held')",
             &[Sql::Int(*id as i64)],
         )?;
         if done > 0 {
@@ -458,7 +471,7 @@ pub fn skip(
     for id in ids {
         let name = event_name(conn, *id)?;
         let done = conn.exec(
-            "UPDATE \"_typerule_outbox\" SET \"state\" = 'skipped', \"next_at\" = NULL WHERE \"id\" = ?bigint AND \"state\" IN ('pending', 'failed')",
+            "UPDATE \"_typerule_outbox\" SET \"state\" = 'skipped', \"next_at\" = NULL WHERE \"id\" = ?bigint AND \"state\" IN ('pending', 'failed', 'held')",
             &[Sql::Int(*id as i64)],
         )?;
         if done > 0 {
@@ -649,6 +662,9 @@ pub struct Message {
     pub marks: Marks,
     /// the rows refused, and why (a file of rows handled `atomic per row`)
     pub report: Option<String>,
+    /// what its `fetch` lines got back so far: a JSON list of `{"status", "body"}` (`body` in
+    /// base64 when `base64`), kept so that it is handled again as it was
+    pub fetched: Option<String>,
 }
 
 /// Keeps a message received by `inbound` from `connection`, raw with its hash, unless one with
@@ -816,7 +832,32 @@ fn message_of(r: &[Option<String>]) -> Message {
             by_delivery: false,
         },
         report: r.get(18).cloned().flatten(),
+        fetched: r.get(20).cloned().flatten(),
     }
+}
+
+/// What the `fetch` lines of message `id` got back so far (a JSON list), and when it is looked
+/// at again (now: the next fetch, or its code).
+pub fn set_fetched(conn: &mut Conn, id: u64, fetched: &str, next_at: &str) -> Result<(), String> {
+    conn.exec(
+        "UPDATE \"_typerule_inbox\" SET \"fetched\" = ?text, \"next_at\" = ?text WHERE \"id\" = ?bigint AND \"state\" = 'received'",
+        &[
+            Sql::Text(fetched.to_string()),
+            Sql::Text(next_at.to_string()),
+            Sql::Int(id as i64),
+        ],
+    )?;
+    Ok(())
+}
+
+/// A message waiting for its fetches until `next_at` (the server asks them meanwhile; one not
+/// answered by then is asked again).
+pub fn fetching(conn: &mut Conn, id: u64, next_at: &str) -> Result<(), String> {
+    conn.exec(
+        "UPDATE \"_typerule_inbox\" SET \"next_at\" = ?text WHERE \"id\" = ?bigint AND \"state\" = 'received'",
+        &[Sql::Text(next_at.to_string()), Sql::Int(id as i64)],
+    )?;
+    Ok(())
 }
 
 /// The messages of `inbound` from the other side (with an origin) handled for good and not
@@ -973,7 +1014,7 @@ pub fn as_new(a: &str, b: &str) -> bool {
     }
 }
 
-const MESSAGE: &str = "SELECT CAST(\"id\" AS TEXT), \"inbound\", \"connection\", \"key\", \"hash\", \"body\", \"received_at\", \"state\", CAST(\"attempts\" AS TEXT), \"error\", \"done_at\", CAST(\"tx\" AS TEXT), \"next_at\", \"lane\", \"latest\", \"version\", \"origin\", \"encoding\", \"report\", \"headers\" FROM \"_typerule_inbox\"";
+const MESSAGE: &str = "SELECT CAST(\"id\" AS TEXT), \"inbound\", \"connection\", \"key\", \"hash\", \"body\", \"received_at\", \"state\", CAST(\"attempts\" AS TEXT), \"error\", \"done_at\", CAST(\"tx\" AS TEXT), \"next_at\", \"lane\", \"latest\", \"version\", \"origin\", \"encoding\", \"report\", \"headers\", \"fetched\" FROM \"_typerule_inbox\"";
 
 /// Messages received and not handled yet whose time has come (`now`), oldest first, at most
 /// `limit`; of an `ordered by`, only the first of each value not done.
@@ -1200,6 +1241,31 @@ pub fn pull_state(
         .next()
         .map(|r| (r[0].clone(), r[1].clone()))
         .unwrap_or((None, None)))
+}
+
+/// Where a pull stopped within its pages when it read as many as one pull may: the next page
+/// and the cursor its pages reached (none: it starts from the first page).
+pub fn pull_page(conn: &mut Conn, inbound: &str) -> Result<Option<String>, String> {
+    Ok(conn
+        .query(
+            "SELECT \"page\" FROM \"_typerule_cursors\" WHERE \"inbound\" = ?text",
+            &[Sql::Text(inbound.to_string())],
+        )?
+        .into_iter()
+        .next()
+        .and_then(|r| r[0].clone()))
+}
+
+/// Keeps (or clears) where a pull goes on within its pages.
+pub fn set_pull_page(conn: &mut Conn, inbound: &str, page: Option<&str>) -> Result<(), String> {
+    conn.exec(
+        "UPDATE \"_typerule_cursors\" SET \"page\" = ?text WHERE \"inbound\" = ?text",
+        &[
+            page.map(|p| Sql::Text(p.to_string())).unwrap_or(Sql::Null),
+            Sql::Text(inbound.to_string()),
+        ],
+    )?;
+    Ok(())
 }
 
 /// How each pull stands, for the page "Integrations": when it last pulled, when it last worked,

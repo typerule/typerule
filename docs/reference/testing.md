@@ -247,6 +247,10 @@ test "an order from the shop is fulfilled and tracked":
     deliver OrderPlaced reply ErpAck(tracking="TRK-1")  # the ERP accepted it, with this answer
     expect o.tracking == "TRK-1"
 
+test "a payment is asked back of the sender":
+    receive PaymentIn "id=tr_1" with p = file "tests/mollie/tr_1.json"   # what `fetch … as p` gets
+    expect Payment.where(x => x.mollie_id == "tr_1").first()?.status == "paid"
+
 test "a bad message changes nothing":
     expect_error "a negative total":
         receive OrderIn "{\"id\": \"7\", \"name\": \"#7\", \"total_price\": \"-1\"}"
@@ -261,6 +265,7 @@ test "a refusal is handled":
 | Statement | What it does |
 |---|---|
 | `receive Inbound "…"` | the text is read as the inbound's record and its code runs, as the system, in a transaction of its own, as when the message comes in. A message with a key already received is a duplicate: nothing happens. One that is not the record, or whose code fails, fails the statement with `rejected: …` (in production it would be `rejected`) |
+| `receive Inbound "…" with p = file "path"` | an inbound with `fetch` lines: what each gets back from the sender, by its name, as text, a file, or `none` (not found: none for a `fetch … as p: T?`, else the message is rejected). Each line's path is made as the server makes it; every `fetch` of the inbound is given one |
 | `receive Inbound file "path"` | the same with the text of a file, from the project's folder (a message saved from the inbox: `typerule inbox show <id>`, or **Save as test** in Studio's Integrations, which writes the file and the test). A file of rows (`from csv`, `from fixed`) is read from its bytes and handled as its `atomic` line says: per file, a row that cannot be read or whose code fails fails the statement and nothing is written; per row, each row in a transaction of its own, the statement failing only when every row is refused |
 | `expect sent Event(field=v, …)` | an event of that kind with those fields was emitted by a committed transaction (the other fields whatever they are); `expect sent Event`, any of them. On failure, the message lists those sent |
 | `expect not sent Event(…)` | none was |

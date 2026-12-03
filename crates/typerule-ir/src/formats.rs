@@ -15,11 +15,17 @@
 //!   a header its position (`at "3"`, from 1). A cell holds one value: no lists, no records.
 //! - `fixed`: lines; a field is `at "11..20"`, columns from 1, both included. One value per
 //!   field, as in CSV.
+//! - `multipart`: a form of parts (`multipart/form-data`): a field is the part of its name or
+//!   of `at "name"`, a value or a `File` (its bytes, name and type).
+//!
+//! A `File` field of a record `from json`, `from xml` or `from multipart` holds a file: base64
+//! text in a document, a part of its own in a multipart form. Read, the bytes are kept in the
+//! store of files and the field names them (`sha256:<hex>`).
 
 use crate::{Entity, Field, Model, OptionValue, Span, Ty};
 
 /// The formats a record may declare (`from …`).
-pub const FORMATS: &[&str] = &["json", "form", "xml", "csv", "fixed"];
+pub const FORMATS: &[&str] = &["json", "form", "xml", "csv", "fixed", "multipart"];
 
 const TEXT: &[&str] = &["Text", "Code", "Email", "Phone", "VatNumber", "Barcode"];
 
@@ -55,6 +61,7 @@ pub fn title(fmt: &str) -> &'static str {
         "csv" => "CSV",
         "fixed" => "a fixed-width file",
         "form" => "a form",
+        "multipart" => "a multipart form",
         _ => "JSON",
     }
 }
@@ -81,6 +88,20 @@ pub fn kind(m: &Model, ty: &Ty, fmt: &str) -> Result<Kind, String> {
             _ => {}
         }
     }
+    // a part of a multipart form is a value or a file; several files may share a name
+    if fmt == "multipart" {
+        match k.unopt() {
+            Kind::Record(_) => {
+                return Err("a part of a multipart form is a value or a file, not a record".into())
+            }
+            Kind::List(_) if !is_file(ty) => {
+                return Err(
+                    "a list of a multipart form is of files (`[File]`): parts of one name".into(),
+                )
+            }
+            _ => {}
+        }
+    }
     // a list of XML is the repeated elements (or attributes) of a path
     if fmt == "xml" {
         if let Kind::List(inner) = k.unopt() {
@@ -100,11 +121,20 @@ fn kind_of(m: &Model, ty: &Ty, fmt: &str) -> Result<Kind, String> {
     match ty {
         Ty::Optional(t) => Ok(Kind::Optional(Box::new(kind_of(m, t, fmt)?))),
         Ty::List(t) => Ok(Kind::List(Box::new(kind_of(m, t, fmt)?))),
+        // a file: base64 text in a document, a part of its own in a multipart form
+        Ty::Path { segments, .. }
+            if segments.len() == 1
+                && segments[0] == "File"
+                && matches!(fmt, "json" | "xml" | "multipart") =>
+        {
+            Ok(Kind::Text)
+        }
         Ty::Path { segments, args, .. } if segments.len() == 1 && args.is_empty() => {
             let n = segments[0].as_str();
             if TEXT.contains(&n) {
                 return Ok(Kind::Text);
             }
+
             match n {
                 "Int" => Ok(Kind::Int),
                 "Decimal" => Ok(Kind::Decimal),
@@ -121,6 +151,15 @@ fn kind_of(m: &Model, ty: &Ty, fmt: &str) -> Result<Kind, String> {
             }
         }
         _ => Err(format!("this type cannot be read from or written to {what} (Text, Int, Decimal, Bool, Date, DateTime, an enum, a record `from {fmt}`, a list or an optional of them)")),
+    }
+}
+
+/// Whether a declared type is `File`, `File?`, `[File]` (with or without its families).
+pub fn is_file(t: &Ty) -> bool {
+    match t {
+        Ty::Optional(i) | Ty::List(i) => is_file(i),
+        Ty::Path { segments, .. } => segments.len() == 1 && segments[0] == "File",
+        _ => false,
     }
 }
 

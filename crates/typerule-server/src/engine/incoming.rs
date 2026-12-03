@@ -148,6 +148,9 @@ impl Engine {
                     headers,
                     creds,
                     timeout,
+                    method: "GET".into(),
+                    body: Vec::new(),
+                    pager: None,
                 }))))
             }
         }
@@ -341,14 +344,20 @@ impl Engine {
         let Some(i) = inbound.cloned() else {
             return Answer::json(404, json!({ "error": "no endpoint answers there" }));
         };
-        let text = if method == "GET" {
+        let multipart = model
+            .entity(&i.ty)
+            .is_some_and(|e| e.format.as_deref() == Some("multipart"));
+        let (text, b64) = if method == "GET" {
             match query_text(model, &i.ty, &without_secret(&r.raw_query, &auth)) {
-                Ok(t) => t,
+                Ok(t) => (t, false),
                 Err(e) => return refuse(self, 400, e),
             }
+        } else if multipart {
+            // a form may carry files of any bytes: kept in base64 when it is not text
+            crate::transport::body_text(&r.body)
         } else {
             match std::str::from_utf8(&r.body) {
-                Ok(t) => t.to_string(),
+                Ok(t) => (t.to_string(), false),
                 Err(_) => return refuse(self, 400, "the message is not text (UTF-8)".into()),
             }
         };
@@ -364,7 +373,7 @@ impl Engine {
                     .map(|(_, v)| v.trim().to_string())
             })
             .filter(|v| !v.is_empty());
-        let (status, out) = self.keep(&i, connection, &text, &at, Some(&kept), id);
+        let (status, out) = self.keep(&i, connection, &text, b64, &at, Some(&kept), id);
         match (&auth.reply, status) {
             (Some(reply), 200 | 202) => Answer::text(200, &reply.content_type, reply.body.clone()),
             _ => Answer::json(status, out),
@@ -380,16 +389,18 @@ impl Engine {
         text: &str,
         at: &str,
     ) -> (u16, J) {
-        self.keep(i, connection, text, at, None, None)
+        self.keep(i, connection, text, false, at, None, None)
     }
 
     /// The same, with the headers it came with (`kept`) and the id of its delivery (`id`: its
     /// key when the inbound writes none).
+    #[allow(clippy::too_many_arguments)]
     fn keep(
         &mut self,
         i: &typerule_ir::Inbound,
         connection: &str,
         text: &str,
+        b64: bool,
         at: &str,
         kept: Option<&str>,
         id: Option<String>,
@@ -398,10 +409,10 @@ impl Engine {
         let Some(model) = checked.model.as_ref() else {
             return (503, json!({ "error": "the app is not ready" }));
         };
-        let body = text.as_bytes();
-        let hash = crate::inbound::hash(body);
+        let body = crate::transport::body_bytes(text, b64);
+        let hash = crate::inbound::hash(&body);
         // read as its record; the key from it (else the delivery's id, else the hash)
-        let parsed = typerule_runtime::formats::read_message(model, &i.ty, text.as_bytes());
+        let parsed = typerule_runtime::formats::read_message(model, &i.ty, &body);
         let mut by_delivery = false;
         let key = match (&parsed, &i.key) {
             (Ok(doc), Some(k)) => {
@@ -436,6 +447,7 @@ impl Engine {
             .unwrap_or_default(); // fallback: not its record, rejected below without marks
         marks.headers = kept.map(str::to_string);
         marks.by_delivery = by_delivery;
+        marks.base64 = b64;
         let error = parsed.err().map(|e| format!("{}: {e}", i.ty));
         let (name, conn, at2, body_s) = (
             i.name.clone(),

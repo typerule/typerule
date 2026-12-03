@@ -594,6 +594,9 @@ pub enum StmtKind {
         inbound: String,
         body: Expr,
         file: bool,
+        /// `with p = file "…"`: what each `fetch` of the inbound gets back, by its name (a file
+        /// when the flag says so; `none`: not found)
+        with: Vec<(String, Expr, bool)>,
     },
     /// in a test: the events of `event` waiting in the outbox delivered (with the `reply` the
     /// other side gave) or failed (with the error): their `on … delivered` / `failed` run
@@ -1031,6 +1034,9 @@ pub struct Outbound {
     pub body: Option<Expr>,
     /// `reply ErpAck`: the answer read as a record `from json` (`d.reply` in `on … delivered`)
     pub reply: Option<String>,
+    /// the rest of the `reply` line and the lines about the answer: where the reply is in it,
+    /// the record a refusal is read as, a GraphQL answer's errors
+    pub answer: Answer,
     /// the lines of policy at the top of the block
     pub policy: Policy,
     /// `batch 50 within 30 seconds`: up to so many events in one request (the block's binding
@@ -1044,6 +1050,20 @@ pub struct Outbound {
     #[serde(skip)]
     pub keep: Option<typerule_sema::manifest::TermDecl>,
     pub span: Span,
+}
+
+/// What an outbound says about the answer besides `reply T`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Answer {
+    /// `reply Order at "data.orderCreate.order"`: the reply is the value at that path (dots;
+    /// a SOAP answer's Body is read without it)
+    pub at: Option<String>,
+    /// `reply ErpAck else ErpError`: an answer that is not a 2xx read as this record
+    /// (`d.error_reply`)
+    pub otherwise: Option<String>,
+    /// `errors at "data.orderCreate.userErrors"`: a GraphQL answer whose list there is not
+    /// empty is a refusal, with their messages (besides the top-level `errors`)
+    pub errors_at: Option<String>,
 }
 
 /// `inbound ShopOrder via shop path "/orders" as m: ShopOrderDoc:`: the messages a connection
@@ -1073,11 +1093,26 @@ pub struct Inbound {
     /// `atomic per file` (when not said) or `atomic per row`: how the rows of a file (a record
     /// `from csv` or `from fixed`) are committed
     pub atomic: Option<Atomic>,
+    /// `fetch f"/v2/payments/{m.id}" as p: MolliePayment`: asked back of the sender, in order,
+    /// before the code runs (a thin webhook that says only what changed)
+    pub fetches: Vec<Fetch>,
     pub body: Vec<Stmt>,
     /// `keep 1 year`: how long a message is kept once handled (none: the project's `[data]
     /// inbox`)
     #[serde(skip)]
     pub keep: Option<typerule_sema::manifest::TermDecl>,
+    pub span: Span,
+}
+
+/// A `fetch` line of an inbound: a `GET` of the path through the inbound's connection, its
+/// answer read as `ty` and bound to `binding` for the lines after it and the code.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Fetch {
+    pub path: Expr,
+    pub binding: String,
+    pub ty: String,
+    /// `as p: MolliePayment?`: a 404 is none (else it rejects the message)
+    pub optional: bool,
     pub span: Span,
 }
 
@@ -1101,6 +1136,29 @@ pub struct Pull {
     pub items: Option<(String, String)>,
     /// `cursor m.updated_at`: of each message; the largest is where the next pull starts
     pub cursor: Option<Expr>,
+    /// `pull graphql "query(…) {…}"`: the path is a GraphQL query, posted to the connection's url
+    /// with `cursor` and `page` as its variables
+    pub graphql: bool,
+    /// `next …`: where the next page of a pull is; none: one page per pull
+    pub next: Option<Next>,
+    /// `next … while Page.has_more`: the page says whether another follows
+    pub next_while: Option<(String, String)>,
+}
+
+/// Where the next page of a pull is.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum Next {
+    /// `next link`: the `Link: <…>; rel="next"` header of the answer
+    Link,
+    /// `next page`: `{page}` in the path, from 1 (or the number written: `next page 0`), until
+    /// a page has no messages
+    Page(u32),
+    /// `next offset 100`: `{offset}` in the path, from 0, by that many (`{limit}`), until a page
+    /// has fewer
+    Offset(u32),
+    /// `next Page.field`: a value of the answer, `{page}` in the path (an address: the next
+    /// page itself), until it is none or empty
+    Field(String, String),
 }
 
 /// `endpoint GET "/price" via pos as q: PriceQuery -> PosPrice:`: a request of a connection to
@@ -1158,6 +1216,9 @@ pub enum Trigger {
     Delivered,
     /// `on Event failed as f:`: its delivery failed for good
     Failed,
+    /// `on Event held as h:`: the answer said a person must act first (`hold on 428`): the
+    /// event waits, its answer readable
+    Held,
     /// `on Event expired as x:`: not sent, `expires after` passed
     Expired,
     /// `on Event skipped as x:`: not sent, its `unless` held
@@ -1177,6 +1238,7 @@ impl Trigger {
             self,
             Trigger::Delivered
                 | Trigger::Failed
+                | Trigger::Held
                 | Trigger::Expired
                 | Trigger::Skipped
                 | Trigger::Rejected

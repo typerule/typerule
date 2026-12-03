@@ -318,8 +318,9 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
                 inbound,
                 body,
                 file,
+                with,
             } => self
-                .receive(inbound, body, *file, ctx)
+                .receive(inbound, body, *file, with, ctx)
                 .map_err(|e| format!("{}: {e}", self.at(s.span))),
             StmtKind::Deliver {
                 event,
@@ -392,6 +393,7 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
         name: &str,
         body: &Expr,
         file: bool,
+        with: &[(String, Expr, bool)],
         ctx: &mut Ctx,
     ) -> Result<(), String> {
         self.refresh()?;
@@ -414,10 +416,45 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
         {
             return self.receive_rows(i, &bytes);
         }
-        let text = String::from_utf8(bytes)
-            .map_err(|_| "rejected: the message is not text (UTF-8)".to_string())?;
-        let doc = crate::formats::parse(model, &i.ty, &text)
+        let doc = crate::formats::read_message(model, &i.ty, &bytes)
+            .and_then(|d| crate::formats::take_files(model, d).map(|(d, _)| d))
             .map_err(|e| format!("rejected: the message is not a {}: {e}", i.ty))?;
+        // what each `fetch` got back, as the test says: its path made as the server would
+        let mut fetched: Vec<(String, V)> = Vec::new();
+        for f in &i.fetches {
+            let mut pctx = Ctx::default();
+            pctx.bind(&i.binding, doc.clone());
+            for (k, v) in &fetched {
+                pctx.bind(k, v.clone());
+            }
+            self.interp
+                .eval(&f.path, &mut pctx)
+                .map_err(|e| format!("rejected: fetch {}: {}", f.binding, describe(&e)))?;
+            let Some((_, e, from_file)) = with.iter().find(|(n, _, _)| *n == f.binding) else {
+                return Err(format!(
+                    "`{name}` fetches `{}`: say what comes back (`with {} = file \"…\"`)",
+                    f.binding, f.binding
+                ));
+            };
+            let v = self.interp.eval(e, ctx).map_err(|e| describe(&e))?;
+            let value = match v {
+                V::None if f.optional => V::None, // fallback: not found: an optional fetch is none
+                V::None => return Err(format!("rejected: fetch {}: not found (404)", f.binding)),
+                v => {
+                    let bytes = if *from_file {
+                        crate::limits::project_file(Some(&self.project.root), &v.to_string())?
+                    } else {
+                        v.to_string().into_bytes()
+                    };
+                    crate::formats::read_message(model, &f.ty, &bytes)
+                        .and_then(|d| crate::formats::take_files(model, d).map(|(d, _)| d))
+                        .map_err(|e| {
+                            format!("rejected: fetch {}: not a {}: {e}", f.binding, f.ty)
+                        })?
+                }
+            };
+            fetched.push((f.binding.clone(), value));
+        }
         if let Some(k) = &i.key {
             let mut kctx = Ctx::default();
             kctx.bind(&i.binding, doc.clone());
@@ -438,6 +475,9 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
                 it.transaction(|it| {
                     let mut c = Ctx::default();
                     c.bind(&i.binding, doc.clone());
+                    for (k, v) in &fetched {
+                        c.bind(k, v.clone());
+                    }
                     match it.stmts(&i.body, &mut c) {
                         Ok(()) | Err(Flow::Return(_)) => Ok(()),
                         Err(e) => Err(e),
@@ -539,12 +579,9 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
         if waiting.is_empty() {
             return Err(format!("no {event} waiting to be delivered"));
         }
-        let has_reply = self
-            .model
-            .outbounds
-            .iter()
-            .find(|o| o.event == event)
-            .is_some_and(|o| o.reply.is_some());
+        let outbound = self.model.outbounds.iter().find(|o| o.event == event);
+        let has_reply = outbound.is_some_and(|o| o.reply.is_some());
+        let has_else = outbound.is_some_and(|o| o.answer.otherwise.is_some());
         for (i, v) in waiting {
             if let Some(sent) = &mut self.interp.sent {
                 sent[i].1 = false;
@@ -577,6 +614,18 @@ impl<'a, 'b, 'c> Runner<'a, 'b, 'c> {
             ];
             if let Some(e) = &error {
                 parts.push((Some("error".to_string()), text(e)));
+            }
+            parts.push((Some("body".to_string()), V::None));
+            parts.push((
+                Some("headers".to_string()),
+                V::List(std::rc::Rc::new(Vec::new())),
+            ));
+            parts.push((
+                Some("idempotency_key".to_string()),
+                text(&format!("typerule-test-{i}")),
+            ));
+            if has_else {
+                parts.push((Some("error_reply".to_string()), V::None));
             }
             if has_reply {
                 parts.push((Some("reply".to_string()), reply.clone().unwrap_or(V::None)));

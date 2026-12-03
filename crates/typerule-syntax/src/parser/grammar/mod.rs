@@ -456,9 +456,9 @@ fn reaction(p: &mut Parser) {
             }
             "created" | "changes" | "deleted" => p.bump_ctx(),
             // the outcome of an event's delivery: `on OrderShipped delivered as d:`
-            "delivered" | "failed" | "expired" | "skipped" | "rejected" => p.bump_ctx(),
+            "delivered" | "failed" | "held" | "expired" | "skipped" | "rejected" => p.bump_ctx(),
             _ => p.error(
-                "expected `enters`, `becomes`, `created` or `changes` (or, for an event, `delivered`, `failed`, `expired` or `skipped`; for an inbound, `rejected`)",
+                "expected `enters`, `becomes`, `created` or `changes` (or, for an event, `delivered`, `failed`, `held`, `expired` or `skipped`; for an inbound, `rejected`)",
             ),
         }
     }
@@ -513,9 +513,15 @@ fn inbound(p: &mut Parser) {
             } else if p.at_ctx("key") && !matches!(p.nth(1), EQ | L_PAREN | DOT | COLON_EQ) {
                 p.bump_ctx();
                 expr(p);
-            } else if p.at_ctx("pull") && p.nth(1) == STRING {
-                // `pull "/orders?since={cursor}" every 5 minutes`
+            } else if p.at_ctx("pull")
+                && (p.nth(1) == STRING || p.nth_at_ctx(1, "graphql") && p.nth(2) == STRING)
+            {
+                // `pull "/orders?since={cursor}" every 5 minutes`, `pull graphql "query(…) {…}"
+                // every 5 minutes`
                 p.bump_ctx();
+                if p.at_ctx("graphql") {
+                    p.bump_ctx();
+                }
                 p.bump();
                 if p.at_ctx("every") {
                     p.bump_ctx();
@@ -531,6 +537,43 @@ fn inbound(p: &mut Parser) {
                 // `cursor m.updated_at`: where the next pull starts
                 p.bump_ctx();
                 expr(p);
+            } else if p.at_ctx("next") && !matches!(p.nth(1), EQ | L_PAREN | DOT | COLON_EQ) {
+                // the pages of a pull: `next link`, `next page`, `next offset 100`, `next
+                // Page.next_cursor`, `… while Page.has_more`
+                p.bump_ctx();
+                if p.at_ctx("link") {
+                    p.bump_ctx();
+                } else if p.at_ctx("page") && p.nth(1) != DOT {
+                    // `next page 0`: the number of the first page, when it is not 1
+                    p.bump_ctx();
+                    if p.at(NUMBER) {
+                        let n = p.start();
+                        p.bump();
+                        n.complete(p, LITERAL);
+                    }
+                } else if p.at_ctx("offset") && p.nth(1) == NUMBER {
+                    p.bump_ctx();
+                    let n = p.start();
+                    p.bump();
+                    n.complete(p, LITERAL);
+                } else if p.at(IDENT) {
+                    path(p);
+                } else {
+                    p.error("expected where the next page is: `next link`, `next page`, `next offset 100` or `next Page.field`");
+                }
+                if p.at_ctx("while") && p.nth(1) == IDENT {
+                    p.bump_ctx();
+                    path(p);
+                }
+            } else if p.at_ctx("fetch") && !matches!(p.nth(1), EQ | L_PAREN | DOT | COLON_EQ) {
+                // `fetch f"/v2/payments/{m.id}" as p: MolliePayment`: asked back of the sender
+                p.bump_ctx();
+                expr(p);
+                p.expect(AS_KW);
+                name(p);
+                p.expect(COLON);
+                path(p);
+                p.eat(QUESTION);
             } else if p.at_ctx("retry") && p.nth(1) == FOR_KW {
                 // `retry for 1 hour`
                 p.bump_ctx();
@@ -680,8 +723,22 @@ fn policy_line(p: &mut Parser) -> bool {
         return true;
     }
     if p.at_ctx("reply") && p.nth(1) == IDENT {
+        // `reply ErpAck`, `reply Order at "data.orderCreate.order"`, `reply ErpAck else ErpError`
         p.bump_ctx();
         path(p);
+        if p.at_ctx("at") && p.nth(1) == STRING {
+            p.bump_ctx();
+            p.bump();
+        }
+        if p.at(ELSE_KW) && p.nth(1) == IDENT {
+            p.bump();
+            path(p);
+        }
+    } else if p.at_ctx("errors") && p.nth_at_ctx(1, "at") && p.nth(2) == STRING {
+        // `errors at "data.orderCreate.userErrors"`: a GraphQL answer's errors of its own
+        p.bump_ctx();
+        p.bump_ctx();
+        p.bump();
     } else if p.at_ctx("retry") && p.nth(1) == FOR_KW {
         // `retry for 3 days`
         p.bump_ctx();

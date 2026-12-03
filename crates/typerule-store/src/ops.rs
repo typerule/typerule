@@ -209,6 +209,47 @@ pub fn inbox_retry(
 /// --dry-run`): for each, its handling run on the data as it is, in memory, and then dropped;
 /// the lines say what it would create, change and emit, or why it would be rejected. Nothing
 /// is written.
+/// What the `fetch` lines of an inbound got back for a message, as the values its code reads
+/// (`fetched`: the JSON list kept with it); none while some are still to fetch. A `404` is
+/// none.
+pub fn fetched_values(
+    model: &Model,
+    inbound: &typerule_ir::Inbound,
+    fetched: Option<&str>,
+) -> Result<Option<Vec<(String, V)>>, String> {
+    if inbound.fetches.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
+    let kept: Vec<serde_json::Value> = match fetched {
+        Some(f) => serde_json::from_str(f).map_err(|e| format!("what was fetched: {e}"))?,
+        None => Vec::new(),
+    };
+    if kept.len() < inbound.fetches.len() {
+        return Ok(None);
+    }
+    let mut out = Vec::new();
+    for (f, k) in inbound.fetches.iter().zip(kept) {
+        let v = match k["body"].as_str() {
+            None => V::None, // fallback: not found (404): an optional fetch is none
+            Some(b) => {
+                let bytes = if k["base64"].as_bool() == Some(true) {
+                    use base64::Engine as _;
+                    base64::engine::general_purpose::STANDARD
+                        .decode(b)
+                        .map_err(|_| format!("fetch {}: its answer is not readable", f.binding))?
+                } else {
+                    b.as_bytes().to_vec()
+                };
+                let doc = typerule_runtime::formats::read_message(model, &f.ty, &bytes)
+                    .map_err(|e| format!("fetch {}: not a {}: {e}", f.binding, f.ty))?;
+                typerule_runtime::formats::take_files(model, doc)?.0
+            }
+        };
+        out.push((f.binding.clone(), v));
+    }
+    Ok(Some(out))
+}
+
 pub fn inbox_dry_run(
     url: &str,
     model: &Model,
@@ -241,6 +282,20 @@ pub fn inbox_dry_run(
                 continue;
             }
         };
+        let fetched = match fetched_values(model, i, m.fetched.as_deref()) {
+            Ok(Some(f)) => f,
+            Ok(None) => {
+                out.push(format!(
+                    "#{id} {}: waits for what its `fetch` lines ask of the sender",
+                    i.name
+                ));
+                continue;
+            }
+            Err(e) => {
+                out.push(format!("#{id} {}: would be rejected: {e}", i.name));
+                continue;
+            }
+        };
         let db = Database::open(url, model, report)?;
         let src = crate::source::DbSource::open(url, db.schema.clone(), None)?;
         let mut interp = Interp::new(model);
@@ -253,6 +308,9 @@ pub fn inbox_dry_run(
             it.transaction(|it| {
                 let mut ctx = Ctx::default();
                 ctx.bind(&i.binding, doc.clone());
+                for (k, v) in &fetched {
+                    ctx.bind(k, v.clone());
+                }
                 match it.stmts(&i.body, &mut ctx) {
                     Err(Flow::Return(_)) => Ok(()),
                     other => other,
@@ -1833,14 +1891,7 @@ pub fn eval_for_event(
     interp.system += 1;
     interp.building_request = true;
     interp.read_only = Some("the block of an `outbound` builds the request: it does not write");
-    let event: Vec<(Option<String>, V)> = fields
-        .as_object()
-        .map(|o| {
-            o.iter()
-                .map(|(k, v)| (Some(k.clone()), typerule_runtime::codec::from_json(v)))
-                .collect()
-        })
-        .unwrap_or_default();
+    let event = event_fields(model, &outbound.event, fields);
     let mut ctx = Ctx {
         as_of: as_of.then_some(tx),
         ..Default::default()
@@ -1855,6 +1906,31 @@ pub fn eval_for_event(
     interp
         .eval(expr, &mut ctx)
         .map_err(|e| flow(&format!("outbound {}", outbound.event), e))
+}
+
+/// The fields of an event as the outbox keeps them, as the code reads them: an optional field
+/// left out when it was emitted is none.
+pub fn event_fields(
+    model: &Model,
+    event: &str,
+    fields: &serde_json::Value,
+) -> Vec<(Option<String>, V)> {
+    let mut out: Vec<(Option<String>, V)> = fields
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .map(|(k, v)| (Some(k.clone()), typerule_runtime::codec::from_json(v)))
+                .collect()
+        })
+        .unwrap_or_default(); // fallback: fields that are not an object: none of them
+    if let Some(e) = model.event(event) {
+        for (name, _) in &e.fields {
+            if !out.iter().any(|(k, _)| k.as_deref() == Some(name.as_str())) {
+                out.push((Some(name.clone()), V::None));
+            }
+        }
+    }
+    out
 }
 
 /// The request the block of a batched `outbound` builds for its events (`events`: their fields
@@ -1883,15 +1959,11 @@ pub fn build_batch_request(
     let list: Vec<V> = events
         .iter()
         .map(|(fields, _)| {
-            let parts: Vec<(Option<String>, V)> = fields
-                .as_object()
-                .map(|o| {
-                    o.iter()
-                        .map(|(k, v)| (Some(k.clone()), typerule_runtime::codec::from_json(v)))
-                        .collect()
-                })
-                .unwrap_or_default();
-            V::Tuple(std::rc::Rc::new(parts))
+            V::Tuple(std::rc::Rc::new(event_fields(
+                model,
+                &outbound.event,
+                fields,
+            )))
         })
         .collect();
     let mut ctx = Ctx {
@@ -1933,6 +2005,7 @@ pub fn handle_inbound(
     sequencer: Option<&crate::Sequencer>,
     inbound: &typerule_ir::Inbound,
     doc: V,
+    fetched: &[(String, V)],
     headers: Option<&str>,
     cause: String,
     schema: Option<std::rc::Rc<crate::schema::Schema>>,
@@ -1984,6 +2057,9 @@ pub fn handle_inbound(
                 for (n, row) in list.into_iter().enumerate() {
                     let mut ctx = Ctx::default();
                     ctx.bind(&inbound.binding, row);
+                    for (k, v) in fetched {
+                        ctx.bind(k, v.clone());
+                    }
                     match i.stmts(&inbound.body, &mut ctx) {
                         Err(Flow::Return(_)) | Ok(()) => {}
                         Err(Flow::Fail(e) | Flow::Denied(e)) if rows => {

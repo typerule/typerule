@@ -396,7 +396,7 @@ pub fn sequence_of(model: &Model, rec: &Recorder, title: &str) -> String {
                 let words: Vec<&str> = s.text.split_whitespace().collect();
                 let subject = words.get(1).copied().unwrap_or("?");
                 let w = words.get(2).copied().unwrap_or("");
-                if matches!(w, "delivered" | "failed" | "expired" | "skipped") {
+                if matches!(w, "delivered" | "failed" | "held" | "expired" | "skipped") {
                     let conn = conn_of_event(subject).unwrap_or_else(|| subject.to_string());
                     add(&mut parts, &conn, false);
                     let to = if last.is_empty() {

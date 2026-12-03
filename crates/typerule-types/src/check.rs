@@ -11,6 +11,7 @@ pub const MAX_FORMULA_CHAIN: usize = 64;
 
 mod documents;
 mod files;
+mod requests;
 mod retention;
 mod stdlib;
 
@@ -573,6 +574,7 @@ impl<'m> Checker<'m> {
                 Trigger::Changes => format!("on {} changes", r.entity),
                 Trigger::Delivered => format!("on {} delivered", r.entity),
                 Trigger::Failed => format!("on {} failed", r.entity),
+                Trigger::Held => format!("on {} held", r.entity),
                 Trigger::Expired => format!("on {} expired", r.entity),
                 Trigger::Skipped => format!("on {} skipped", r.entity),
                 Trigger::Rejected => format!("on {} rejected", r.entity),
@@ -1625,13 +1627,37 @@ impl<'m> Checker<'m> {
             StmtKind::Emit(e) => {
                 self.infer(e);
             }
-            StmtKind::Receive { inbound, body, .. } => {
-                if !self.m.inbounds.iter().any(|i| &i.name == inbound) {
+            StmtKind::Receive {
+                inbound,
+                body,
+                with,
+                ..
+            } => {
+                let found = self.m.inbounds.iter().find(|i| &i.name == inbound);
+                if found.is_none() {
                     self.error(s.span, format!("no inbound `{inbound}`: `receive` runs the code of an inbound on a message"));
                 }
                 let t = self.infer(body);
                 if !matches!(t.unopt(), T::Text(_) | T::Unknown) {
                     self.error(body.span, "`receive` takes the message as text (`receive OrderIn \"{…}\"`) or a file (`receive OrderIn file \"tests/order.json\"`)");
+                }
+                for (name, v, _) in with {
+                    let t = self.infer(v);
+                    if !matches!(t, T::Text(_) | T::Unknown | T::None) {
+                        self.error(v.span, "what a `fetch` gets back is text (`\"{…}\"`), a file (`file \"tests/payment.json\"`) or `none` (not found)");
+                    }
+                    if let Some(i) = found {
+                        if !i.fetches.iter().any(|f| &f.binding == name) {
+                            self.error(v.span, format!("`{inbound}` fetches no `{name}`"));
+                        }
+                    }
+                }
+                if let Some(i) = found {
+                    for f in &i.fetches {
+                        if !with.iter().any(|(n, _, _)| *n == f.binding) {
+                            self.error(s.span, format!("`{inbound}` fetches `{}`: say what comes back, `with {} = file \"…\"`", f.binding, f.binding));
+                        }
+                    }
                 }
             }
             StmtKind::Deliver {
@@ -2851,7 +2877,7 @@ impl<'m> Checker<'m> {
             ),
             (Some("response".to_string()), T::Opt(Box::new(T::text()))),
         ];
-        if r.trigger == Trigger::Failed {
+        if matches!(r.trigger, Trigger::Failed | Trigger::Held) {
             out.push((Some("error".to_string()), T::text()));
         }
         // why it was not sent
@@ -2859,14 +2885,23 @@ impl<'m> Checker<'m> {
             out.push((Some("reason".to_string()), T::text()));
             return T::Tuple(out);
         }
-        // `reply T` on the outbound: the answer, read (none when it does not fit)
-        if let Some(t) = m
-            .outbounds
-            .iter()
-            .find(|o| o.event == ev.name)
-            .and_then(|o| o.reply.clone())
+        let o = m.outbounds.iter().find(|o| o.event == ev.name);
+        if r.trigger == Trigger::Held
+            && !o
+                .and_then(|o| m.manifest.connection(&o.connection))
+                .is_some_and(|c| c.holds())
         {
-            out.push((Some("reply".to_string()), T::Opt(Box::new(T::Ent(t)))));
+            self.error(r.span, format!("`{}` is never held: say which answers of its connection wait for a person, `hold_on = [428]` in typerule.toml", ev.name));
+        }
+        self.answer_fields(o, &mut out);
+        // `reply T` on the outbound: the answer, read (none when it does not fit)
+        if let Some(t) = o.and_then(|o| o.reply.clone()) {
+            let t = if t == "File" {
+                T::Text("File")
+            } else {
+                T::Ent(t)
+            };
+            out.push((Some("reply".to_string()), T::Opt(Box::new(t))));
         }
         T::Tuple(out)
     }
@@ -2964,6 +2999,13 @@ impl<'m> Checker<'m> {
                 k => k.clone(),
             });
             match fmt {
+                "multipart" => {
+                    if let Some(p) = &f.at {
+                        if p.is_empty() || p.chars().any(|c| c.is_control() || c == '"') {
+                            self.error(f.span, format!("`at \"{p}\"`: the name of the part"));
+                        }
+                    }
+                }
                 "json" | "form" => {
                     if let Some(p) = &f.at {
                         if p.is_empty() || p.split('.').any(|k| k.is_empty()) {
@@ -3174,7 +3216,10 @@ impl<'m> Checker<'m> {
             }
         }
         let fits = ends_with(stmts, &|n| match kind {
-            "http" => matches!(n, "post" | "put" | "patch" | "delete"),
+            "http" => matches!(
+                n,
+                "post" | "put" | "patch" | "delete" | "get" | "head" | "soap" | "graphql"
+            ),
             "smtp" => n == "email",
             "sftp" | "ftp" => n == "write",
             "postgres" | "mysql" | "sqlserver" | "odbc" => n == "insert",
@@ -3189,27 +3234,14 @@ impl<'m> Checker<'m> {
                 "postgres" | "mysql" | "sqlserver" | "odbc" => {
                     "the row: `insert(table, record)`, in an exchange table agreed with the other system"
                 }
-                _ => "the request: `post(path, body)`, `put(…)`, `patch(…)` or `delete(path)`",
+                _ => "the request: `post(path, body)`, `put(…)`, `patch(…)`, `delete(path)`, `get(path)`, `head(path)`, `soap(path, body, action=…)` or `graphql(query, variables)`",
             };
             self.error(
                 o.span,
                 format!("the block of `outbound {}` ends with {what}", o.event),
             );
         }
-        if let Some(r) = &o.reply {
-            if kind != "http" {
-                self.error(o.span, "`reply` reads the answer of an HTTP connection");
-            } else if !self
-                .m
-                .entity(r)
-                .is_some_and(|e| matches!(e.format.as_deref(), Some("json" | "xml")))
-            {
-                self.error(
-                    o.span,
-                    format!("`reply {r}`: a record `from json` or `from xml`, to read the answer"),
-                );
-            }
-        }
+        self.check_answer(o, kind);
     }
 
     /// `inbound Name via connection [path "…"] as m: Type:`: a record `from json`, an HTTP
@@ -3315,7 +3347,7 @@ impl<'m> Checker<'m> {
                     );
                 }
                 match pulls {
-                    "path" => {
+                    "path" if !p.graphql => {
                         if !p.path.starts_with('/')
                             || p.path.contains("..")
                             || p.path.chars().any(|c| c.is_whitespace())
@@ -3448,6 +3480,7 @@ impl<'m> Checker<'m> {
                     );
                 }
             }
+            self.check_inbound_asks(i, pulls);
             self.stmts(&i.body);
             self.pop();
         }
@@ -4688,6 +4721,22 @@ impl<'m> Checker<'m> {
                 };
                 let by_rows = |f: &str| matches!(f, "csv" | "fixed");
                 match (&inner, name.as_str()) {
+                    // the answer of a delivery: `d.header("Location")`, none when not sent
+                    (T::Tuple(fs), "header")
+                        if fs.iter().any(|(n, _)| n.as_deref() == Some("headers")) =>
+                    {
+                        let ts: Vec<T> = args.iter().map(|a| self.infer(&a.value)).collect();
+                        if ts.len() != 1
+                            || args[0].name.is_some()
+                            || !matches!(ts[0].unopt(), T::Text(_) | T::Unknown)
+                        {
+                            self.error(
+                                span,
+                                "`header` takes the name of a header: `d.header(\"Location\")`",
+                            );
+                        }
+                        return T::Opt(Box::new(T::text()));
+                    }
                     (T::Table(r), "parse" | "parse_rows") if format_of(self.m, r).is_some() => {
                         let r = r.clone();
                         let fmt = format_of(self.m, &r).unwrap_or_default();
@@ -4933,30 +4982,10 @@ impl<'m> Checker<'m> {
                 }
                 return T::None;
             }
-            "post" | "put" | "patch" | "delete" if self.context.starts_with("outbound ") => {
-                for a in args {
-                    let t = self.infer(&a.value);
-                    let ok = match (n, a.name.as_deref()) {
-                        // the body: a record `from json` or `from xml` (sent as such) or text
-                        (_, Some("body")) | ("post" | "put" | "patch", None)
-                            if args.iter().position(|x| std::ptr::eq(x, a)) == Some(1)
-                                || a.name.as_deref() == Some("body") =>
-                        {
-                            match t.unopt() {
-                                T::Ent(r) => self.m.entity(r).is_some_and(|e| {
-                                    matches!(e.format.as_deref(), Some("json" | "form" | "xml"))
-                                }),
-                                T::Text(_) | T::Unknown => true,
-                                _ => false,
-                            }
-                        }
-                        _ => matches!(t.unopt(), T::Text(_) | T::Unknown),
-                    };
-                    if !ok {
-                        self.error(a.value.span, format!("`{n}(…)`: the body is a record `from json` or `from xml`, or text; the others are text"));
-                    }
-                }
-                return T::None;
+            "post" | "put" | "patch" | "delete" | "get" | "head" | "soap" | "graphql"
+                if self.context.starts_with("outbound ") =>
+            {
+                return self.check_request(n, args, span);
             }
             // what `publish` generates
             "__from" | "__changed" => {

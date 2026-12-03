@@ -50,11 +50,11 @@ const SYSTEM_DDL: &[&str] = &[
     "CREATE TABLE \"_typerule_outbox\" (\"id\" BIGINT PRIMARY KEY, \"tx\" BIGINT NOT NULL, \"event\" TEXT NOT NULL, \"fields\" TEXT NOT NULL, \"created_at\" TEXT NOT NULL, \"delivered\" BOOLEAN NOT NULL, \"delivered_at\" TEXT, \"attempts\" BIGINT NOT NULL DEFAULT 0, \"next_at\" TEXT, \"error\" TEXT, \"failed_at\" TEXT, \"state\" TEXT NOT NULL DEFAULT 'pending', \"lease_until\" TEXT, \"lane\" TEXT, \"latest\" TEXT)",
     // the messages received by an `inbound` (crate::deliveries): raw, with their hash, before
     // they are handled
-    "CREATE TABLE \"_typerule_inbox\" (\"id\" BIGINT PRIMARY KEY, \"inbound\" TEXT NOT NULL, \"connection\" TEXT NOT NULL, \"key\" TEXT NOT NULL, \"hash\" TEXT NOT NULL, \"body\" TEXT NOT NULL, \"received_at\" TEXT NOT NULL, \"state\" TEXT NOT NULL, \"attempts\" BIGINT NOT NULL DEFAULT 0, \"error\" TEXT, \"done_at\" TEXT, \"tx\" BIGINT, \"response\" TEXT, \"next_at\" TEXT, \"lane\" TEXT, \"latest\" TEXT, \"version\" TEXT, \"origin\" TEXT, \"encoding\" TEXT, \"settled_at\" TEXT, \"report\" TEXT, \"headers\" TEXT)",
+    "CREATE TABLE \"_typerule_inbox\" (\"id\" BIGINT PRIMARY KEY, \"inbound\" TEXT NOT NULL, \"connection\" TEXT NOT NULL, \"key\" TEXT NOT NULL, \"hash\" TEXT NOT NULL, \"body\" TEXT NOT NULL, \"received_at\" TEXT NOT NULL, \"state\" TEXT NOT NULL, \"attempts\" BIGINT NOT NULL DEFAULT 0, \"error\" TEXT, \"done_at\" TEXT, \"tx\" BIGINT, \"response\" TEXT, \"next_at\" TEXT, \"lane\" TEXT, \"latest\" TEXT, \"version\" TEXT, \"origin\" TEXT, \"encoding\" TEXT, \"settled_at\" TEXT, \"report\" TEXT, \"headers\" TEXT, \"fetched\" TEXT)",
     // where each `inbound … pull` is: its cursor, when it pulled and when it pulls next
     "CREATE TABLE \"_typerule_agents\" (\"name\" TEXT PRIMARY KEY, \"code_hash\" TEXT, \"code_expires\" TEXT, \"key_hash\" TEXT, \"created_at\" TEXT NOT NULL, \"created_by\" TEXT, \"registered_at\" TEXT, \"revoked_at\" TEXT, \"version\" TEXT, \"seen_at\" TEXT)",
     // (`ok_at`: the last pull that worked, shown with the error of the last one when it failed)
-    "CREATE TABLE \"_typerule_cursors\" (\"inbound\" TEXT PRIMARY KEY, \"cursor\" TEXT, \"pulled_at\" TEXT, \"next_at\" TEXT, \"error\" TEXT, \"ok_at\" TEXT)",
+    "CREATE TABLE \"_typerule_cursors\" (\"inbound\" TEXT PRIMARY KEY, \"cursor\" TEXT, \"pulled_at\" TEXT, \"next_at\" TEXT, \"error\" TEXT, \"ok_at\" TEXT, \"page\" TEXT)",
     // the tokens of OAuth2 with a user's consent, one row per connection (crate::grants):
     // sealed by the server, with what may be shown of them
     "CREATE TABLE \"_typerule_oauth\" (\"connection\" TEXT PRIMARY KEY, \"sealed\" TEXT, \"scope\" TEXT, \"expires_at\" TEXT, \"connected_at\" TEXT, \"connected_by\" TEXT, \"refreshed_at\" TEXT, \"error\" TEXT)",
@@ -194,7 +194,9 @@ pub const SYSTEM_INDEXES: &[(&str, &str, &[&str])] = &[
 /// the AI agents that connect to it (crate::oauth_server).
 /// 22: `_typerule_captures`, what would have gone out where events are captured instead of
 /// sent (crate::captures).
-const SYSTEM_VERSION: &str = "22";
+/// 23: `_typerule_inbox.fetched`, what an inbound's `fetch` lines got back; `_typerule_cursors.page`,
+/// where a pull of many pages goes on (crate::deliveries).
+const SYSTEM_VERSION: &str = "23";
 
 /// The system tables as created on a dialect (SQLite: a `BIGINT PRIMARY KEY` is the table's
 /// rowid, `INTEGER PRIMARY KEY`: one B-tree instead of two).
@@ -731,6 +733,25 @@ impl Database {
         {
             self.conn
                 .batch("ALTER TABLE \"_typerule_outbox\" ADD COLUMN \"lease_until\" TEXT")?;
+        }
+        // what the `fetch` lines of a message got back, where a pull of pages goes on
+        for (table, column) in [
+            ("_typerule_inbox", "fetched"),
+            ("_typerule_cursors", "page"),
+        ] {
+            if self.conn.table_exists(table)?
+                && self
+                    .conn
+                    .query(
+                        &format!("SELECT t.\"{column}\" FROM \"{table}\" t WHERE 1 = 0"),
+                        &[],
+                    )
+                    .is_err()
+            {
+                self.conn.batch(&format!(
+                    "ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" TEXT"
+                ))?;
+            }
         }
         // the last pull of an inbound that worked (crate::deliveries::pulls)
         if self.conn.table_exists("_typerule_cursors")?

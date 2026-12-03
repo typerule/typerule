@@ -555,13 +555,65 @@ impl<'a> Lower<'a> {
                         });
                     let cursor =
                         clause("cursor").and_then(|c| exprs(&c).first().map(|x| self.expr(x)));
+                    let graphql = ctx_words(&c).iter().any(|w| w == "graphql");
+                    let page_of = |p: SyntaxNode| {
+                        let t = ast::path_text(&p);
+                        t.split_once('.')
+                            .map(|(a, b)| (a.to_string(), b.to_string()))
+                    };
+                    let (next, next_while) = match clause("next") {
+                        None => (None, None),
+                        Some(n) => {
+                            let words = ctx_words(&n);
+                            let mut paths = ast::children(&n, PATH);
+                            let next = match words.get(1).map(String::as_str) {
+                                Some("link") => Some(Next::Link),
+                                Some(w @ ("page" | "offset")) => {
+                                    let n = ast::child(&n, LITERAL)
+                                        .and_then(|l| tokens(&l).find(|t| t.kind() == NUMBER))
+                                        .and_then(|t| t.text().replace('_', "").parse().ok()); // fallback: a number the parser checked
+                                    Some(if w == "page" {
+                                        Next::Page(n.unwrap_or(1))
+                                    } else {
+                                        Next::Offset(n.unwrap_or(0))
+                                    })
+                                }
+                                _ => paths
+                                    .next()
+                                    .and_then(page_of)
+                                    .map(|(a, b)| Next::Field(a, b)),
+                            };
+                            let has_while = words.iter().any(|w| w == "while");
+                            (next, paths.next().filter(|_| has_while).and_then(page_of))
+                        }
+                    };
                     Pull {
                         path,
                         every,
                         items,
                         cursor,
+                        graphql,
+                        next,
+                        next_while,
                     }
                 });
+                let fetches = ast::children(item, OUTBOUND_CLAUSE)
+                    .filter(|c| ctx_words(c).first().map(String::as_str) == Some("fetch"))
+                    .map(|c| Fetch {
+                        path: exprs(&c)
+                            .first()
+                            .map(|x| self.expr(x))
+                            .unwrap_or_else(|| self.error_expr(&c)),
+                        binding: ast::child(&c, NAME)
+                            .map(|n| n.text().to_string().trim().to_string())
+                            .unwrap_or_default(), // fallback: a syntax error was said for a line without its name
+                        ty: ast::child(&c, PATH)
+                            .map(|p| ast::path_text(&p))
+                            .unwrap_or_default(), // fallback: a syntax error was said for a line without its type
+                        optional: ast::token(&c, QUESTION).is_some(),
+                        span: self.span(&c),
+                    })
+                    .collect();
                 let retry_for = ast::children(item, OUTBOUND_CLAUSE)
                     .find(|c| {
                         ctx_words(c).first().map(String::as_str) == Some("retry")
@@ -602,6 +654,7 @@ impl<'a> Lower<'a> {
                     ordered,
                     latest,
                     atomic,
+                    fetches,
                     body,
                     keep: keep_clause(item),
                     span,
@@ -624,7 +677,7 @@ impl<'a> Lower<'a> {
                         .map(|n| n.text().to_string().trim().to_string())
                 });
                 let body = ast::child(item, BLOCK_EXPR).map(|b| self.expr(&b));
-                let (reply, policy) = self.outbound_policy(item);
+                let (reply, answer, policy) = self.outbound_policy(item);
                 let batch = ast::children(item, OUTBOUND_CLAUSE)
                     .find(|c| ctx_words(c).first().map(String::as_str) == Some("batch"))
                     .map(|c| {
@@ -651,6 +704,7 @@ impl<'a> Lower<'a> {
                     binding,
                     body,
                     reply,
+                    answer,
                     policy,
                     batch,
                     publishes: None,
@@ -942,7 +996,7 @@ impl<'a> Lower<'a> {
                         "last" => {
                             let n = tokens(&m)
                                 .find(|t| t.kind() == NUMBER)
-                                .and_then(|t| t.text().replace('_', "").parse().ok())
+                                .and_then(|t| t.text().replace('_', "").parse().ok()) // fallback: a number the parser checked
                                 .unwrap_or(0);
                             if n == 0 {
                                 let span = self.span(&m);
@@ -1194,7 +1248,7 @@ impl<'a> Lower<'a> {
     fn term(&mut self, m: &SyntaxNode, after: Option<String>) -> Term {
         let n = tokens(m)
             .find(|t| t.kind() == NUMBER)
-            .and_then(|t| t.text().replace('_', "").parse().ok())
+            .and_then(|t| t.text().replace('_', "").parse().ok()) // fallback: a number the parser checked
             .unwrap_or(0);
         let unit = tokens(m)
             .skip_while(|t| t.kind() != NUMBER)
@@ -1333,15 +1387,27 @@ impl<'a> Lower<'a> {
     }
 
     /// The `reply` and the lines of policy of an `outbound` or a `publish`.
-    fn outbound_policy(&mut self, item: &SyntaxNode) -> (Option<String>, Policy) {
-        let reply = ast::children(item, OUTBOUND_CLAUSE)
-            .find(|c| {
-                c.children_with_tokens()
-                    .filter_map(|t| t.into_token())
-                    .any(|t| t.text() == "reply")
-            })
-            .and_then(|c| ast::child(&c, PATH))
-            .map(|p| ast::path_text(&p));
+    fn outbound_policy(&mut self, item: &SyntaxNode) -> (Option<String>, Answer, Policy) {
+        let first = |c: &SyntaxNode| ctx_words(c).first().cloned().unwrap_or_default(); // fallback: a clause without a word is no line of these
+        let string = |c: &SyntaxNode| {
+            tokens(c)
+                .find(|t| t.kind() == STRING)
+                .map(|t| unquote(t.text()))
+        };
+        let reply_line = ast::children(item, OUTBOUND_CLAUSE).find(|c| first(c) == "reply");
+        let mut answer = Answer::default();
+        let mut reply = None;
+        if let Some(c) = &reply_line {
+            let mut paths = ast::children(c, PATH).map(|p| ast::path_text(&p));
+            reply = paths.next();
+            answer.otherwise = paths.next();
+            answer.at = string(c);
+        }
+        for c in ast::children(item, OUTBOUND_CLAUSE) {
+            if first(&c) == "errors" {
+                answer.errors_at = string(&c);
+            }
+        }
         let mut policy = Policy::default();
         for c in ast::children(item, OUTBOUND_CLAUSE) {
             let mut words = ctx_words(&c);
@@ -1368,7 +1434,7 @@ impl<'a> Lower<'a> {
             };
             *slot = value;
         }
-        (reply, policy)
+        (reply, answer, policy)
     }
 
     /// `publish Product to shop as p:` is sugar for what it means: an event per record
@@ -1479,7 +1545,7 @@ impl<'a> Lower<'a> {
             });
         }
         // the outbound, with `p` the record besides the event
-        let (reply, mut policy) = self.outbound_policy(item);
+        let (reply, answer, mut policy) = self.outbound_policy(item);
         if policy.latest.is_none() {
             policy.latest = Some(name(&binding));
         }
@@ -1494,6 +1560,7 @@ impl<'a> Lower<'a> {
             binding: Some("__published".into()),
             body,
             reply,
+            answer,
             policy,
             batch: None,
             publishes: Some(binding),
@@ -1531,6 +1598,8 @@ impl<'a> Lower<'a> {
             Trigger::Delivered
         } else if words.iter().any(|w| w == "failed") {
             Trigger::Failed
+        } else if words.iter().any(|w| w == "held") {
+            Trigger::Held
         } else if words.iter().any(|w| w == "expired") {
             Trigger::Expired
         } else if words.iter().any(|w| w == "skipped") {
@@ -1963,6 +2032,18 @@ impl<'a> Lower<'a> {
                         inbound: target,
                         body: first(self),
                         file: words.iter().any(|w| w == "file"),
+                        with: ast::children(s, OUTBOUND_CLAUSE)
+                            .map(|c| {
+                                let name = ast::child(&c, NAME)
+                                    .map(|n| n.text().to_string().trim().to_string())
+                                    .unwrap_or_default(); // fallback: a syntax error was said for a pair without its name
+                                let value = exprs(&c)
+                                    .first()
+                                    .map(|x| self.expr(x))
+                                    .unwrap_or_else(|| self.error_expr(&c));
+                                (name, value, ctx_words(&c).iter().any(|w| w == "file"))
+                            })
+                            .collect(),
                     },
                     Some("deliver") => {
                         let value = es.first().map(|e| self.expr(e));
@@ -2507,7 +2588,7 @@ fn keep_clause(item: &SyntaxNode) -> Option<typerule_sema::manifest::TermDecl> {
     }
     let n: u32 = tokens(&c)
         .find(|t| t.kind() == NUMBER)
-        .and_then(|t| t.text().replace('_', "").parse().ok())?;
+        .and_then(|t| t.text().replace('_', "").parse().ok())?; // fallback: a number the parser checked
     let unit = tokens(&c)
         .skip_while(|t| t.kind() != NUMBER)
         .find(|t| t.kind() == IDENT || t.kind() == CONTEXT_KW)

@@ -276,6 +276,22 @@ fn atom_inner(p: &mut Parser) -> Option<CompletedMarker> {
             p.expect(R_BRACK);
             LIST_EXPR
         }
+        // `{"Dropbox-API-Arg": json(args)}`: pairs, the list of `(name, value)`
+        L_BRACE if p.nth(1) == STRING && p.nth(2) == COLON => {
+            p.bump();
+            while !p.at(R_BRACE) && !p.at_eof() {
+                let pair = p.start();
+                expr(p);
+                p.expect(COLON);
+                expr(p);
+                pair.complete(p, TUPLE_EXPR);
+                if !p.eat(COMMA) {
+                    break;
+                }
+            }
+            p.expect(R_BRACE);
+            LIST_EXPR
+        }
         L_BRACE => {
             p.bump();
             while !p.at(R_BRACE) && !p.at_eof() {

@@ -30,6 +30,7 @@ mod csv;
 pub(crate) mod ebcdic;
 mod fixed;
 mod form;
+pub mod multipart;
 #[cfg(all(test, feature = "private-tests"))]
 #[rustfmt::skip]
 #[path = "../../../../core-tests/crates/typerule-runtime/src/formats/tests.rs"]
@@ -45,7 +46,7 @@ use std::str::FromStr;
 use typerule_ir::{Entity, Field, Model};
 
 pub use typerule_ir::formats::{kind, place, Encoding, Kind, FORMATS};
-pub use xml::{MAX_BYTES as XML_MAX_BYTES, MAX_DEPTH as XML_MAX_DEPTH};
+pub use xml::{soap_fault, MAX_BYTES as XML_MAX_BYTES, MAX_DEPTH as XML_MAX_DEPTH, SOAP11, SOAP12};
 
 pub(crate) fn record<'m>(m: &'m Model, name: &str) -> Result<&'m Entity, String> {
     m.entity(name)
@@ -413,6 +414,152 @@ fn fixed_scale(d: Decimal, n: u32) -> Result<Decimal, String> {
     Ok(x)
 }
 
+// ---- files read with a record ------------------------------------------------------------
+
+/// A file read with a record (base64 in a document, a part of a form): its bytes go to the
+/// store of files, the field names it by its hash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadFile {
+    pub hash: String,
+    pub name: String,
+    /// the type the sender said; none: told from the bytes where they are kept
+    pub ctype: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+impl ReadFile {
+    pub fn of(bytes: Vec<u8>, name: &str, ctype: Option<String>) -> ReadFile {
+        use sha2::Digest as _;
+        ReadFile {
+            hash: hex(&sha2::Sha256::digest(&bytes)),
+            name: name.to_string(),
+            ctype,
+            bytes,
+        }
+    }
+
+    /// What a `File` field holds for it.
+    pub fn reference(&self) -> String {
+        format!("sha256:{}", self.hash)
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The hash a `File` value names (`sha256:<hex>`), if it names one.
+pub fn file_hash(v: &str) -> Option<&str> {
+    let h = v.strip_prefix("sha256:")?;
+    (h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).then_some(h)
+}
+
+/// A file of a value read: a `data:` URL (a part of a form), or base64 (a document).
+fn read_file(text: &str, field: &str) -> Result<ReadFile, String> {
+    let b64 = base64::engine::general_purpose::STANDARD;
+    use base64::Engine as _;
+    if let Some(rest) = text.strip_prefix("data:") {
+        let (meta, data) = rest.split_once(',').ok_or("a data URL without data")?;
+        let mut ctype = None;
+        let mut name = field.to_string();
+        for (i, p) in meta.split(';').enumerate() {
+            if i == 0 && !p.is_empty() {
+                ctype = Some(p.to_string());
+            } else if let Some(n) = p.strip_prefix("name=") {
+                name = percent_decoded(n);
+            }
+        }
+        let bytes = b64
+            .decode(data)
+            .map_err(|_| "a data URL that is not base64")?;
+        return Ok(ReadFile::of(bytes, &name, ctype));
+    }
+    let clean: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = b64
+        .decode(clean.as_bytes())
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(clean.as_bytes()))
+        .map_err(|_| format!("`{field}` is a file: base64 was expected"))?;
+    Ok(ReadFile::of(bytes, field, None))
+}
+
+fn percent_decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(x) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(x);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// The files of a record read (its `File` fields, in records inside it too): each field set
+/// to the reference of its file, and the files, to keep before the code reads them.
+pub fn take_files(m: &Model, v: V) -> Result<(V, Vec<ReadFile>), String> {
+    let mut out = Vec::new();
+    let v = take(m, v, &mut out)?;
+    Ok((v, out))
+}
+
+fn take(m: &Model, v: V, out: &mut Vec<ReadFile>) -> Result<V, String> {
+    match v {
+        V::Rec {
+            ent,
+            fields: values,
+        } => {
+            let Some(e) = m.entity(&ent).filter(|e| e.format.is_some()) else {
+                return Ok(V::Rec {
+                    ent,
+                    fields: values,
+                });
+            };
+            let mut new = Vec::with_capacity(values.len());
+            for (name, val) in values.iter() {
+                let f = e.field(name).or_else(|| m.find_field(e, name));
+                let file = f
+                    .and_then(|f| f.ty.as_ref())
+                    .is_some_and(typerule_ir::formats::is_file);
+                let one = |x: V, out: &mut Vec<ReadFile>| -> Result<V, String> {
+                    match x {
+                        V::Text(t) if file && file_hash(&t).is_none() => {
+                            let r =
+                                read_file(&t, name).map_err(|e| format!("{ent}.{name}: {e}"))?;
+                            let refr = r.reference();
+                            out.push(r);
+                            Ok(V::Text(Rc::from(refr.as_str())))
+                        }
+                        V::Rec { .. } => take(m, x, out),
+                        other => Ok(other),
+                    }
+                };
+                let val = match val.clone() {
+                    V::List(items) => {
+                        let mut l = Vec::with_capacity(items.len());
+                        for x in items.iter() {
+                            l.push(one(x.clone(), out)?);
+                        }
+                        V::List(Rc::new(l))
+                    }
+                    x => one(x, out)?,
+                };
+                new.push((name.clone(), val));
+            }
+            Ok(V::Rec {
+                ent,
+                fields: Rc::new(new),
+            })
+        }
+        other => Ok(other),
+    }
+}
+
 // ---- JSON ----------------------------------------------------------------------------------
 
 /// Reads a JSON document into a record of `rec`.
@@ -425,6 +572,11 @@ pub fn read_message(m: &Model, rec: &str, body: &[u8]) -> Result<V, String> {
         .is_some_and(|e| matches!(e.format.as_deref(), Some("csv" | "fixed")));
     if rows {
         return parse_rows_bytes(m, rec, body);
+    }
+    if m.entity(rec)
+        .is_some_and(|e| e.format.as_deref() == Some("multipart"))
+    {
+        return multipart::read(m, rec, body);
     }
     let text =
         std::str::from_utf8(body).map_err(|_| "the message is not text (UTF-8)".to_string())?;
