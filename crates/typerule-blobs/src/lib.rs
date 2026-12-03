@@ -329,13 +329,11 @@ fn opened() -> &'static Mutex<HashMap<String, Arc<Files>>> {
 /// variables in `values`): its bucket, or `.typerule/files` in the project.
 pub fn open(root: &Path, m: &Manifest, values: &BTreeMap<String, String>) -> Result<Arc<Files>> {
     let value = |s: &Setting| -> Result<String> {
-        match s {
-            Setting::Literal(t) => Ok(t.clone()),
-            Setting::Var(v) => m
-                .value(values, v)
+        s.resolve(|v| {
+            m.value(values, v)
                 .map(str::to_string)
-                .ok_or(format!("[files]: the variable {v} has no value here")),
-        }
+                .ok_or(format!("[files]: the variable {v} has no value here"))
+        })
     };
     // a host keeping each project's files in a place of its own (the cloud: the tenant's
     // bucket) says where with TYPERULE_FILES_URL and its keys, over what typerule.toml says

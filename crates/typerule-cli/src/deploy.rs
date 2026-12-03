@@ -213,6 +213,8 @@ fn encode(s: &str) -> String {
 /// the GitHub App).
 pub fn deploy(args: &[String]) -> Result<()> {
     let root = root(&folder(args, &["-m", "--message"]))?;
+    // the vendored connectors go with the sources, as typerule.lock pinned them
+    typerule_sema::connectors::verify(&root).map_err(Failure::Message)?;
     let t = token()?;
     let name = match linked(&root) {
         Some(n) => n,
@@ -224,6 +226,14 @@ pub fn deploy(args: &[String]) -> Result<()> {
         }
     };
     let list = files(&root)?;
+    for alias in typerule_sema::connectors::aliases(&root) {
+        let want = Path::new(typerule_sema::connectors::DIR)
+            .join(&alias)
+            .join(typerule_sema::connectors::PACKAGE);
+        if !list.contains(&want) {
+            return Err(format!("connectors/{alias}/ is left out of the sources (.gitignore?): the deploy carries the vendored connectors, commit them with the project").into());
+        }
+    }
     let package = pack(&root, &list)?;
     if package.len() > MAX_PACKAGE {
         return Err(format!(
@@ -562,6 +572,13 @@ pub fn env_cmd(args: &[String]) -> Result<()> {
                             var.name,
                             match &var.default {
                                 Some(d) => format!("not set: the default `{d}`"),
+                                None if matches!(
+                                    var.origin,
+                                    typerule_sema::manifest::VarOrigin::OAuthToken { .. }
+                                ) =>
+                                {
+                                    "not set (optional: the consent is given in the app)".to_string()
+                                }
                                 None => "NOT SET (no default)".to_string(),
                             }
                         );

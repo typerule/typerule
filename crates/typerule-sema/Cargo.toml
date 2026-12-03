@@ -8,6 +8,8 @@ repository.workspace = true
 
 [dependencies]
 chrono-tz = "0.10"
+semver = "1"
+sha2 = "0.10"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"] }
 rowan.workspace = true
 typerule-syntax.workspace = true

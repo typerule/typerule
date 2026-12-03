@@ -467,6 +467,19 @@ pub struct Credentials {
     pub sign: Option<(String, Signature)>,
     /// OAuth2 with a user's consent: the tokens kept for the connection (`crate::oauth`)
     pub consent: Option<Box<crate::oauth::Use>>,
+    /// the header its token goes in, as it is (`oauth2_token_header`); none: a bearer
+    pub token_header: Option<String>,
+}
+
+impl Credentials {
+    /// The header of an access token: `Authorization: Bearer …`, or the one a connection with
+    /// consent names (Shopify's `X-Shopify-Access-Token`).
+    fn token(&self, t: &str) -> (String, String) {
+        match (&self.oauth, &self.token_header) {
+            (None, Some(h)) => (h.clone(), t.to_string()),
+            _ => ("Authorization".into(), format!("Bearer {t}")),
+        }
+    }
 }
 
 /// OAuth2 client credentials, as a connection says them.
@@ -495,12 +508,7 @@ fn http_parts(
             .map(|s| s.to_string())
             .ok_or_else(|| format!("the variable {name} is not set where the app runs"))
     };
-    let setting = |s: &Setting| -> Result<String, String> {
-        match s {
-            Setting::Literal(l) => Ok(l.clone()),
-            Setting::Var(v) => value(v),
-        }
-    };
+    let setting = |s: &Setting| -> Result<String, String> { s.resolve(value) };
     let conn = manifest
         .connection(connection)
         .ok_or_else(|| format!("typerule.toml has no connection `{connection}`"))?;
@@ -512,12 +520,14 @@ fn http_parts(
         client_certificate,
         server_ca,
         timeout_s,
+        headers: fixed,
         ..
     } = &conn.kind
     else {
         return Err(format!("`{connection}` is not an HTTP connection"));
     };
-    let mut headers = Vec::new();
+    // the connection's own (`headers = { "Stripe-Version" = … }`), then its authentication
+    let mut headers = fixed.clone();
     let mut creds = Credentials::default();
     match auth {
         HttpAuth::None => {}
@@ -550,6 +560,7 @@ fn http_parts(
             })
         }
         HttpAuth::Consent(c) => {
+            creds.token_header = c.token_header.clone();
             // the tokens themselves are the engine's to add (`Engine::consents`)
             creds.consent = Some(Box::new(crate::oauth::Use {
                 key: String::new(),
@@ -627,7 +638,8 @@ pub async fn fetch(
         let t = crate::oauth::bearer(u, &client, public_only, pull.timeout)
             .await
             .map_err(|f| f.text().to_string())?;
-        req = req.header("Authorization", format!("Bearer {t}"));
+        let (k, v) = pull.creds.token(&t);
+        req = req.header(k, v);
         bearer = Some(t);
     }
     let again = req.try_clone();
@@ -642,8 +654,9 @@ pub async fn fetch(
         let t = crate::oauth::refused(u, t, &client, public_only, pull.timeout)
             .await
             .map_err(|f| f.text().to_string())?;
+        let (k, v) = pull.creds.token(&t);
         resp = again
-            .header("Authorization", format!("Bearer {t}"))
+            .header(k, v)
             .send()
             .await
             .map_err(|e| format!("{}: {}", host_of(&pull.url), root_cause(&e)))?;
@@ -784,12 +797,7 @@ pub fn plan(
             .map(|s| s.to_string())
             .ok_or_else(|| format!("the variable {name} is not set where the app runs"))
     };
-    let setting = |s: &Setting| -> Result<String, String> {
-        match s {
-            Setting::Literal(l) => Ok(l.clone()),
-            Setting::Var(v) => value(v),
-        }
-    };
+    let setting = |s: &Setting| -> Result<String, String> { s.resolve(value) };
     let Some(conn) = manifest.connection(connection) else {
         return base(Send::Broken(format!(
             "typerule.toml has no connection `{connection}`"
@@ -1494,7 +1502,7 @@ pub async fn run(
                         let base = headers.len();
                         let t_used = t.clone();
                         if let Some(t) = t {
-                            headers.push(("Authorization".into(), format!("Bearer {t}")));
+                            headers.push(creds.token(&t));
                         }
                         let mut r = http(
                             &client,
@@ -1519,7 +1527,7 @@ pub async fn run(
                             {
                                 Ok(t) => {
                                     headers.truncate(base);
-                                    headers.push(("Authorization".into(), format!("Bearer {t}")));
+                                    headers.push(creds.token(&t));
                                     seen.status = None;
                                     seen.excerpt = None;
                                     r = http(

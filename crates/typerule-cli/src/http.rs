@@ -100,6 +100,28 @@ pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// A GET with a token or none: the answer's status and its bytes (a package of the registry).
+pub fn get_bytes_auth(url: &str, bearer: Option<&str>) -> Result<(u16, Vec<u8>), String> {
+    let mut r = agent()
+        .get(url)
+        .header("x-typerule-version", env!("CARGO_PKG_VERSION"));
+    if let Some(t) = bearer {
+        r = r.header("authorization", &format!("Bearer {t}"));
+    }
+    let mut res = r
+        .call()
+        .map_err(|e| format!("cannot reach {}: {e}", host(url)))?;
+    let status = res.status().as_u16();
+    let mut out = Vec::new();
+    res.body_mut()
+        .with_config()
+        .limit(64 * 1024 * 1024)
+        .reader()
+        .read_to_end(&mut out)
+        .map_err(|e| format!("{url}: {e}"))?;
+    Ok((status, out))
+}
+
 fn host(url: &str) -> &str {
     url.split("://")
         .nth(1)

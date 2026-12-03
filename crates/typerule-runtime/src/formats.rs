@@ -1,5 +1,6 @@
 //! Records read from and written to an external format: `record ShopOrder from json:`,
-//! `record Invoice from xml:`, `record PosRow from csv(sep=";"):`, `record CbiRow from fixed:`.
+//! `record Invoice from xml:`, `record PosRow from csv(sep=";"):`, `record CbiRow from fixed:`,
+//! `record StripeCharge from form:` (a form, `form`).
 //!
 //! A document (JSON, XML) is one record: `ShopOrder.parse(text)` reads it, `order.json()` and
 //! `invoice.xml()` write it. A file of rows (CSV, fixed-width) is a list of records:
@@ -28,6 +29,7 @@
 mod csv;
 pub(crate) mod ebcdic;
 mod fixed;
+mod form;
 #[cfg(all(test, feature = "private-tests"))]
 #[rustfmt::skip]
 #[path = "../../../../core-tests/crates/typerule-runtime/src/formats/tests.rs"]
@@ -45,7 +47,7 @@ use typerule_ir::{Entity, Field, Model};
 pub use typerule_ir::formats::{kind, place, Encoding, Kind, FORMATS};
 pub use xml::{MAX_BYTES as XML_MAX_BYTES, MAX_DEPTH as XML_MAX_DEPTH};
 
-fn record<'m>(m: &'m Model, name: &str) -> Result<&'m Entity, String> {
+pub(crate) fn record<'m>(m: &'m Model, name: &str) -> Result<&'m Entity, String> {
     m.entity(name)
         .filter(|e| e.format.is_some())
         .ok_or_else(|| format!("`{name}` is not a record `from` a format"))
@@ -62,7 +64,7 @@ fn options(e: &Entity) -> Result<typerule_ir::formats::Options, String> {
 }
 
 /// A field's value in a record, none when it is not set.
-fn field_value(fields: &[(String, V)], f: &Field) -> V {
+pub(crate) fn field_value(fields: &[(String, V)], f: &Field) -> V {
     fields
         .iter()
         .find(|(n, _)| n == &f.name)
@@ -97,6 +99,7 @@ pub fn parse(m: &Model, rec: &str, text: &str) -> Result<V, String> {
     match format_of(m, rec)? {
         "xml" => xml::parse(m, rec, text),
         "json" => parse_json(m, rec, text),
+        "form" => read_record(m, rec, &form::to_json(text)?, rec, "form"),
         f => Err(format!(
             "{} is read row by row: `{rec}.parse_rows(text)`",
             typerule_ir::formats::title(f)
@@ -113,6 +116,7 @@ pub fn render(m: &Model, v: &V) -> Result<(String, &'static str), String> {
     match format_of(m, ent)? {
         "xml" => Ok((xml::render(m, v)?, "application/xml")),
         "json" => Ok((render_json(m, v)?, "application/json")),
+        "form" => Ok((form::render(m, v)?, "application/x-www-form-urlencoded")),
         f => Err(format!(
             "a record `from {f}` is a row: the file is written from the list of its rows"
         )),
@@ -429,10 +433,11 @@ pub fn read_message(m: &Model, rec: &str, body: &[u8]) -> Result<V, String> {
 
 pub fn parse_json(m: &Model, rec: &str, text: &str) -> Result<V, String> {
     let doc: J = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
-    read_record(m, rec, &doc, rec)
+    read_record(m, rec, &doc, rec, "json")
 }
 
-fn read_record(m: &Model, rec: &str, doc: &J, at: &str) -> Result<V, String> {
+/// A record of a document read as JSON (`fmt`: `json`, or `form`, whose keys were made a tree).
+fn read_record(m: &Model, rec: &str, doc: &J, at: &str, fmt: &str) -> Result<V, String> {
     let e = record(m, rec)?;
     if !doc.is_object() {
         return Err(format!("{at}: an object was expected"));
@@ -445,20 +450,20 @@ fn read_record(m: &Model, rec: &str, doc: &J, at: &str) -> Result<V, String> {
         for k in &keys {
             cur = cur.and_then(|c| c.get(k));
         }
-        let k = kind(m, ty, "json")?;
+        let k = kind(m, ty, fmt)?;
         let here = format!("{at}.{}", keys.join("."));
-        let v = read(m, &k, f, cur.unwrap_or(&J::Null), &here)?;
+        let v = read(m, &k, f, cur.unwrap_or(&J::Null), &here, fmt)?;
         fields.push((f.name.clone(), v));
     }
     Ok(new_record(m, rec, fields))
 }
 
-fn read(m: &Model, k: &Kind, f: &Field, j: &J, at: &str) -> Result<V, String> {
+fn read(m: &Model, k: &Kind, f: &Field, j: &J, at: &str, fmt: &str) -> Result<V, String> {
     if let Kind::Optional(inner) = k {
         return if j.is_null() {
             Ok(V::None)
         } else {
-            read(m, inner, f, j, at)
+            read(m, inner, f, j, at, fmt)
         };
     }
     if j.is_null() {
@@ -498,6 +503,13 @@ fn read(m: &Model, k: &Kind, f: &Field, j: &J, at: &str) -> Result<V, String> {
         }
         Kind::Bool => match j {
             J::Bool(b) => Ok(V::Bool(*b)),
+            // a form has text only
+            J::String(s) if fmt == "form" && matches!(s.as_str(), "true" | "1") => {
+                Ok(V::Bool(true))
+            }
+            J::String(s) if fmt == "form" && matches!(s.as_str(), "false" | "0") => {
+                Ok(V::Bool(false))
+            }
             _ => bad("true or false"),
         },
         Kind::Date => match j
@@ -517,12 +529,12 @@ fn read(m: &Model, k: &Kind, f: &Field, j: &J, at: &str) -> Result<V, String> {
             };
             variant(m, name, s).map_err(|e| format!("{at}: {e}"))
         }
-        Kind::Record(r) => read_record(m, r, j, at),
+        Kind::Record(r) => read_record(m, r, j, at, fmt),
         Kind::List(inner) => match j {
             J::Array(a) => Ok(V::List(Rc::new(
                 a.iter()
                     .enumerate()
-                    .map(|(i, x)| read(m, inner, f, x, &format!("{at}[{i}]")))
+                    .map(|(i, x)| read(m, inner, f, x, &format!("{at}[{i}]"), fmt))
                     .collect::<Result<Vec<_>, _>>()?,
             ))),
             _ => bad("a list"),
@@ -547,7 +559,7 @@ pub fn render_json(m: &Model, v: &V) -> Result<String, String> {
     Ok(out)
 }
 
-fn write_value(
+pub(crate) fn write_value(
     m: &Model,
     k: Option<&Kind>,
     f: Option<&Field>,

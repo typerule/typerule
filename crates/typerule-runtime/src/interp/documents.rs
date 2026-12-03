@@ -734,8 +734,7 @@ impl<'m> Interp<'m> {
             }
             _ => {
                 let public = match &sd.pgp_public {
-                    Some(typerule_sema::manifest::Setting::Literal(t)) => t.clone(),
-                    Some(typerule_sema::manifest::Setting::Var(v)) => value(&Some(v.clone()))?,
+                    Some(s) => s.resolve(|v| value(&Some(v.to_string())))?,
                     None => {
                         return fail(format!(
                             "`{by}` has no `pgp_public`: files are encrypted for a public key"

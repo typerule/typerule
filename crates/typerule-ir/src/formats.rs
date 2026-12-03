@@ -6,6 +6,8 @@
 //! Where a field is, in each format:
 //!
 //! - `json`: a document; a field is under its name or under `at "a.b"` (keys of nested objects).
+//! - `form`: a document sent as a form (`application/x-www-form-urlencoded`), its keys as JSON's:
+//!   `at "a.b"` is the key `a[b]`, the items of a list `x[0]`, `x[1]` (as Stripe reads them).
 //! - `xml`: a document; a field is the child element of its name, or `at "a/b"` (elements),
 //!   `at "a/@id"` (an attribute), `at "."` (the text of the record's own element). Prefixes
 //!   come from the record's `ns prefix "uri"` lines.
@@ -17,7 +19,7 @@
 use crate::{Entity, Field, Model, OptionValue, Span, Ty};
 
 /// The formats a record may declare (`from …`).
-pub const FORMATS: &[&str] = &["json", "xml", "csv", "fixed"];
+pub const FORMATS: &[&str] = &["json", "form", "xml", "csv", "fixed"];
 
 const TEXT: &[&str] = &["Text", "Code", "Email", "Phone", "VatNumber", "Barcode"];
 
@@ -52,6 +54,7 @@ pub fn title(fmt: &str) -> &'static str {
         "xml" => "XML",
         "csv" => "CSV",
         "fixed" => "a fixed-width file",
+        "form" => "a form",
         _ => "JSON",
     }
 }

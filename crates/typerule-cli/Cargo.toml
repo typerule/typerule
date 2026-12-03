@@ -32,6 +32,8 @@ flate2 = "1"
 tar = "0.4"
 ignore = "0.4"
 toml = { version = "0.9", default-features = false, features = ["parse"] }
+toml_edit = "0.25"
+semver = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

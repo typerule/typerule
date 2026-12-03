@@ -20,6 +20,7 @@ need the exact syntax of something, the full list of methods, or what an error m
 | [Rules](/reference/rules) | `check`, `warn`, `unique`, `required when`, `where`, `frozen when … except … live …`, defaults versus formulas |
 | [Flows and actions](/reference/flows-and-actions) | State machines, actions, `require`, `fail`, events, `emit` and the outbox, reactions (`on … enters`, `on … becomes`, `on … created`, `on … changes`, `before …`) |
 | [Variables and connections](/reference/connections) | `[vars]` and `[connections]` in `typerule.toml`, secrets, `env.NAME`, `outbound`: signed webhooks and emails delivered after the commit, attempts and failures |
+| [Connectors](/reference/connectors) | Packages of code for another system (Stripe, Shopify): `[connectors]` in `typerule.toml`, vendored in `connectors/` and pinned by `typerule.lock`, their settings as variables, writing and checking one, the registry (beta) |
 | [Ledgers](/reference/ledgers) | Append-only ledgers, `key` / `measure` / `attr`, `post to`, automatic reversal, per-group checks, queries |
 | [Security](/reference/security) | Roles, permission rules, row conditions, hidden fields, separation of duties |
 | [Drafts](/reference/drafts) | In the cloud, a project started from the console with nothing to install; an admin edits the app's code in the browser: a copy of production with its data, applied there, published to GitHub or deployed |

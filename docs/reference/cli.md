@@ -25,6 +25,8 @@ typerule serve [path] [--url URL] [--port 8080] [--web dir] [--dev-login] [--sec
              [--readers 2] [--writers 1]
 typerule token create <login> [--name n] [--read-only] [--days 90] | revoke <name> [path] [--url URL]
 typerule outbox list [--pending] [--json] | delivered <id…> [path] [--url URL]
+typerule add connector <name | github.com/owner/repo@tag | path> [--as alias] [--version 1.0]
+typerule connectors list | outdated | update [alias] | remove <alias> | test <alias> | check <folder> [--against <folder>]
 typerule bench gen --scale tiny|small|medium|large --out DIR [--seed N]
 typerule bench run [path] --url URL --scale … [--json file] [--timeout 60] [--reps 5] [--only a,b] [--skip a,b]
 typerule parse <file>
@@ -37,6 +39,7 @@ typerule --version
 | `path` | Any path inside the project; the root is the nearest folder upwards with a `typerule.toml`. Default: the current folder. Error: `no typerule.toml found in <path> or its parents`. |
 | Flags | Flags may come before or after the path; a flag's value follows it (`--url sqlite:x.db`). |
 | Database | `--url`, else `[database] url` in `typerule.toml`, else `sqlite:<root>/.typerule/data.db`. See [Storage](/reference/storage#database-urls). |
+| Connectors | Every command on a project (`check`, `test`, `dev`, `serve`, `fmt`…) and `typerule cloud deploy` first checks that `connectors/` is what `typerule.lock` pinned: ``error: connectors/stripe/ is not what typerule.lock has (its files changed since it was vendored): run `typerule connectors update` `` ([Connectors](/reference/connectors#vendored-locked)). |
 | Errors in the project | The commands that need a model (`trace`, `certify`, `db`, `change`, `token`, `outbox`) stop with ``error: the project has errors, run `typerule check` ``. |
 | Colours | On a terminal, what passed is green, what failed red, what to look at yellow, the times dimmed (`typerule test`, the log of `typerule cloud deploy`). Not with `NO_COLOR` set, `TERM=dumb`, or into a file or a pipe: the text is the same. |
 | Exit code | `0` on success, `1` on failure, `2` for a wrong command line (the usage is printed). |
@@ -670,6 +673,34 @@ Delivery is at least once: if the integration stops after handing an event on an
 marking it, it sends it again, so receivers should ignore an `id` they have already seen.
 An integration may also read the table `_typerule_outbox` directly
 ([Storage](/reference/storage)).
+
+## Connectors: `typerule connectors`
+
+The [connectors](/reference/connectors) of the project in the current folder (or above it):
+vendored in `connectors/<alias>/`, pinned by `typerule.lock`.
+
+```bash
+typerule add connector stripe                                  # the registry, its newest major and minor
+typerule add connector stripe --version 1.0 --as payments_eu   # another alias
+typerule add connector github.com/acme/typerule-dhl@v1.4.0 --as dhl
+typerule add connector ../connectors/my-erp --as mine
+typerule connectors update
+typerule connectors check ./my-erp --against ../my-erp-1.2.0
+```
+
+| Command | What it does |
+|---|---|
+| `add connector <spec> [--as alias] [--version req]` | the connector added to `[connectors]` (the rest of `typerule.toml` as it was), vendored and locked; it prints the connection to write and its settings. `<spec>` is a name of the registry, a repository at a tag (`host/owner/repo@tag`, `https://…@tag`, `file://…@tag`) or a folder (`./…`, `../…`, `/…`) |
+| `connectors list` | each alias: the connector's name and version, where it came from, and the newer versions of the registry |
+| `connectors outdated` | those of the registry with a newer version, and the one `update` would take |
+| `connectors update [alias]` | each connector (or one) fetched again within what `[connectors]` allows, vendored and locked; a folder of `connectors/` whose alias is gone is removed |
+| `connectors remove <alias>` | out of `[connectors]`, `connectors/` and the lock; refused while a connection uses it |
+| `connectors test <alias>` | the tests of a vendored connector, in a project made for them |
+| `connectors check <folder> [--against <folder>]` | a connector before it is published: checked alone, its tests run, what it exports compared with the version before it (`--against`, else the latest of the registry), and its version refused when it is not the major, minor or patch the changes need ([Versions](/reference/connectors#versions)) |
+
+The registry is TypeRule Cloud's API (`TYPERULE_CLOUD_API`), with the token of `typerule cloud
+login` or `TYPERULE_TOKEN`. A repository is cloned with `git` into `~/.cache/typerule/git`
+(`XDG_CACHE_HOME`), once, and fetched again on each update.
 
 ## On-premise agents: `typerule agent`
 

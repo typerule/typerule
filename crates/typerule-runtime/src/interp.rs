@@ -3971,7 +3971,7 @@ impl<'m> Interp<'m> {
                 let b = self.eval(base, ctx)?;
                 // `order.json()`, `invoice.xml()`: a record `from` a format written as its
                 // document
-                if name == "json" || name == "xml" {
+                if name == "json" || name == "form" || name == "xml" {
                     if let V::Rec { ent, .. } = &b {
                         if self.m.entity(ent).is_some_and(|e| e.format.is_some()) {
                             return crate::formats::render(self.m, &b)

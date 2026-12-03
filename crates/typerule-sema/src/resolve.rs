@@ -338,6 +338,19 @@ fn ident(node: &SyntaxNode) -> Option<SyntaxToken> {
 }
 
 impl<'p> Resolver<'p> {
+    /// The alias of the connector a module belongs to (`connectors.stripe.events` → `stripe`),
+    /// when the project declares it in `[connectors]`.
+    fn connector_of(&self, module: &str) -> Option<String> {
+        let rest = module.strip_prefix("connectors.")?;
+        let alias = rest.split('.').next()?;
+        self.project
+            .manifest
+            .connectors
+            .iter()
+            .any(|c| c.alias == alias)
+            .then(|| alias.to_string())
+    }
+
     fn error(&mut self, file: FileId, range: TextRange, message: String) {
         self.a.diagnostics.push(Diagnostic {
             file,
@@ -559,7 +572,44 @@ impl<'p> Resolver<'p> {
                 let Some(path) = ast::child(&imp, PATH) else {
                     continue;
                 };
-                let module = ast::path_text(&path);
+                let written = ast::path_text(&path);
+                let dots = ast::import_dots(&imp);
+                let module = if dots == 0 {
+                    written.clone()
+                } else {
+                    let mut package: Vec<&str> = f.module.split('.').collect();
+                    package.pop();
+                    if dots - 1 > package.len() {
+                        self.error(
+                            f.id,
+                            imp.text_range(),
+                            format!(
+                                "`{}{written}` goes above the project: `{}` is in {}",
+                                ".".repeat(dots),
+                                f.module,
+                                if package.is_empty() {
+                                    "its root folder".to_string()
+                                } else {
+                                    format!("the package `{}`", package.join("."))
+                                }
+                            ),
+                        );
+                        continue;
+                    }
+                    package.truncate(package.len() + 1 - dots);
+                    package.push(&written);
+                    package.join(".")
+                };
+                if let Some(own) = self.connector_of(&f.module) {
+                    if !module.starts_with(&format!("connectors.{own}.")) {
+                        self.error(
+                            f.id,
+                            path.text_range(),
+                            format!("a connector depends on the standard library only: `{}` cannot import `{module}` (its own modules it imports relatively: `from .records import …`)", f.module),
+                        );
+                        continue;
+                    }
+                }
                 let Some(&target) = self.a.module_files.get(&module) else {
                     self.error(
                         f.id,

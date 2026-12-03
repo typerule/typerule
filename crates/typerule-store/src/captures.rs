@@ -17,6 +17,7 @@ pub const KEEP: i64 = 1000;
 
 /// A delivery captured: what it would have sent (`request`, by its `kind`: `http`, `email`,
 /// `file`, `row`, `print`, `broken`) and the outcome given to it.
+#[allow(clippy::too_many_arguments)]
 pub fn record(
     conn: &mut Conn,
     event_id: u64,

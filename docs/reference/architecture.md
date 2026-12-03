@@ -198,7 +198,7 @@ flowchart TB
 | Crate | What it does |
 |---|---|
 | `typerule-syntax` | Lexer and lossless parser: the tree prints back the source exactly |
-| `typerule-sema` | Loads a project, names modules after their paths, resolves imports, `extend` and names |
+| `typerule-sema` | Loads a project, names modules after their paths, resolves imports, `extend` and names; reads `typerule.toml` (variables, connections, the connectors and their lock) |
 | `typerule-ir` | The program after names, with the `extend`s merged into their entities; plain data |
 | `typerule-types` | The gradual type checker: currencies, units, rounding, optionals, cardinality, purity |
 | `typerule-tri` | Interface files: parser, canonical printer, conversion to and from the JSON of apps and views |
@@ -210,7 +210,7 @@ flowchart TB
 | `typerule-blobs` | The bytes of files, addressed by their SHA-256, in a folder or an S3 bucket |
 | `typerule-server` | The HTTP API: sign-in, limits, idempotency, optimistic concurrency; deliveries, inbound messages, agents |
 | `typerule-lsp` | The language server of the editor extension |
-| `typerule-cli` | The `typerule` command |
+| `typerule-cli` | The `typerule` command (and the client of the connectors' registry: `typerule connectors`) |
 | `typerule-wasm` | The compiler and the engine for the browser |
 
 ## Inside a server

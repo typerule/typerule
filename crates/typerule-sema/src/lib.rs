@@ -3,7 +3,10 @@
 //! A project is a directory with a `typerule.toml`. Every `.tr` file below it is a module
 //! named after its path: `core/money.tr` → `core.money`. Files under `tests/` and
 //! `migrations/` are *scripts*: they see every declaration of the project without imports.
+//! The connectors it declares (`[connectors]`) are vendored in `connectors/<alias>/`, their files
+//! modules `connectors.<alias>.<file>` (`connectors`).
 
+pub mod connectors;
 pub mod ide;
 pub mod locales;
 pub mod manifest;
@@ -270,6 +273,8 @@ impl Project {
                 paths.push(p.clone());
             }
         }
+        let aliases = connectors::aliases(root);
+        paths.retain(|p| !outside_connectors(root, &aliases, p));
         paths.sort();
         let mut sources = Vec::new();
         for path in paths {
@@ -425,6 +430,29 @@ impl Project {
 
     pub fn analyze(&self) -> Analysis {
         resolve::analyze(self)
+    }
+}
+
+/// Whether a file under `connectors/` is not part of the project: in a project that declares
+/// `[connectors]`, the folder holds them, and of each only its modules (its `tests/` are run
+/// by `typerule connectors test`).
+fn outside_connectors(root: &Path, aliases: &[String], path: &Path) -> bool {
+    if aliases.is_empty() {
+        return false;
+    }
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts.first().map(String::as_str) != Some(connectors::DIR) {
+        return false;
+    }
+    match parts.get(1) {
+        Some(alias) if aliases.contains(alias) => parts.len() > 3 && parts[2] == "tests",
+        _ => true,
     }
 }
 

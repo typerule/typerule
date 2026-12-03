@@ -734,6 +734,10 @@ pub enum Job {
         at: chrono::NaiveDateTime,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    /// the events put off without an attempt due again (a connection no longer holds them)
+    ReleaseDeferred {
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     /// what came of the delivery of event `id`, written through the sequencer
     /// where the events of each connection go, and the outbounds' stubs (engine/sandbox.rs)
     DeliveryModes {
@@ -3644,6 +3648,9 @@ impl Engine {
                 }
                 Job::Inbox { limit, reply } => {
                     let _ = reply.send(self.handle_inbox(limit));
+                }
+                Job::ReleaseDeferred { reply } => {
+                    let _ = reply.send(self.side(typerule_store::deliveries::release_deferred));
                 }
                 Job::Defer { id, at, reply } => {
                     let at = at.format("%Y-%m-%dT%H:%M:%S").to_string();

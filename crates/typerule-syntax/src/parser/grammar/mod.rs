@@ -247,6 +247,10 @@ pub(crate) fn ret_type(p: &mut Parser) {
 fn import(p: &mut Parser) {
     let m = p.start();
     p.bump(); // from
+              // `from .records import X`: relative to the importing module's package
+    while p.at(DOT) || p.at(DOT2) {
+        p.bump();
+    }
     path(p);
     p.expect(IMPORT_KW);
     name_ref(p);

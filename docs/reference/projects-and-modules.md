@@ -14,6 +14,9 @@ shop/
 ├── partners.tr            module partners
 ├── sales.tr               module sales
 ├── metrics.lock           written by `typerule certify`
+├── typerule.lock          the connectors vendored (`typerule connectors update`)
+├── connectors/
+│   └── stripe/            a connector: modules connectors.stripe.objects, …
 ├── customs.csv            data for a migration (`load from`)
 ├── migrations/
 │   └── 2026-12-01_customs.tr   script: migrations.2026-12-01_customs
@@ -33,6 +36,7 @@ shop/
 | Project root | The nearest folder, from the given path upwards, that contains a `typerule.toml` file. Every command accepts a path inside the project. |
 | Source files | Every `*.tr` file below the root, at any depth. |
 | Skipped folders | Folders whose name starts with `.`, `target`, `node_modules`, and any sub-folder that has its own `typerule.toml` (a nested project). |
+| Connectors | In a project that declares `[connectors]`, `connectors/<alias>/` of each alias, without its `tests/`; nothing else of `connectors/`. |
 | Encoding | UTF-8. See [Syntax](/reference/syntax). |
 
 ## `typerule.toml`
@@ -54,6 +58,7 @@ url = "sqlite:data/shop.db"
 | `[database] url` | The database of the `typerule db`, `typerule change`, `typerule token` and `typerule serve` commands, when `--url` is not given. A relative `sqlite:` path is resolved from the project root. |
 | `[vars]` | The variables whose values depend on where the app runs, some of them secret: [Variables and connections](/reference/connections#variables). |
 | `[connections.<name>]` | The systems the app sends to (HTTP, SMTP): [Variables and connections](/reference/connections#connections). |
+| `[connectors]` | The connectors the project uses, by alias: `stripe = "1.0"` (the registry), `{ git = "…", tag = "v1.4.0" }`, `{ path = "…" }`; vendored in `connectors/<alias>/` and pinned by `typerule.lock`: [Connectors](/reference/connectors). |
 | `[files]` | Where the files of `File` fields are kept: [Files](#files). |
 | `[data]` | How much the project keeps: `history` (the default of its entities: `full`, `none`, `"last 10"`, `"1 year"`), `inbox` and `outbox` (how long the messages received and the events sent are kept once closed: `"90 days"`, `"forever"`, `"30 days, then archive"`), `archive_after` (the history older than that moved to archives by the sweep, `"2 years"`): [Retention and erasure](/reference/retention#how-much-history-history). |
 
@@ -198,6 +203,17 @@ from partners import Partner, PaymentTerm
 `from <module> import <name>, …` makes declarations of another module visible by their
 name. There is no `import module` form and no renaming; every name is imported explicitly.
 
+A module written with dots before it is **relative** to the package of the importing module
+(the folder it is in), as in Python: in `connectors/stripe/events.tr` (module
+`connectors.stripe.events`), `from .objects import StripePaymentIntent` imports from
+`connectors.stripe.objects`, `from ..shared import X` from `connectors.shared`. A connector's
+modules import each other so, whatever alias the project gives it.
+
+```typerule
+# sales/orders.tr: the module sales.lines
+from .lines import SalesLine
+```
+
 | Situation | Message |
 |---|---|
 | A name used without importing it | `` unknown type `Customer`: it is declared in `sales`, add `from sales import Customer` `` |
@@ -205,6 +221,8 @@ name. There is no `import module` form and no renaming; every name is imported e
 | The module does not exist | `` unknown module `sale` `` |
 | The name is not in that module | `` `Nope` is not declared in module `sales` `` |
 | A module imports itself | ``a module cannot import itself`` |
+| A relative import above the root | ``` `..up` goes above the project: `app` is in its root folder ``` |
+| A connector importing the project | `` a connector depends on the standard library only: `connectors.stripe.events` cannot import `orders` (its own modules it imports relatively: `from .records import …`) `` |
 | Two imports of the same name | warning: `` `Partner` is imported more than once `` |
 | Cycles between modules | ``import cycle: billing → sales → billing (use `extend` in the higher module instead)`` |
 

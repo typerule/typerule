@@ -2902,7 +2902,7 @@ impl<'m> Checker<'m> {
         if !formats::FORMATS.contains(&fmt) {
             self.error(
                 e.span,
-                format!("`{fmt}` is not a format TypeRule reads (json, xml, csv, fixed)"),
+                format!("`{fmt}` is not a format TypeRule reads (json, form, xml, csv, fixed)"),
             );
             return;
         }
@@ -2964,7 +2964,7 @@ impl<'m> Checker<'m> {
                 k => k.clone(),
             });
             match fmt {
-                "json" => {
+                "json" | "form" => {
                     if let Some(p) = &f.at {
                         if p.is_empty() || p.split('.').any(|k| k.is_empty()) {
                             self.error(f.span, format!("`at \"{p}\"`: keys separated by dots (`shipping.zip`)"));
@@ -4712,7 +4712,7 @@ impl<'m> Checker<'m> {
                             T::Ent(r)
                         };
                     }
-                    (T::Ent(r), "json" | "xml" | "csv" | "fixed")
+                    (T::Ent(r), "json" | "form" | "xml" | "csv" | "fixed")
                         if format_of(self.m, r).is_some() =>
                     {
                         let fmt = format_of(self.m, r).unwrap_or_default();
@@ -4920,7 +4920,7 @@ impl<'m> Checker<'m> {
                         {
                             match t.unopt() {
                                 T::Ent(r) => self.m.entity(r).is_some_and(|e| {
-                                    matches!(e.format.as_deref(), Some("json" | "xml"))
+                                    matches!(e.format.as_deref(), Some("json" | "form" | "xml"))
                                 }),
                                 T::Text(_) | T::Unknown => true,
                                 _ => false,

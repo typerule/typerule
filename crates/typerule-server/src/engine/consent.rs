@@ -22,14 +22,13 @@ impl Engine {
             .model
             .as_ref()
             .ok_or("the project does not check")?;
-        match s {
-            Setting::Literal(l) => Ok(l.clone()),
-            Setting::Var(v) => model
+        s.resolve(|v| {
+            model
                 .manifest
                 .value(&self.env, v)
                 .map(str::to_string)
-                .ok_or_else(|| format!("the variable {v} is not set where the app runs")),
-        }
+                .ok_or_else(|| format!("the variable {v} is not set where the app runs"))
+        })
     }
 
     /// The tokens kept for a request of a connection with consent.
@@ -42,6 +41,24 @@ impl Engine {
                 return;
             }
         };
+        // tokens given elsewhere (the cloud's Connections): the consent starts from them, and
+        // again from new ones; a consent given in the app is not replaced
+        if let Some(by) = self.seeded_by(&u.connection) {
+            let replace = match &row {
+                None => true,
+                Some(r) => r
+                    .connected_by
+                    .as_deref()
+                    .is_some_and(|b| b.starts_with("variable:") && b != by.0),
+            };
+            if replace {
+                match self.seed_consent(&u.connection, &by.0, by.1) {
+                    Ok(t) => u.stored = Some(t),
+                    Err(e) => u.problem = Some(e),
+                }
+                return;
+            }
+        }
         let Some(row) = row else { return };
         if let Some(e) = row.error {
             u.problem = Some(e);
@@ -57,6 +74,74 @@ impl Engine {
                 ))
             }
         }
+    }
+
+    /// The tokens given elsewhere (the cloud's Connections) for `connection`, if its variables
+    /// have them: `<NAME>__OAUTH2_ACCESS_TOKEN`, used as it is and not expiring (Shopify's
+    /// offline token), and/or `<NAME>__OAUTH2_REFRESH_TOKEN`, refreshed at the first request;
+    /// and how the row they seed says so (`variable:<VAR>#<a fingerprint>`, never a token).
+    fn seeded_by(&self, connection: &str) -> Option<(String, oauth::Tokens)> {
+        use sha2::Digest;
+        let model = self.checked.model.as_ref()?;
+        let value = |var: &str| {
+            model
+                .manifest
+                .value(&self.env, var)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+        };
+        let access_var = typerule_sema::connectors::access_token_var(connection);
+        let refresh_var = typerule_sema::connectors::refresh_token_var(connection);
+        let access = value(&access_var);
+        let refresh = value(&refresh_var);
+        let var = match (&access, &refresh) {
+            (None, None) => return None,
+            (Some(_), _) => access_var,
+            (None, Some(_)) => refresh_var,
+        };
+        let both = format!(
+            "{}\u{1f}{}",
+            access.as_deref().unwrap_or(""),
+            refresh.as_deref().unwrap_or("")
+        );
+        let fp = hex::encode(&sha2::Sha256::digest(both.as_bytes())[..6]);
+        let tokens = oauth::Tokens {
+            // without one, already expired: the first request refreshes it
+            expires_at: if access.is_some() { None } else { Some(0) },
+            access_token: access.unwrap_or_default(), // fallback: none, refreshed at once
+            refresh_token: refresh,
+            scope: None,
+        };
+        Some((format!("variable:{var}#{fp}"), tokens))
+    }
+
+    /// The consent of `connection` started from tokens given elsewhere: kept as if given here.
+    fn seed_consent(
+        &mut self,
+        connection: &str,
+        by: &str,
+        tokens: oauth::Tokens,
+    ) -> Result<oauth::Tokens, String> {
+        let key = oauth::key()?;
+        let at = super::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+        let row = typerule_store::grants::Grant {
+            connection: connection.to_string(),
+            sealed: Some(tokens.seal(&key, connection)),
+            scope: None,
+            expires_at: None,
+            connected_at: Some(at),
+            connected_by: Some(by.to_string()),
+            refreshed_at: None,
+            error: None,
+        };
+        self.side(move |c| typerule_store::grants::put(c, &row))?;
+        oauth::replace(
+            &oauth::cache_key(&self.url, connection),
+            connection,
+            Some(tokens.clone()),
+        );
+        Ok(tokens)
     }
 
     /// The tokens a pull of `connection` uses, if it is a connection with consent.

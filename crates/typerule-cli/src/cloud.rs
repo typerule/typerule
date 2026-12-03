@@ -28,6 +28,10 @@ const USAGE: &str = "usage: typerule cloud <command>
   token create <name> | list | revoke <id> [path]   tokens for CI (TYPERULE_TOKEN)
   env list | set <NAME> [value] | unset <NAME> | pull   the values of the variables of typerule.toml
                          (production, or --environment <label>; `set` without a value reads it hidden)
+  connections list | add <connector> --label L [--version 1] [--setting k=v …]
+              | bind <label> --as <name> --environment <label> | unbind <label> --environment <label>
+              | remove <label>       the project's connections (beta): accounts of other systems
+                         whose settings an environment's app gets as variables (`--project p`)
 
 Environment: TYPERULE_CLOUD_API (default https://api.typerule.com), TYPERULE_TOKEN (CI)";
 
@@ -45,6 +49,7 @@ pub fn main(args: &[String]) -> ExitCode {
         Some("projects") => crate::deploy::projects(&args[1..]),
         Some("token") => crate::deploy::token_cmd(&args[1..]),
         Some("env") => crate::deploy::env_cmd(&args[1..]),
+        Some("connections") => connections(&args[1..]),
         Some("help" | "--help" | "-h") => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -361,4 +366,320 @@ fn logout() -> Result<()> {
     std::fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     eprintln!("Signed out: the token is revoked and removed.");
     Ok(())
+}
+
+/// The value of `--name value`.
+fn flag(args: &[String], name: &str) -> Option<String> {
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1).cloned())
+}
+
+/// Every value of a flag that may repeat (`--setting k=v --setting k2=v2`).
+fn flags(args: &[String], name: &str) -> Vec<String> {
+    args.windows(2)
+        .filter(|w| w[0] == name)
+        .map(|w| w[1].clone())
+        .collect()
+}
+
+/// The arguments that are not flags nor their values.
+fn positional<'a>(args: &'a [String], with_value: &[&str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut skip = false;
+    for a in args {
+        if skip {
+            skip = false;
+        } else if with_value.contains(&a.as_str()) {
+            skip = true;
+        } else if !a.starts_with('-') {
+            out.push(a.as_str());
+        }
+    }
+    out
+}
+
+/// The cloud project: `--project`, else the one this folder is linked to.
+fn linked_project(args: &[String]) -> std::result::Result<String, String> {
+    if let Some(p) = flag(args, "--project") {
+        return Ok(p);
+    }
+    let root = typerule_sema::find_project_root(std::path::Path::new("."))
+        .ok_or("no typerule.toml here or above: pass --project <name>")?;
+    let v: Value = std::fs::read_to_string(root.join(".typerule").join("cloud.json"))
+        .ok() // fallback: unreadable: not linked, said just below
+        .and_then(|t| serde_json::from_str(&t).ok()) // fallback: not JSON: not linked, said just below
+        .ok_or("not linked: run `typerule cloud link`, or pass --project <name>")?;
+    v["project"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "not linked: run `typerule cloud link`, or pass --project <name>".into())
+}
+
+/// A value typed in the terminal, hidden when it is secret.
+fn ask(prompt: &str, hidden: bool) -> std::result::Result<String, String> {
+    let stty = |arg: &str| {
+        let _ = std::process::Command::new("stty") // fallback: no terminal to set: the value is typed visibly
+            .arg(arg)
+            .stdin(std::process::Stdio::inherit())
+            .status();
+    };
+    eprint!("{prompt}: ");
+    let _ = std::io::stderr().flush(); // fallback: the prompt shows with the next write
+    if hidden {
+        stty("-echo");
+    }
+    let mut line = String::new();
+    let r = std::io::stdin().read_line(&mut line);
+    if hidden {
+        stty("echo");
+        eprintln!();
+    }
+    r.map_err(|e| e.to_string())?;
+    Ok(line.trim_end_matches(['\n', '\r']).to_string())
+}
+
+fn refused(r: Refused) -> Failure {
+    Failure::Message(match r.code.as_str() {
+        "bad_token" => "the token was revoked: run `typerule cloud login`".into(),
+        _ => r.message,
+    })
+}
+
+/// `connections list | add | bind | unbind | remove`: the project's connections (beta).
+fn connections(args: &[String]) -> Result<()> {
+    const WITH_VALUE: [&str; 6] = [
+        "--project",
+        "--label",
+        "--version",
+        "--setting",
+        "--as",
+        "--environment",
+    ];
+    let usage = "usage: typerule cloud connections list | add <connector> --label L [--version 1] [--setting k=v …] | bind <label> --as <name> --environment <label> | unbind <label> --environment <label> [--as name] | remove <label>   [--project p]";
+    let t = token()?;
+    let project = linked_project(args)?;
+    let base = format!("/v1/projects/{project}/connections");
+    let rest = args.get(1..).unwrap_or_default(); // fallback: no arguments: the usage
+    let words = positional(rest, &WITH_VALUE);
+    // the environment by its label; `production` is the project's production
+    let environment = |need: bool| -> std::result::Result<Value, String> {
+        match flag(args, "--environment") {
+            Some(e) if e == "production" || e == project => Ok(Value::Null),
+            Some(e) => Ok(Value::String(e)),
+            None if need => {
+                Err("--environment <label> is needed (`production`, or a preview's label)".into())
+            }
+            None => Ok(Value::Null),
+        }
+    };
+    let list = || -> Result<Value> { call("GET", &base, Some(&t), None)?.map_err(refused) };
+    let by_label = |label: &str| -> Result<Value> {
+        let v = list()?;
+        v["connections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| {
+                c["label"]
+                    .as_str()
+                    .is_some_and(|l| l.eq_ignore_ascii_case(label))
+            })
+            .cloned()
+            .ok_or_else(|| {
+                Failure::Message(format!(
+                    "no connection `{label}` in {project}: `typerule cloud connections list`"
+                ))
+            })
+    };
+    match args.first().map(String::as_str) {
+        Some("list") => {
+            let v = list()?;
+            let all = v["connections"].as_array().cloned().unwrap_or_default(); // fallback: none listed
+            if all.is_empty() {
+                eprintln!(
+                    "No connection in {project}: `typerule cloud connections add <connector> --label …`."
+                );
+            }
+            for c in &all {
+                let bound: Vec<String> = c["bindings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|b| {
+                        let e = b["environment"].as_str().unwrap_or("");
+                        format!(
+                            "{} as {}",
+                            if e == project { "production" } else { e },
+                            b["as"].as_str().unwrap_or("")
+                        )
+                    })
+                    .collect();
+                println!(
+                    "{:<24} {} {}{}  {}",
+                    c["label"].as_str().unwrap_or(""),
+                    c["connector"].as_str().unwrap_or(""),
+                    c["major"],
+                    match (c["oauth"].as_bool(), c["signed_in"].as_bool()) {
+                        (Some(true), Some(true)) => "  signed in",
+                        (Some(true), _) => "  NOT SIGNED IN",
+                        _ => "",
+                    },
+                    if bound.is_empty() {
+                        "not bound".to_string()
+                    } else {
+                        bound.join(", ")
+                    }
+                );
+                let settings: Vec<String> = c["settings"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, s)| match s["value"].as_str() {
+                        Some(v) => format!("{k} = {v}"),
+                        None => format!("{k} (secret)"),
+                    })
+                    .collect();
+                if !settings.is_empty() {
+                    println!("  {}", settings.join(", "));
+                }
+            }
+            Ok(())
+        }
+        Some("add") => {
+            let connector = *words.first().ok_or(usage)?;
+            let label = flag(args, "--label").ok_or("--label is needed (`ACME live`)")?;
+            let mut settings = serde_json::Map::new();
+            for kv in flags(args, "--setting") {
+                let (k, v) = kv
+                    .split_once('=')
+                    .ok_or_else(|| format!("`{kv}`: a setting is `name=value`"))?;
+                settings.insert(k.trim().to_string(), Value::String(v.to_string()));
+            }
+            // the settings without a default not given: asked, hidden when secret
+            let d = call(
+                "GET",
+                &format!("/v1/connectors/{connector}"),
+                Some(&t),
+                None,
+            )?
+            .map_err(refused)?;
+            let want_major =
+                flag(args, "--version").and_then(|v| v.split('.').next()?.parse::<u64>().ok()); // fallback: not a number: no major given
+            let version = d["versions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|v| {
+                    want_major.is_none_or(|m| {
+                        v["version"]
+                            .as_str()
+                            .and_then(|x| x.split('.').next()?.parse::<u64>().ok()) // fallback: not a number: no major given
+                            == Some(m)
+                    })
+                })
+                .cloned()
+                .ok_or_else(|| format!("no such version of `{connector}` in the registry"))?;
+            let oauth = !version["oauth2_provider"].is_null();
+            if std::io::stdin().is_terminal() {
+                for (k, s) in version["settings"].as_object().into_iter().flatten() {
+                    // an OAuth app's own client: TypeRule's app signs in when it is left out
+                    let client = oauth && (k == "client_id" || k == "client_secret");
+                    if settings.contains_key(k) || !s["default"].is_null() || client {
+                        continue;
+                    }
+                    let title = s["title"].as_str().unwrap_or(k);
+                    let v = ask(&format!("{title} ({k})"), s["secret"] == true)?;
+                    if !v.is_empty() {
+                        settings.insert(k.clone(), Value::String(v));
+                    }
+                }
+            }
+            let mut body = json!({ "connector": connector, "label": label, "settings": settings });
+            if let Some(v) = flag(args, "--version") {
+                body["version"] = Value::String(v);
+            }
+            let c = call("POST", &base, Some(&t), Some(&body))?.map_err(refused)?;
+            eprintln!(
+                "Added `{}` ({} {}).",
+                c["label"].as_str().unwrap_or(""),
+                c["connector"].as_str().unwrap_or(""),
+                c["major"]
+            );
+            if c["oauth"] == true {
+                match c["sign_in_page"].as_str() {
+                    Some(url) if c["can_sign_in"] == true => {
+                        eprintln!("Sign in with the provider on this page:\n\n    {url}\n");
+                        if open_browser(url) {
+                            eprintln!("(the browser was opened)");
+                        }
+                    }
+                    _ => eprintln!(
+                        "TypeRule has no app of this provider yet: set the client id and secret of your own app (--setting client_id=… --setting client_secret=…), then sign in from the console."
+                    ),
+                }
+            }
+            eprintln!(
+                "Bind it: typerule cloud connections bind \"{}\" --as <name> --environment production",
+                c["label"].as_str().unwrap_or("")
+            );
+            Ok(())
+        }
+        Some("bind") => {
+            let label = *words.first().ok_or(usage)?;
+            let name = flag(args, "--as").ok_or(
+                "--as <name> is needed: the connection the code declares ([connections.<name>])",
+            )?;
+            let env = environment(true)?;
+            let c = by_label(label)?;
+            let v = call(
+                "POST",
+                &format!("{base}/{}/bind", c["id"].as_str().unwrap_or("")),
+                Some(&t),
+                Some(&json!({ "environment": env, "as": name })),
+            )?
+            .map_err(refused)?;
+            eprintln!(
+                "`{}` is `{name}` of {}: the app restarts with it.",
+                c["label"].as_str().unwrap_or(label),
+                v["environment"].as_str().unwrap_or("")
+            );
+            Ok(())
+        }
+        Some("unbind") => {
+            let label = *words.first().ok_or(usage)?;
+            let env = environment(true)?;
+            let c = by_label(label)?;
+            let v = call(
+                "POST",
+                &format!("{base}/{}/unbind", c["id"].as_str().unwrap_or("")),
+                Some(&t),
+                Some(&json!({ "environment": env, "as": flag(args, "--as") })),
+            )?
+            .map_err(refused)?;
+            eprintln!(
+                "`{}` unbound from {}: the app restarts without it.",
+                c["label"].as_str().unwrap_or(label),
+                v["environment"].as_str().unwrap_or("")
+            );
+            Ok(())
+        }
+        Some("remove") => {
+            let label = *words.first().ok_or(usage)?;
+            let c = by_label(label)?;
+            call(
+                "DELETE",
+                &format!("{base}/{}", c["id"].as_str().unwrap_or("")),
+                Some(&t),
+                None,
+            )?
+            .map_err(refused)?;
+            eprintln!(
+                "`{}` removed, and unbound from every environment.",
+                c["label"].as_str().unwrap_or(label)
+            );
+            Ok(())
+        }
+        _ => Err(usage.into()),
+    }
 }

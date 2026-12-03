@@ -82,7 +82,8 @@ pub fn line(s: &str, on: bool) -> String {
         let next = words
             .get(i + 1)
             .map(|n| n.trim_end_matches([',', '.', ';', ':']));
-        match (words[i].parse::<u64>().ok(), next) { // fallback: not a number, a word like the others
+        let count = words[i].parse::<u64>().ok(); // fallback: not a number, a word like the others
+        match (count, next) {
             (Some(n), Some(k @ ("passed" | "failed"))) => {
                 let c = match (k, n) {
                     ("passed", _) => format!("{BOLD}{GREEN}"),

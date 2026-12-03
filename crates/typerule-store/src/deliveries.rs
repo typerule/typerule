@@ -231,6 +231,17 @@ pub fn defer(conn: &mut Conn, id: u64, at: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The pending events put off without an attempt (`defer`) due again: when a connection stops
+/// holding its events. Those of a `delay`, a `window` or a paused connection are put off again
+/// when planned; the retries (an attempt made) keep their wait.
+pub fn release_deferred(conn: &mut Conn) -> Result<(), String> {
+    conn.exec(
+        "UPDATE \"_typerule_outbox\" SET \"next_at\" = NULL WHERE \"state\" = 'pending' AND \"attempts\" = 0 AND \"next_at\" IS NOT NULL",
+        &[],
+    )?;
+    Ok(())
+}
+
 /// What an attempt was, besides its outcome: for the log.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Attempt {

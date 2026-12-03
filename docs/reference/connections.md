@@ -133,6 +133,14 @@ a **secret** variable:
 typerule.toml, [connections.shop]: bearer is a credential: not written in typerule.toml (it is in the repository) but `{ var = "NAME" }`, a secret variable
 ```
 
+A setting that is not a credential may also be text with variables in it, each in braces:
+`url = { template = "https://{SHOP_STORE}.myshopify.com/admin/api/2026-10" }` (never a secret
+one: a secret goes only where a credential goes).
+
+A connection of a [connector](/reference/connectors) (`connector = "stripe"`) takes its keys
+from the connector: here go only its settings that are not secret and the limits of the other
+side; the others are variables `<NAME>__<SETTING>`.
+
 ### `kind = "http"`
 
 | Key | Meaning |
@@ -148,6 +156,7 @@ typerule.toml, [connections.shop]: bearer is a credential: not written in typeru
 | `server_ca` | the certificate (PEM) of the authority that signed the server's, when it is a private one (an ERP of the company's network): then only it is trusted |
 | `timeout` | from `"1s"` to `"120s"`; `"10s"` when not given |
 | `insecure` | `true` allows `http://`: for a test receiver on your machine |
+| `headers` | headers sent with every request, written here: `headers = { "Stripe-Version" = "2025-09-30.clover" }`, the version of an API pinned. Not the authentication, the type of the body, `Idempotency-Key` nor `TypeRule-…`, which are TypeRule's |
 
 One authentication at most: `bearer`, `api_key`, `user` and `password`, or OAuth2. A
 certificate and a signature go with any of them.
@@ -477,6 +486,13 @@ scope = "https://mail.google.com/"
 | `client_id`, `client_secret` | the app registered with the provider; the secret a secret variable |
 | `client_auth` | `"basic"` (the default) or `"body"`: how the client's id and secret go to the token url |
 | `scope` | what the consent covers, in the provider's words: `https://mail.google.com/` for Gmail, `https://outlook.office.com/IMAP.AccessAsUser.All offline_access` for Microsoft 365 (`offline_access` gives the refresh token) |
+| `oauth2_token_header` | HTTP: the header the access token goes in, as it is (`"X-Shopify-Access-Token"`); without it, `Authorization: Bearer <token>` |
+
+A consent given elsewhere (the cloud's [Connections](/reference/connectors#in-the-cloud-connections-beta))
+reaches the app as two optional secret variables the connection declares itself:
+`<NAME>__OAUTH2_REFRESH_TOKEN`, refreshed at the first request, and
+`<NAME>__OAUTH2_ACCESS_TOKEN`, used as it is and never expiring (a provider that gives no
+refresh token). The tokens are then kept as those of a consent given in the app.
 
 Register `https://<app>/oauth/<connection>/callback` with the provider as the redirect URL
 (`https://shop.typerule.app/oauth/shop/callback`).
@@ -1427,7 +1443,7 @@ endpoint POST "/sales" via pos as s: PosSale -> PosAck:
 
 The documents and files of another system (a shop's order, an e-invoice, a point of sale's
 export, a bank's file) are described as records `from` their format: what a field is called
-there, where it is, what type it has. Four formats are read and written:
+there, where it is, what type it has. Five formats are read and written:
 
 | Format | Declared | Read | Written |
 |---|---|---|---|
@@ -1435,6 +1451,7 @@ there, where it is, what type it has. Four formats are read and written:
 | XML | `record Invoice from xml:` | `Invoice.parse(text)` | `invoice.xml()` |
 | CSV | `record PosRow from csv(sep=";"):` | `PosRow.parse_rows(text)`, a `[PosRow]` | `rows.csv()` |
 | Fixed-width | `record CbiRow from fixed:` | `CbiRow.parse_rows(text)`, a `[CbiRow]` | `rows.fixed()` |
+| Form | `record StripeCharge from form:` | `StripeCharge.parse(text)` | `charge.form()` |
 
 Reading and writing are pure functions, the same text always giving the same records: they
 can be used in functions and tests, and to build what an [`outbound`](#outbound) sends (a
@@ -1554,6 +1571,33 @@ rows.csv()                          # NEGOZIO;DATA;DESCRIZIONE;…\r\nMI01;27/11
 | Formulas | a text cell that starts with `=`, `+`, `-`, `@` (or a tab or a carriage return) is written after a `'`, so that a spreadsheet shows it instead of running it; reading removes that `'` again. Numbers are never changed: `-3` stays `-3` |
 | Encoding | the text a program reads has already been decoded; `encoding="latin1"` makes writing refuse a character latin1 cannot hold (`row 3, column `DESCRIZIONE`: `€` cannot be written in latin1`), and a host that receives the file as bytes decodes it with it (invalid UTF-8 says its line) |
 | Empty | `rows.csv()` of no rows is the header alone |
+
+### Forms
+
+A form (`application/x-www-form-urlencoded`) is what some APIs take instead of JSON (Stripe's)
+and what some send (a form posted by a page). A record `from form` has the keys of JSON, in
+brackets: `at "metadata.order"` is the key `metadata[order]`, the items of a list
+`lines[0][price]`, `lines[1][price]`. It is sent as `application/x-www-form-urlencoded`.
+
+```typerule
+record StripeLine from form:
+    quantity: Int
+    name: Text at "price_data.product_data.name"
+    unit_amount: Decimal at "price_data.unit_amount" decimals 0
+
+record StripeSession from form:
+    mode: Text
+    reference: Text? at "metadata.reference"
+    lines: [StripeLine] at "line_items"
+```
+
+```typerule
+StripeSession(mode="payment", reference="A-1", lines=[StripeLine(quantity=2, name="Mug", unit_amount=800)]).form()
+# mode=payment&metadata%5Breference%5D=A-1&line_items%5B0%5D%5Bquantity%5D=2&line_items%5B0%5D%5Bprice_data%5D%5Bproduct_data%5D%5Bname%5D=Mug&line_items%5B0%5D%5Bprice_data%5D%5Bunit_amount%5D=800
+```
+
+The values are text: an optional without a value is left out, `true` and `false` are read as
+such (and `1`, `0`), a list may also come as `tags[]=a&tags[]=b`.
 
 ### Fixed-width
 
@@ -1746,7 +1790,7 @@ Each connection's events go one of three ways, chosen on the same page:
 | Mode | Its events |
 |---|---|
 | capture | run up to the request, kept, given the stub's outcome: the default where events are not sent |
-| hold | left in the outbox, nothing tried (as before captures) |
+| hold | left in the outbox, nothing tried; when the connection sends again (or in production), they go out at once |
 | send | sent for real, with the environment's variables: point them at the other system's test environment, where it has one |
 
 In production every connection sends and messages are only handled as they come; replaying

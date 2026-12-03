@@ -21,6 +21,8 @@
 //!     typerule bench gen|run …           the stress benchmark of examples/stress
 //!     typerule parse <file>              print the syntax tree of a file
 //!     typerule lsp                       start the language server on stdin/stdout
+//!     typerule add connector <name|repo@tag|path> [--as alias] [--version req]   a connector (connectors.rs)
+//!     typerule connectors list|outdated|update [alias]|remove <alias>|test <alias>|check <folder>
 //!     typerule cloud login|logout|whoami TypeRule Cloud (cloud.rs)
 //!     typerule upgrade [--version X.Y.Z] the latest official binary in place of this one
 
@@ -34,6 +36,7 @@ mod agent;
 mod apps;
 mod bench;
 mod cloud;
+mod connectors;
 mod deploy;
 mod dev;
 mod explain;
@@ -86,6 +89,11 @@ fn main() -> ExitCode {
         Some("subject") => subject(&args[1..]),
         Some("bench") => bench::bench(&args[1..]),
         Some("cloud") => cloud::main(&args[1..]),
+        Some("add") => connectors::add(&args[1..]),
+        // their tests run on a stack as large as an engine's, as `typerule test`
+        Some("connectors") => {
+            typerule_runtime::limits::on_job_stack(|| connectors::main(&args[1..]))
+        }
         Some("upgrade") => upgrade::main(&args[1..]),
         Some("agent") => agent::main(&args[1..]),
         Some("lsp") => {
@@ -152,6 +160,8 @@ fn usage() -> ExitCode {
          typerule bench run [path] --url URL --scale … [--json file] [--timeout 60] [--reps 5] [--only a,b] [--skip a,b]   the stress benchmark\n  \
          typerule parse <file>                  print the syntax tree of a file\n  \
          typerule lsp                           start the language server\n  \
+         typerule add connector <name|github.com/owner/repo@tag|path> [--as alias] [--version 1.0]   a connector, vendored in connectors/\n  \
+         typerule connectors list|outdated|update [alias]|remove <alias>|test <alias>|check <folder> [--against <folder>]   the project's connectors\n  \
          typerule cloud login|deploy|deploys|rollback|link|projects|token|whoami|logout   TypeRule Cloud (typerule cloud help)\n  \
          typerule upgrade [--version X.Y.Z]     the latest official binary in place of this one\n  \
          typerule --version"
@@ -190,6 +200,11 @@ fn load(path: &Path) -> Result<(PathBuf, typerule_sema::Project), ExitCode> {
             return Err(ExitCode::FAILURE);
         }
     };
+    // the vendored connectors as typerule.lock pinned them
+    if let Err(e) = typerule_sema::connectors::verify(&root) {
+        eprintln!("error: {e}");
+        return Err(ExitCode::FAILURE);
+    }
     match typerule_sema::Project::load(&root) {
         Ok(p) => Ok((root, p)),
         Err(e) => {
@@ -319,7 +334,13 @@ fn fmt(args: &[String]) -> ExitCode {
         Err(c) => return c,
     };
     let mut changed = 0;
-    for f in project.user_files() {
+    // the vendored connectors are as typerule.lock pinned them
+    let vendored = project.root.join(typerule_sema::connectors::DIR);
+    let has_connectors = !project.manifest.connectors.is_empty();
+    for f in project
+        .user_files()
+        .filter(|f| !(has_connectors && f.path.starts_with(&vendored)))
+    {
         let formatted = typerule_analysis::format_source(&f.text);
         if formatted != f.text {
             changed += 1;

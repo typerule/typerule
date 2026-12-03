@@ -113,10 +113,7 @@ pub struct Resolved {
 impl Resolved {
     /// The value of a setting (`url`, `user`): written in typerule.toml, or its variable's here.
     pub fn setting(&self, s: &typerule_sema::manifest::Setting) -> Result<String, String> {
-        match s {
-            typerule_sema::manifest::Setting::Literal(l) => Ok(l.clone()),
-            typerule_sema::manifest::Setting::Var(v) => self.value(v),
-        }
+        s.resolve(|v| self.value(v))
     }
 
     /// The value of a variable here (a credential).

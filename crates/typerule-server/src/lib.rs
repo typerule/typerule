@@ -3257,11 +3257,28 @@ async fn deliveries(t: Arc<Tenant>, egress: Arc<Egress>) {
     const AT_ONCE: usize = 16;
     let mut seen = None;
     let mut lanes: HashMap<String, Lane> = HashMap::new();
+    // the connections holding their events at the last round; none known before the first
+    let mut holding: Option<std::collections::BTreeSet<String>> = None;
     loop {
         let modes = t
             .ask(|reply| Job::DeliveryModes { reply })
             .await
             .unwrap_or_default(); // fallback: the engine stopping: nothing is due anyway
+                                  // a connection no longer holding (its mode changed, or production now, where each one
+                                  // is live): what it held is due now, not at the end of its wait
+        let now_holding: std::collections::BTreeSet<String> = modes
+            .connections
+            .keys()
+            .filter(|c| modes.of(c) == "hold")
+            .cloned()
+            .collect();
+        if holding
+            .as_ref()
+            .is_none_or(|h| h.iter().any(|c| !now_holding.contains(c)))
+        {
+            let _ = t.ask(|reply| Job::ReleaseDeferred { reply }).await; // fallback: not released: due at the end of their wait
+        }
+        holding = Some(now_holding);
         let (plans, next, serves) = match t
             .ask(|reply| Job::Deliveries {
                 limit: BATCH,

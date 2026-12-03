@@ -25,6 +25,10 @@
 //! to talk to the outside (`outbound Event via shop`): where and how is here, never in the code.
 //! The values come from the environment the project runs in (the process's environment or a
 //! `.env` file in self-hosting, the environment's values in TypeRule Cloud), never from the code.
+//!
+//! A connection of a connector (`connector = "stripe"`) takes its keys from the connector's
+//! `connectors/<alias>/connector.toml` (`crate::connectors`): the settings not written here are
+//! variables it declares, `<NAME>__<SETTING>`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -79,13 +83,117 @@ pub struct Var {
     /// the value in the project's tests (`typerule test`, the editor): they do not read the
     /// environment, so that they give the same result everywhere; without it, the default
     pub test: Option<String>,
+    /// who declares it: `[vars]`, or a connection (a setting of its connector, its refresh token)
+    pub origin: VarOrigin,
 }
 
-/// A value of a connection: written in `typerule.toml`, or the value of a variable.
+/// Who declares a variable.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum VarOrigin {
+    /// `[vars]`
+    #[default]
+    Declared,
+    /// a setting of the connector of a connection: `PAYMENTS__API_KEY`
+    Setting { connection: String, setting: String },
+    /// a token a connection with the user's consent may start from (given by the cloud's
+    /// Connections): optional, `SHOP__OAUTH2_REFRESH_TOKEN`, `SHOP__OAUTH2_ACCESS_TOKEN`
+    OAuthToken { connection: String },
+}
+
+/// A value of a connection: written in `typerule.toml`, the value of a variable, or text with
+/// the values of variables in it (`{ template = "https://{SHOP__STORE}.myshopify.com" }`, what
+/// a connector's `https://{store}.myshopify.com` becomes).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setting {
     Literal(String),
     Var(String),
+    Template(Vec<Piece>),
+}
+
+/// A piece of a template: text, or the value of a variable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    Text(String),
+    Var(String),
+}
+
+impl Setting {
+    /// The variables it reads.
+    pub fn vars(&self) -> Vec<&str> {
+        match self {
+            Setting::Literal(_) => Vec::new(),
+            Setting::Var(v) => vec![v.as_str()],
+            Setting::Template(p) => p
+                .iter()
+                .filter_map(|p| match p {
+                    Piece::Var(v) => Some(v.as_str()),
+                    Piece::Text(_) => None,
+                })
+                .collect(),
+        }
+    }
+
+    /// Its value, with `value` giving those of the variables.
+    pub fn resolve<E>(
+        &self,
+        mut value: impl FnMut(&str) -> Result<String, E>,
+    ) -> Result<String, E> {
+        match self {
+            Setting::Literal(l) => Ok(l.clone()),
+            Setting::Var(v) => value(v),
+            Setting::Template(pieces) => {
+                let mut out = String::new();
+                for p in pieces {
+                    match p {
+                        Piece::Text(t) => out.push_str(t),
+                        Piece::Var(v) => out.push_str(&value(v)?),
+                    }
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    /// The text it starts with, known before it runs: a literal, or a template's first text.
+    pub fn known_prefix(&self) -> Option<&str> {
+        match self {
+            Setting::Literal(l) => Some(l),
+            Setting::Template(p) => match p.first() {
+                Some(Piece::Text(t)) => Some(t),
+                _ => None,
+            },
+            Setting::Var(_) => None,
+        }
+    }
+}
+
+/// `"https://{SHOP__STORE}.myshopify.com"`: the text and the variables in braces.
+pub fn template(text: &str) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    let mut lit = String::new();
+    while let Some(i) = rest.find('{') {
+        let after = &rest[i + 1..];
+        match after.find('}') {
+            Some(j) if is_var_name(&after[..j]) => {
+                lit.push_str(&rest[..i]);
+                if !lit.is_empty() {
+                    out.push(Piece::Text(std::mem::take(&mut lit)));
+                }
+                out.push(Piece::Var(after[..j].to_string()));
+                rest = &after[j + 1..];
+            }
+            _ => {
+                lit.push_str(&rest[..=i]);
+                rest = after;
+            }
+        }
+    }
+    lit.push_str(rest);
+    if !lit.is_empty() {
+        out.push(Piece::Text(lit));
+    }
+    out
 }
 
 /// How an HTTP connection authenticates its requests.
@@ -136,6 +244,9 @@ pub struct Consent {
     pub scope: Option<String>,
     /// the client's id and secret in the form rather than as basic authentication
     pub in_body: bool,
+    /// the header the access token goes in, as it is (`oauth2_token_header =
+    /// "X-Shopify-Access-Token"`); none: `Authorization: Bearer <token>`
+    pub token_header: Option<String>,
 }
 
 /// How the signature of a request (`signing_secret`) is written. Without `header`, TypeRule's
@@ -170,6 +281,9 @@ pub enum ConnectionKind {
         server_ca: Option<String>,
         timeout_s: u64,
         insecure: bool,
+        /// headers sent with every request, written in typerule.toml (`headers = {
+        /// "Stripe-Version" = "2026-01-28" }`): an API's version, pinned
+        headers: Vec<(String, String)>,
     },
     /// an SMTP server (`smtps://` on 465, `smtp://` with STARTTLS on 587)
     Smtp {
@@ -318,8 +432,10 @@ pub struct Connection {
     /// system, which holds its credentials; none: by the server
     pub agent: Option<String>,
     /// the declaration as written in typerule.toml, as an inline table: what an agent is given to
-    /// run it
+    /// run it (for a connection of a connector, the keys the connector gives it)
     pub decl: String,
+    /// `connector = "stripe"`: the alias of the connector it is a connection of
+    pub connector: Option<String>,
 }
 
 /// How a message received from a connection proves where it comes from: a signature of its
@@ -407,9 +523,7 @@ impl Connection {
     /// The variables it uses.
     pub fn vars(&self) -> Vec<&str> {
         fn setting<'a>(s: &'a Setting, out: &mut Vec<&'a str>) {
-            if let Setting::Var(v) = s {
-                out.push(v.as_str());
-            }
+            out.extend(s.vars());
         }
         let mut out = Vec::new();
         match &self.kind {
@@ -537,9 +651,7 @@ impl Connection {
 impl Consent {
     fn vars<'a>(&'a self, out: &mut Vec<&'a str>) {
         for s in [&self.authorize_url, &self.token_url, &self.client_id] {
-            if let Setting::Var(v) = s {
-                out.push(v.as_str());
-            }
+            out.extend(s.vars());
         }
         out.push(&self.client_secret);
     }
@@ -560,6 +672,8 @@ pub struct Manifest {
     pub files: Option<FilesDecl>,
     /// `[data]`: the project's defaults for how much of its data it keeps
     pub data: DataDecl,
+    /// `[connectors]`: the connectors the project uses, vendored in `connectors/<alias>/`
+    pub connectors: Vec<crate::connectors::Declared>,
 }
 
 /// `[data]`: what the entities and the messages of the project keep when they do not say.
@@ -774,6 +888,7 @@ impl Manifest {
         self.vars
             .iter()
             .filter(|v| v.default.is_none() && !values.contains_key(&v.name))
+            .filter(|v| !matches!(v.origin, VarOrigin::OAuthToken { .. }))
             .filter(|v| !self.only_for_agents(&v.name))
             .collect()
     }
@@ -798,14 +913,38 @@ impl Manifest {
             .map(|v| v.name.as_str())
             .collect();
         if !missing.is_empty() {
+            let settings: Vec<String> = self
+                .missing(values)
+                .iter()
+                .filter_map(|v| match &v.origin {
+                    VarOrigin::Setting {
+                        connection,
+                        setting,
+                    } => Some(format!("{} is `{setting}` of `{connection}`", v.name)),
+                    _ => None,
+                })
+                .collect();
+            let why = if settings.is_empty() {
+                "declared in typerule.toml, [vars], without a default".to_string()
+            } else if settings.len() == missing.len() {
+                format!(
+                    "settings of connections, declared by their connectors without a default: {}",
+                    settings.join(", ")
+                )
+            } else {
+                format!(
+                    "declared in typerule.toml, [vars], without a default; settings of connections: {}",
+                    settings.join(", ")
+                )
+            };
             return Err(format!(
-                "{} not set: {} (declared in typerule.toml, [vars], without a default)",
+                "{} not set: {} ({why})",
                 if missing.len() == 1 {
                     "a variable is"
                 } else {
                     "variables are"
                 },
-                missing.join(", ")
+                missing.join(", "),
             ));
         }
         for v in &self.vars {
@@ -868,20 +1007,28 @@ fn is_connection_name(n: &str) -> bool {
 }
 
 /// The manifest of the project at `root` (empty when it has no typerule.toml), or what is wrong
-/// with it.
+/// with it. The connections of a connector read its `connectors/<alias>/connector.toml`.
 pub fn read(root: &Path) -> Result<Manifest, String> {
     match std::fs::read_to_string(root.join("typerule.toml")) {
-        Ok(text) => parse(&text),
+        Ok(text) => parse_in(&text, Some(root)),
         Err(_) => Ok(Manifest::default()),
     }
 }
 
-/// The manifest declared by the text of a typerule.toml.
+/// The manifest declared by the text of a typerule.toml (without a project's folder: no
+/// connection of a connector).
 pub fn parse(text: &str) -> Result<Manifest, String> {
+    parse_in(text, None)
+}
+
+fn parse_in(text: &str, root: Option<&Path>) -> Result<Manifest, String> {
     let doc: toml::Table = text
         .parse()
         .map_err(|e: toml::de::Error| format!("typerule.toml: {}", e.message()))?;
-    let mut m = Manifest::default();
+    let mut m = Manifest {
+        connectors: crate::connectors::declared(&doc)?,
+        ..Default::default()
+    };
     if let Some(vars) = doc.get("vars") {
         let vars = vars
             .as_table()
@@ -969,7 +1116,53 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
             .as_table()
             .ok_or("typerule.toml: [connections] is a table of connections ([connections.name])")?;
         for (name, decl) in conns {
-            m.connections.push(connection(&m, name, decl)?);
+            let of = decl
+                .as_table()
+                .and_then(|t| t.get("connector"))
+                .map(|a| a.as_str().map(str::to_string));
+            let (decl, alias) = match of {
+                None => (decl.clone(), None),
+                Some(None) => {
+                    return Err(format!("typerule.toml, [connections.{name}]: connector is the alias of a connector of [connectors] (`connector = \"stripe\"`)"))
+                }
+                Some(Some(alias)) => {
+                    let t = decl.as_table().expect("a table: it has a key");
+                    let (table, vars) = of_connector(&m, root, name, &alias, t)?;
+                    for v in vars {
+                        if m.var(&v.name).is_some() {
+                            return Err(format!("typerule.toml, [vars] {}: it is a setting of the connection {name}, declared by its connector `{alias}`: give its value in the environment, or write it in [connections.{name}]", v.name));
+                        }
+                        m.vars.push(v);
+                    }
+                    (toml::Value::Table(table), Some(alias))
+                }
+            };
+            let mut c = connection(&m, name, &decl)?;
+            c.connector = alias;
+            if c.consent().is_some() {
+                for (var, what) in [
+                    (crate::connectors::refresh_token_var(name), "refresh token"),
+                    (crate::connectors::access_token_var(name), "access token"),
+                ] {
+                    if m.var(&var).is_some() {
+                        return Err(format!("typerule.toml, [vars] {var}: the connection {name} declares it (the {what} it may start from): remove it from [vars]"));
+                    }
+                    m.vars.push(Var {
+                        name: var,
+                        ty: VarType::Text,
+                        default: None,
+                        secret: true,
+                        description: Some(format!(
+                            "the {what} `{name}` starts from, when its consent was given elsewhere"
+                        )),
+                        test: None,
+                        origin: VarOrigin::OAuthToken {
+                            connection: name.clone(),
+                        },
+                    });
+                }
+            }
+            m.connections.push(c);
         }
     }
     Ok(m)
@@ -1110,13 +1303,182 @@ fn var(name: &str, decl: &toml::Value) -> Result<Var, String> {
         secret,
         description,
         test,
+        origin: VarOrigin::Declared,
     })
+}
+
+/// The keys of a connection of a connector, besides its settings: the limits of the other side
+/// and where it runs.
+const CONNECTOR_KEYS: &[&str] = &[
+    "connector",
+    "rate",
+    "concurrency",
+    "pause_after",
+    "timeout",
+    "location",
+    "inbound_max_kb",
+];
+
+/// `[connections.<name>] connector = "<alias>"`: the connection the connector's `[connection]`
+/// describes, its settings written in `[connections.<name>]` or variables `<NAME>__<SETTING>`.
+fn of_connector(
+    m: &Manifest,
+    root: Option<&Path>,
+    name: &str,
+    alias: &str,
+    t: &toml::Table,
+) -> Result<(toml::Table, Vec<Var>), String> {
+    use crate::connectors;
+    let at = format!("typerule.toml, [connections.{name}]");
+    if !m.connectors.iter().any(|c| c.alias == alias) {
+        let known: Vec<&str> = m.connectors.iter().map(|c| c.alias.as_str()).collect();
+        return Err(format!(
+            "{at}: `{alias}` is not a connector of [connectors] ({})",
+            if known.is_empty() {
+                "it declares none: `typerule add connector <name>`".to_string()
+            } else {
+                known.join(", ")
+            }
+        ));
+    }
+    let Some(root) = root else {
+        return Err(format!(
+            "{at}: a connection of a connector is read with its project's folder (connectors/{alias}/)"
+        ));
+    };
+    let dir = root.join(connectors::DIR).join(alias);
+    if !dir.join(connectors::PACKAGE).is_file() {
+        return Err(format!(
+            "{at}: the connector `{alias}` is not in connectors/{alias}/: {}",
+            connectors::FIX
+        ));
+    }
+    let p = connectors::read_package(&dir).map_err(|e| format!("connectors/{alias}/{e}"))?;
+    // what is written here: the connector, its settings that are not secret, the limits
+    let mut written: BTreeMap<String, String> = BTreeMap::new();
+    for (k, v) in t {
+        if CONNECTOR_KEYS.contains(&k.as_str()) {
+            continue;
+        }
+        let Some(s) = p.setting(k) else {
+            let settings: Vec<&str> = p.settings.iter().map(|s| s.name.as_str()).collect();
+            return Err(format!(
+                "{at}: `{k}` is neither a setting of the connector `{alias}` ({}) nor one of {}: the other keys of the connection are the connector's",
+                if settings.is_empty() { "it has none".to_string() } else { settings.join(", ") },
+                CONNECTOR_KEYS[1..].join(", ")
+            ));
+        };
+        if s.secret {
+            return Err(format!(
+                "{at}: {k} is a secret: not written in typerule.toml (it is in the repository) but given in the environment as {}",
+                connectors::setting_var(name, k)
+            ));
+        }
+        let value = match v {
+            toml::Value::String(x) => x.clone(),
+            toml::Value::Integer(i) => i.to_string(),
+            toml::Value::Float(f) => f.to_string(),
+            toml::Value::Boolean(b) => b.to_string(),
+            _ => return Err(format!("{at}: {k} is a single value")),
+        };
+        if !s.ty.accepts(&value) {
+            return Err(format!("{at}: {k} `{value}` is not a {}", s.ty.name()));
+        }
+        written.insert(k.clone(), value);
+    }
+    let vars: Vec<Var> = p
+        .settings
+        .iter()
+        .filter(|s| !written.contains_key(&s.name))
+        .map(|s| Var {
+            name: connectors::setting_var(name, &s.name),
+            ty: s.ty,
+            default: s.default.clone(),
+            secret: s.secret,
+            description: s.description.clone().or_else(|| s.title.clone()),
+            test: s.test.clone(),
+            origin: VarOrigin::Setting {
+                connection: name.to_string(),
+                setting: s.name.clone(),
+            },
+        })
+        .collect();
+    let mut out = toml::Table::new();
+    for (k, v) in &p.connection {
+        let v = match v {
+            toml::Value::Table(s) if s.contains_key("setting") => {
+                let setting = s.get("setting").and_then(|s| s.as_str()).unwrap_or(""); // fallback: read_package checked it
+                match written.get(setting) {
+                    Some(value) => toml::Value::String(value.clone()),
+                    None => {
+                        let mut var = toml::Table::new();
+                        var.insert(
+                            "var".into(),
+                            toml::Value::String(connectors::setting_var(name, setting)),
+                        );
+                        toml::Value::Table(var)
+                    }
+                }
+            }
+            toml::Value::String(text) if !connectors::placeholders(text).is_empty() => {
+                let mut out = text.clone();
+                let mut variable = false;
+                for s in connectors::placeholders(text) {
+                    let to = match written.get(&s) {
+                        Some(value) => value.clone(),
+                        None => {
+                            variable = true;
+                            format!("{{{}}}", connectors::setting_var(name, &s))
+                        }
+                    };
+                    out = out.replace(&format!("{{{s}}}"), &to);
+                }
+                if variable {
+                    let mut tpl = toml::Table::new();
+                    tpl.insert("template".into(), toml::Value::String(out));
+                    toml::Value::Table(tpl)
+                } else {
+                    toml::Value::String(out)
+                }
+            }
+            other => other.clone(),
+        };
+        out.insert(k.clone(), v);
+    }
+    for k in CONNECTOR_KEYS[1..].iter() {
+        if let Some(v) = t.get(*k) {
+            out.insert(k.to_string(), v.clone());
+        }
+    }
+    Ok((out, vars))
 }
 
 /// A setting of a connection: text, or `{ var = "NAME" }`.
 fn setting(m: &Manifest, at: &str, key: &str, v: &toml::Value) -> Result<Setting, String> {
     match v {
         toml::Value::String(s) => Ok(Setting::Literal(s.clone())),
+        toml::Value::Table(t) if t.len() == 1 && t.contains_key("template") => {
+            let text = t["template"].as_str().ok_or(format!(
+                "{at}: {key}: a template is text (`{{ template = \"https://{{SHOP_STORE}}.example.com\" }}`)"
+            ))?;
+            let pieces = template(text);
+            for p in &pieces {
+                if let Piece::Var(name) = p {
+                    match m.var(name) {
+                        None => {
+                            return Err(format!(
+                                "{at}: {key} uses the variable {name}, which [vars] does not declare"
+                            ))
+                        }
+                        Some(v) if v.secret => {
+                            return Err(format!("{at}: {key} uses the secret {name} in its text: a secret goes only where a credential goes"))
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+            Ok(Setting::Template(pieces))
+        }
         toml::Value::Table(t) => {
             let name = t
                 .get("var")
@@ -1426,7 +1788,7 @@ fn consent(m: &Manifest, at: &str, t: &toml::Table, insecure: bool) -> Result<Co
             t.get(key)
                 .ok_or(format!("{at}: OAuth2 with the user's consent needs {key}"))?,
         )?;
-        if let Setting::Literal(u) = &s {
+        if let Some(u) = s.known_prefix() {
             if !(u.starts_with("https://") || insecure && u.starts_with("http://")) {
                 return Err(format!("{at}: {key} starts with https://"));
             }
@@ -1468,6 +1830,21 @@ fn consent(m: &Manifest, at: &str, t: &toml::Table, insecure: bool) -> Result<Co
             ))
         }
     };
+    let token_header = match t.get("oauth2_token_header") {
+        None => None,
+        Some(v) => Some(
+            v.as_str()
+                .filter(|h| {
+                    !h.is_empty()
+                        && h.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                })
+                .ok_or(format!(
+                    "{at}: oauth2_token_header is the name of a header (`X-Shopify-Access-Token`)"
+                ))?
+                .to_string(),
+        ),
+    };
     // the tokens stay where the consent was given: an agent would need them handed over
     if t.contains_key("location") {
         return Err(format!(
@@ -1481,6 +1858,7 @@ fn consent(m: &Manifest, at: &str, t: &toml::Table, insecure: bool) -> Result<Co
         client_secret,
         scope,
         in_body,
+        token_header,
     })
 }
 
@@ -1491,7 +1869,7 @@ fn credential(m: &Manifest, at: &str, key: &str, v: &toml::Value) -> Result<Stri
         Ok(Setting::Var(name)) => Err(format!(
             "{at}: {key} is a credential: {name} must be declared `secret = true`"
         )),
-        Ok(Setting::Literal(_)) => Err(format!(
+        Ok(Setting::Literal(_) | Setting::Template(_)) => Err(format!(
             "{at}: {key} is a credential: not written in typerule.toml (it is in the repository) but `{{ var = \"NAME\" }}`, a secret variable"
         )),
         Err(e) => Err(e),
@@ -1541,6 +1919,7 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
             limits,
             agent,
             decl,
+            connector: None,
         });
     }
     if matches!(
@@ -1555,6 +1934,7 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
             limits: limits_of(&at, t)?,
             agent,
             decl,
+            connector: None,
         });
     }
     let allowed: &[&str] = match kind {
@@ -1574,6 +1954,7 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
             "oauth2_token_url",
             "oauth2_grant",
             "oauth2_authorize_url",
+            "oauth2_token_header",
             "client_id",
             "client_secret",
             "scope",
@@ -1590,6 +1971,7 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
             "inbound_secret_previous",
             "inbound_max_kb",
             "location",
+            "headers",
         ],
         "smtp" => &[
             "kind",
@@ -1631,7 +2013,7 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
         _ if insecure => &["smtps://", "smtp://"],
         _ => &["smtps://", "smtp://"],
     };
-    if let Setting::Literal(u) = &url {
+    if let Some(u) = url.known_prefix() {
         if !schemes.iter().any(|s| u.starts_with(s)) {
             return Err(format!(
                 "{at}: url starts with {}{}",
@@ -1682,10 +2064,12 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
                 ))
             }
         };
-        if !grant && t.contains_key("oauth2_authorize_url") {
-            return Err(format!(
-                "{at}: oauth2_authorize_url is for the user's consent: oauth2_grant = \"authorization_code\""
-            ));
+        for k in ["oauth2_authorize_url", "oauth2_token_header"] {
+            if !grant && t.contains_key(k) {
+                return Err(format!(
+                    "{at}: {k} is for the user's consent: oauth2_grant = \"authorization_code\""
+                ));
+            }
         }
         let oauth = match t.get("oauth2_token_url") {
             _ if grant => Some(HttpAuth::Consent(consent(m, &at, t, insecure)?)),
@@ -1835,7 +2219,7 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
             None => None,
             Some(v) => match setting(m, &at, "server_ca", v)? {
                 Setting::Var(name) => Some(name),
-                Setting::Literal(_) => {
+                Setting::Literal(_) | Setting::Template(_) => {
                     return Err(format!(
                         "{at}: server_ca is `{{ var = \"NAME\" }}`, a variable with the certificate (PEM)"
                     ))
@@ -1852,6 +2236,36 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
                     "{at}: timeout is a duration from 1 to 120 seconds (\"10s\")"
                 ))?,
         };
+        let mut headers = Vec::new();
+        if let Some(h) = t.get("headers") {
+            let h = h.as_table().ok_or(format!(
+                "{at}: headers is a table of headers (`headers = {{ \"Stripe-Version\" = \"2026-01-28\" }}`)"
+            ))?;
+            for (k, v) in h {
+                let name_ok = !k.is_empty()
+                    && k.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+                let reserved = [
+                    "authorization",
+                    "content-type",
+                    "content-length",
+                    "host",
+                    "idempotency-key",
+                ]
+                .contains(&k.to_ascii_lowercase().as_str())
+                    || k.to_ascii_lowercase().starts_with("typerule-");
+                if !name_ok || reserved {
+                    return Err(format!("{at}: headers: `{k}` is not a header a connection may set (the authentication, the type of the body and TypeRule's own are set by TypeRule)"));
+                }
+                let value = v
+                    .as_str()
+                    .filter(|v| !v.chars().any(|c| c.is_control()))
+                    .ok_or(format!(
+                        "{at}: headers: the value of {k} is text written here (a credential goes in bearer, api_key, …)"
+                    ))?;
+                headers.push((k.clone(), value.to_string()));
+            }
+        }
         ConnectionKind::Http {
             url,
             auth,
@@ -1861,6 +2275,7 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
             server_ca,
             timeout_s,
             insecure,
+            headers,
         }
     } else {
         let from = setting(
@@ -1938,6 +2353,7 @@ fn connection(m: &Manifest, name: &str, decl: &toml::Value) -> Result<Connection
         limits,
         agent,
         decl,
+        connector: None,
     })
 }
 

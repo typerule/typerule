@@ -73,6 +73,20 @@ pub fn publish_event(item: &SyntaxNode) -> Option<(String, rowan::TextRange)> {
     ))
 }
 
+/// The dots before the module of an import: 0 for `from sales import …`, 1 for `from .records
+/// import …` (the importing module's package), 2 for `from ..shared import …` (its parent).
+pub fn import_dots(import: &SyntaxNode) -> usize {
+    import
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .map(|t| match t.kind() {
+            DOT => 1,
+            DOT2 => 2,
+            _ => 0,
+        })
+        .sum()
+}
+
 pub fn path_text(path: &SyntaxNode) -> String {
     path_segments(path)
         .iter()
