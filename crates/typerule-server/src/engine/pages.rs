@@ -33,8 +33,66 @@ fn keys_of(model: &Model, (page, field): &(String, String)) -> Vec<String> {
         .unwrap_or_else(|| vec![field.clone()])
 }
 
-fn at_keys<'a>(doc: &'a J, keys: &[String]) -> Option<&'a J> {
-    keys.iter().try_fold(doc, |cur, k| cur.get(k))
+pub(super) fn at_keys<'a>(doc: &'a J, keys: &[String]) -> Option<&'a J> {
+    typerule_runtime::formats::json_walk(doc, keys)
+}
+
+/// The errors of a GraphQL pull's answer, said as the pull's failure.
+pub(super) fn graphql_errors(p: &typerule_ir::Pull, doc: &J) -> Option<String> {
+    let errors = doc
+        .get("errors")?
+        .as_array()
+        .filter(|a| p.graphql && !a.is_empty())?;
+    let said: Vec<String> = errors
+        .iter()
+        .map(|e| {
+            e["message"]
+                .as_str()
+                .map_or_else(|| e.to_string(), str::to_string)
+        })
+        .collect();
+    Some(format!("the query answered errors: {}", said.join("; ")))
+}
+
+/// `cursor Page.field`: the cursor is read from the page, not from its messages (Graph's
+/// `@odata.deltaLink`, Drive's `newStartPageToken`, Dropbox's `cursor`).
+pub(super) fn page_cursor(model: &Model, i: &typerule_ir::Inbound) -> Option<(String, String)> {
+    let c = i.pull.as_ref()?.cursor.as_ref()?;
+    let typerule_ir::ExprKind::Field { base, name, .. } = &c.kind else {
+        return None;
+    };
+    match &base.kind {
+        typerule_ir::ExprKind::Name(n)
+            if *n != i.binding && model.entity(n).is_some_and(|e| e.format.is_some()) =>
+        {
+            Some((n.clone(), name.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// The cursor a page says, as text.
+pub(super) fn cursor_of_page(model: &Model, i: &typerule_ir::Inbound, doc: &J) -> Option<String> {
+    let pc = page_cursor(model, i)?;
+    match at_keys(doc, &keys_of(model, &pc))? {
+        J::String(s) if !s.is_empty() => Some(s.clone()),
+        J::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// A JSON body with its places filled: each value written as JSON text inside the quotes
+/// around it; a place quoted whole and empty is `null` (no page yet).
+fn fill_json(body: &str, places: &[(&str, &str)]) -> String {
+    let mut out = body.to_string();
+    for (k, v) in places {
+        if v.is_empty() {
+            out = out.replace(&format!("\"{k}\""), "null");
+        }
+        let escaped = J::String(v.to_string()).to_string();
+        out = out.replace(k, &escaped[1..escaped.len() - 1]);
+    }
+    out
 }
 
 /// The `next` URL of a `Link` header (`<https://…?page=2>; rel="next"`).
@@ -79,11 +137,14 @@ impl Engine {
         i: &typerule_ir::Inbound,
         doc: &J,
         link: Option<&str>,
-        items: usize,
+        items: &[J],
         r: &PageRun,
         cursor: Option<String>,
     ) -> Result<AfterPage, String> {
+        // the largest of the messages' cursors; the page's own, the latest it said
+        let latest = page_cursor(model, i).is_some();
         let reached = match (&r.reached, &cursor) {
+            (Some(_), Some(b)) if latest => Some(b.clone()),
             (Some(a), Some(b)) => Some(if b > a { b.clone() } else { a.clone() }),
             (a, b) => a.clone().or(b.clone()),
         };
@@ -129,17 +190,27 @@ impl Engine {
         run: PageRun,
     ) -> Result<crate::deliver::Pull, String> {
         let p = i.pull.as_ref().ok_or("no pull")?;
-        let page = run.page.clone();
+        let mut page = run.page.clone();
         let first = match &p.next {
             Some(Next::Page(first)) => first.to_string(),
-            Some(Next::Offset(_)) => "0".to_string(),
+            Some(Next::Offset(_, from)) => from.to_string(),
             _ => String::new(),
         };
+        // a cursor of the page is where the next pull starts: its first page (Graph's
+        // `@odata.deltaLink`, an address; Drive's `newStartPageToken`, Dropbox's `cursor`)
+        let from_url = run
+            .from
+            .as_deref()
+            .filter(|_| page_cursor(model, i).is_some());
+        if let (None, Some(u)) = (&page, from_url) {
+            page = Some(u.to_string());
+        }
         let page_text = page.clone().unwrap_or(first);
         // an address without its host (a `Link` of `</orders?page=2>`, Salesforce's
         // `nextRecordsUrl`) is on the connection's
-        let host_path =
-            matches!(p.next, Some(Next::Link | Next::Field(..))) && page_text.starts_with('/');
+        let host_path = (matches!(p.next, Some(Next::Link | Next::Field(..)))
+            || from_url.is_some())
+            && page_text.starts_with('/');
         let absolute =
             host_path || page_text.starts_with("https://") || page_text.starts_with("http://");
         let conn = model.manifest.connection(&i.connection);
@@ -151,7 +222,7 @@ impl Engine {
                     vars.insert("page".into(), json!(page_text.parse::<u64>().unwrap_or(1)));
                     // fallback: a number of ours, never not one
                 }
-                Some(Next::Offset(n)) => {
+                Some(Next::Offset(n, _)) => {
                     vars.insert(
                         "offset".into(),
                         json!(page_text.parse::<u64>().unwrap_or(0)),
@@ -167,20 +238,37 @@ impl Engine {
         } else if absolute {
             ("GET".to_string(), Vec::new(), page_text.clone())
         } else {
-            let mut path = p
-                .path
-                .replace("{cursor}", &encode(run.from.as_deref().unwrap_or("")));
-            path = match &p.next {
-                Some(Next::Offset(n)) => path
-                    .replace("{offset}", &page_text)
-                    .replace("{limit}", &n.to_string()),
-                _ => path.replace("{page}", &encode(&page_text)),
+            let limit = match &p.next {
+                Some(Next::Offset(n, _)) => n.to_string(),
+                _ => String::new(),
             };
-            ("GET".to_string(), Vec::new(), path)
+            let cursor = run.from.clone().unwrap_or_default(); // fallback: the first pull: no cursor
+                                                               // nothing yet to go on from: the request of `else` when there is one
+            let (path, body) = match &p.first {
+                Some((path, body)) if cursor.is_empty() && page.is_none() => (path, body.clone()),
+                _ => (&p.path, p.post.clone()),
+            };
+            let places = [
+                ("{cursor}", cursor.as_str()),
+                ("{page}", page_text.as_str()),
+                ("{offset}", page_text.as_str()),
+                ("{limit}", limit.as_str()),
+            ];
+            let mut url = path.clone();
+            for (k, v) in places {
+                url = url.replace(k, &encode(v));
+            }
+            match (&p.post, body) {
+                (Some(_), Some(b)) if !b.is_empty() => {
+                    ("POST".to_string(), fill_json(&b, &places).into_bytes(), url)
+                }
+                (Some(_), _) => ("POST".to_string(), Vec::new(), url),
+                _ => ("GET".to_string(), Vec::new(), url),
+            }
         };
         let agent = conn.and_then(|c| c.agent.clone());
         let mut pull = if let Some(agent) = agent {
-            if p.graphql || absolute {
+            if p.graphql || absolute || p.post.is_some() {
                 return Err("a pull through an agent asks a path of the connection: not GraphQL, not the address of a next page".into());
             }
             crate::deliver::Pull {
@@ -227,7 +315,7 @@ impl Engine {
             } else {
                 format!("{base}{path}")
             };
-            if p.graphql {
+            if p.graphql || p.post.is_some() {
                 headers.push(("Content-Type".into(), "application/json".into()));
             }
             crate::deliver::Pull {
@@ -254,9 +342,11 @@ impl Engine {
         i: &typerule_ir::Inbound,
         doc: &J,
         link: Option<&str>,
-        items: usize,
+        items: &[J],
         run: &PageRun,
     ) -> Option<String> {
+        let last = items.last();
+        let items = items.len();
         let p = i.pull.as_ref()?;
         let next = p.next.as_ref()?;
         if let Some(w) = &p.next_while {
@@ -274,12 +364,19 @@ impl Engine {
                     .unwrap_or(*first as u64); // fallback: the first page
                 (items > 0).then(|| (n + 1).to_string())
             }
-            Next::Offset(limit) => {
+            Next::Last(field) => {
+                match at_keys(last?, &keys_of(model, &(i.ty.clone(), field.clone())))? {
+                    J::String(s) if !s.is_empty() => Some(s.clone()),
+                    J::Number(n) => Some(n.to_string()),
+                    _ => None,
+                }
+            }
+            Next::Offset(limit, from) => {
                 let n: u64 = run
                     .page
                     .as_deref()
                     .and_then(|p| p.parse().ok()) // fallback: the first page
-                    .unwrap_or(0); // fallback: the first page
+                    .unwrap_or(*from as u64); // fallback: the first page
                 (items >= *limit as usize && items > 0).then(|| (n + *limit as u64).to_string())
             }
             Next::Field(page, field) => {

@@ -7665,6 +7665,7 @@ name = "typerule-types"
 version = "0.11.0"
 dependencies = [
  "chrono",
+ "serde_json",
  "typerule-ir",
  "typerule-sema",
  "typerule-syntax",

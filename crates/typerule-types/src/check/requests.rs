@@ -49,11 +49,14 @@ impl<'m> Checker<'m> {
             "soap" => &["path", "body", "action", "headers"],
             "graphql" => &["query", "variables", "path", "headers"],
             "get" | "head" => &["path", "headers"],
+            "upload" => &["path", "file", "chunk", "style", "commit", "headers"],
+            "post" | "put" | "patch" => &["path", "body", "headers", "content_type", "metadata"],
             _ => &["path", "body", "headers", "content_type"],
         };
         let roles: &[&str] = match n {
             "graphql" => &["query", "variables"],
             "get" | "head" => &["path"],
+            "upload" => &["path", "file"],
             _ => &["path", "body"],
         };
         let mut seen: Vec<&str> = Vec::new();
@@ -86,10 +89,41 @@ impl<'m> Checker<'m> {
             seen.push(role);
             let m = self.m;
             let ok = match role {
-                "path" | "query" | "action" | "content_type" => {
+                "path" | "query" | "action" | "content_type" | "commit" => {
                     matches!(t.unopt(), T::Text(_) | T::Unknown)
                 }
+                "file" => {
+                    if !field_path(&a.value) || !matches!(t.unopt(), T::Text("File") | T::Unknown) {
+                        self.error(a.value.span, "`upload(…)`: the file is a `File` field of a record or of the event: `e.document.pdf`");
+                    }
+                    true
+                }
+                "chunk" => {
+                    if let ExprKind::Lit(Lit::Str(c)) = &a.value.kind {
+                        if chunk_bytes(c).is_none() {
+                            self.error(a.value.span, format!("`chunk = \"{c}\"`: a size of 256 KB to 100 MB, in KB or MB (`\"5MB\"`)"));
+                        }
+                    }
+                    matches!(t.unopt(), T::Text(_) | T::Unknown)
+                }
+                "style" => {
+                    if !matches!(&a.value.kind, ExprKind::Lit(Lit::Str(s)) if s == "ranges" || s == "dropbox")
+                    {
+                        self.error(a.value.span, "`style` is \"ranges\" (the default: PUTs with `Content-Range`, Graph and Drive) or \"dropbox\" (its upload session)");
+                    }
+                    true
+                }
+                "metadata" => {
+                    if !is_record_of(m, &t, &["json"]) && t != T::Unknown {
+                        self.error(a.value.span, "`metadata` is a record `from json`, sent before the file in a `multipart/related` body (Drive)");
+                    }
+                    true
+                }
                 "body" if n == "soap" => is_record_of(m, &t, &["xml"]) || t == T::Unknown,
+                "body" if *t.unopt() == T::Text("File") && !field_path(&a.value) => {
+                    self.error(a.value.span, format!("`{n}(…)`: a file is sent from where it is kept, a field of a record or of the event: `e.contract.pdf`"));
+                    true
+                }
                 "body" => {
                     is_record_of(m, &t, &["json", "form", "xml", "multipart"])
                         || matches!(t.unopt(), T::Text(_) | T::Unknown)
@@ -111,6 +145,9 @@ impl<'m> Checker<'m> {
                 };
                 self.error(a.value.span, format!("`{n}(…)`: {what}"));
             }
+        }
+        if n == "upload" && !seen.contains(&"file") {
+            self.error(span, "`upload` sends a file: `upload(e.document.upload_url, e.document.pdf, chunk = \"5MB\")`");
         }
         let first = if n == "graphql" { "query" } else { "path" };
         if !seen.contains(&first) {
@@ -287,9 +324,38 @@ impl<'m> Checker<'m> {
             self.bind(&f.binding, if f.optional { T::Opt(Box::new(t)) } else { t });
         }
         let Some(p) = &i.pull else { return };
-        if (p.graphql || p.next.is_some()) && pulls != "path" {
+        if (p.graphql || p.next.is_some() || p.post.is_some()) && pulls != "path" {
             self.error(i.span, "the pages and GraphQL are of an HTTP pull");
             return;
+        }
+        for body in p
+            .post
+            .iter()
+            .chain(p.first.iter().filter_map(|f| f.1.as_ref()))
+        {
+            // the body with its places filled as the first page would have them
+            let filled = ["{cursor}", "{page}", "{offset}", "{limit}"]
+                .iter()
+                .fold(body.clone(), |b, k| {
+                    b.replace(&format!("\"{k}\""), "null").replace(k, "0")
+                });
+            if !body.is_empty() && serde_json::from_str::<serde_json::Value>(&filled).is_err() {
+                self.error(i.span, format!("`with \"{body}\"`: the body of the pull is JSON (`{{cursor}}`, `{{page}}`, `{{offset}}`, `{{limit}}` where they go)"));
+            }
+        }
+        if let Some(c) = &p.cursor {
+            if let Some((page, field)) = page_field(m, c, &i.binding) {
+                let ok = m
+                    .entity(&page)
+                    .filter(|e| e.format.as_deref() == Some("json"))
+                    .and_then(|e| m.find_field(e, &field))
+                    .is_some_and(
+                        |f| matches!(&f.ty, Some(Ty::Optional(t)) if named(t, &["Text", "Int"])),
+                    );
+                if !ok {
+                    self.error(c.span, format!("`cursor {page}.{field}`: an optional field (`Text?` or `Int?`) of a record `from json`, the answer: where the next pull starts"));
+                }
+            }
         }
         if p.graphql && !p.path.contains('{') {
             self.error(i.span, "`pull graphql` takes a query: `pull graphql \"query($cursor: String) { orders(after: $cursor) { … } }\" every 5 minutes`");
@@ -310,7 +376,21 @@ impl<'m> Checker<'m> {
                     ),
                 );
             }
-            Some(Next::Offset(n)) => {
+            Some(Next::Last(field)) => {
+                if m.entity(&i.ty)
+                    .and_then(|e| m.find_field(e, field))
+                    .is_none()
+                {
+                    self.error(
+                        i.span,
+                        format!(
+                            "`next {}.{field}`: a field of `{}`, the messages",
+                            i.binding, i.ty
+                        ),
+                    );
+                }
+            }
+            Some(Next::Offset(n, _)) => {
                 if *n == 0 {
                     self.error(i.span, "`next offset 100`: how many messages a page has");
                 }
@@ -356,6 +436,48 @@ impl<'m> Checker<'m> {
                 "the messages of a GraphQL answer are in its `data`: `items Page.orders`",
             );
         }
+    }
+}
+
+/// `cursor Page.field`: a field of the page (a record `from` a format other than the
+/// messages'), not of the messages.
+pub fn page_field(m: &Model, e: &Expr, binding: &str) -> Option<(String, String)> {
+    match &e.kind {
+        ExprKind::Field { base, name, .. } => match &base.kind {
+            ExprKind::Name(n)
+                if n != binding && m.entity(n).is_some_and(|x| x.format.is_some()) =>
+            {
+                Some((n.clone(), name.clone()))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The bytes of a chunk (`"5MB"`, `"320KB"`), from 256 KB to 100 MB.
+pub fn chunk_bytes(s: &str) -> Option<u64> {
+    let t = s.trim().to_ascii_uppercase();
+    let (n, unit) = if let Some(n) = t.strip_suffix("MB") {
+        (n, 1u64 << 20)
+    } else {
+        (t.strip_suffix("KB")?, 1u64 << 10)
+    };
+    let b = n.trim().parse::<u64>().ok()? * unit; // fallback: not a number: not a size
+    (256 << 10..=100 << 20).contains(&b).then_some(b)
+}
+
+/// A field read from a record or the event (`e.contract.pdf`, `e.pdf ?? fallback`): what the
+/// interpreter tells a file by.
+fn field_path(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Field { .. } => true,
+        ExprKind::Binary {
+            op: BinOp::Coalesce,
+            lhs,
+            ..
+        } => field_path(lhs),
+        _ => false,
     }
 }
 

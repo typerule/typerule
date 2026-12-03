@@ -514,15 +514,33 @@ fn inbound(p: &mut Parser) {
                 p.bump_ctx();
                 expr(p);
             } else if p.at_ctx("pull")
-                && (p.nth(1) == STRING || p.nth_at_ctx(1, "graphql") && p.nth(2) == STRING)
+                && (p.nth(1) == STRING
+                    || (p.nth_at_ctx(1, "graphql") || p.nth_at_ctx(1, "post"))
+                        && p.nth(2) == STRING)
             {
                 // `pull "/orders?since={cursor}" every 5 minutes`, `pull graphql "query(…) {…}"
+                // every 5 minutes`, `pull post "/search" with "{…}" else "/first" with "{…}"
                 // every 5 minutes`
                 p.bump_ctx();
-                if p.at_ctx("graphql") {
+                let post = p.at_ctx("post");
+                if p.at_ctx("graphql") || post {
                     p.bump_ctx();
                 }
                 p.bump();
+                if post {
+                    if p.at_ctx("with") && p.nth(1) == STRING {
+                        p.bump_ctx();
+                        p.bump();
+                    }
+                    if p.at(ELSE_KW) && p.nth(1) == STRING {
+                        p.bump();
+                        p.bump();
+                        if p.at_ctx("with") && p.nth(1) == STRING {
+                            p.bump_ctx();
+                            p.bump();
+                        }
+                    }
+                }
                 if p.at_ctx("every") {
                     p.bump_ctx();
                     expr(p);
@@ -552,10 +570,17 @@ fn inbound(p: &mut Parser) {
                         n.complete(p, LITERAL);
                     }
                 } else if p.at_ctx("offset") && p.nth(1) == NUMBER {
+                    // `next offset 100 from 1`: the first position, when it is not 0
                     p.bump_ctx();
                     let n = p.start();
                     p.bump();
                     n.complete(p, LITERAL);
+                    if p.at(FROM_KW) && p.nth(1) == NUMBER {
+                        p.bump();
+                        let n = p.start();
+                        p.bump();
+                        n.complete(p, LITERAL);
+                    }
                 } else if p.at(IDENT) {
                     path(p);
                 } else {

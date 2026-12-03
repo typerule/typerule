@@ -1890,6 +1890,7 @@ pub fn eval_for_event(
     interp.load_units();
     interp.system += 1;
     interp.building_request = true;
+    interp.request_event = Some(outbound.event.clone());
     interp.read_only = Some("the block of an `outbound` builds the request: it does not write");
     let event = event_fields(model, &outbound.event, fields);
     let mut ctx = Ctx {
@@ -1955,6 +1956,7 @@ pub fn build_batch_request(
     interp.load_units();
     interp.system += 1;
     interp.building_request = true;
+    interp.request_event = Some(outbound.event.clone());
     interp.read_only = Some("the block of an `outbound` builds the request: it does not write");
     let list: Vec<V> = events
         .iter()

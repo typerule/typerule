@@ -171,6 +171,7 @@ side; the others are variables `<NAME>__<SETTING>`.
 | `body_credentials`, `query_credentials`, `request_id_header`, `oauth2_appsecret_proof` | credentials added to each body or query as it goes out, a new id per attempt, Meta's proof of the token ([below](#credentials-in-the-body-and-the-query)) |
 | `soap_version`, `soap_user`, `soap_password`, `soap_password_type` | SOAP's envelope and WS-Security ([below](#soap)) |
 | `hold_on` | statuses of an answer that wait for a person instead of failing: `[428]` ([below](#answers-that-wait-for-a-person)) |
+| `sca`, `sca_key` | `sca = "wise"`: a request refused for Wise's strong authentication is sent again, signed by `sca_key` ([below](#answers-that-wait-for-a-person)) |
 | `allow_urls` | addresses a request may go to besides the connection's url: `["https://hooks.zapier.com/"]` ([below](#addresses-besides-the-connections)) |
 
 One authentication at most: `bearer`, `api_key`, `user` and `password`, OAuth2 (any grant), a
@@ -945,7 +946,7 @@ on OrderPlaced delivered as d:
 | `e` | the event: its fields, as they were emitted |
 | The data | read **as it was when the event was emitted**: every attempt builds the same request, even a day later and after the order changed. The content is decided at `emit`; the block decides its shape |
 | No writes | the block builds the request and nothing else: an assignment of a field, an `emit`, a record created (`Lookup(…)`, not a value of a `record`), an action run, a `delete` there is an error (write in the transaction that emits, or in `on … delivered`) |
-| The request | the block ends with it. HTTP: `post(path, body)`, `put(path, body)`, `patch(path, body)`, `delete(path)`, `get(path)`, `head(path)`, and [`soap(…)`](#soap) and [`graphql(…)`](#graphql); the path is appended to the connection's url (and to the outbound's `path`), or is an address its [`allow_urls`](#addresses-besides-the-connections) allow; the body is a record `from json` (sent as `application/json`), `from form`, `from xml` (sent as `application/xml`) or `from multipart`, text, a `File` or a document rendered ([Files and forms](#files-and-forms)). Every request takes `headers = {"Dropbox-API-Arg": json(args)}`: pairs of a name and a text, a pair whose value is none not sent; not the authentication, the type and length of the body, the idempotency key nor `TypeRule-…`, which are TypeRule's. A body of text written by the code says its type with `content_type = "text/csv"` (Salesforce Bulk's CSV, `application/vnd.api+json`). SMTP: `email(to=…, subject=…, body=…, html=…, attachments=[…])`, by name, `to` always (`to`, `subject`, `body` and `html` are text; with `html`, the email has both versions; `attachments`, the [documents](/reference/documents) rendered) |
+| The request | the block ends with it. HTTP: `post(path, body)`, `put(path, body)`, `patch(path, body)`, `delete(path)`, `get(path)`, `head(path)`, [`soap(…)`](#soap), [`graphql(…)`](#graphql) and [`upload(…)`](#uploads-in-pieces); the path is appended to the connection's url (and to the outbound's `path`), or is an address its [`allow_urls`](#addresses-besides-the-connections) allow; the body is a record `from json` (sent as `application/json`), `from form`, `from xml` (sent as `application/xml`) or `from multipart`, text, a `File` or a document rendered ([Files and forms](#files-and-forms)). Every request takes `headers = {"Dropbox-API-Arg": json(args)}`: pairs of a name and a text, a pair whose value is none not sent; not the authentication, the type and length of the body, the idempotency key nor `TypeRule-…`, which are TypeRule's. A body of text written by the code says its type with `content_type = "text/csv"` (Salesforce Bulk's CSV, `application/vnd.api+json`). SMTP: `email(to=…, subject=…, body=…, html=…, attachments=[…])`, by name, `to` always (`to`, `subject`, `body` and `html` are text; with `html`, the email has both versions; `attachments`, the [documents](/reference/documents) rendered) |
 | `reply T` | the first line of the block: the answer of a 2xx, read as a record `from json` or `from xml`, is `d.reply` in `on … delivered` (none when it does not fit, said in the log); `reply File` keeps the answer as it is, as a file ([Files and forms](#files-and-forms)) |
 | `reply T at "data.orderCreate.order"` | the reply is the value at that path of a JSON answer (a SOAP answer's Body is read without it) |
 | `reply T else E` | an answer that is not a 2xx is read as `E`: `d.error_reply` in `on … failed` and `on … held` (none when it does not fit) |
@@ -1011,8 +1012,23 @@ timed rule, or a webhook) and emits the event again with what the provider wants
 session's header: a new event, with the same `key`, so the provider sees the same request.
 A held event stays in the outbox, `held`, until it is skipped (or retried as it was:
 `typerule outbox retry`); one of an `ordered by` holds back the next of its value. A connection
-whose statuses only sometimes need a person (Wise's `403` is also a refused key) gets a
-connection of its own for those requests. The whole flow, tested: `examples/integrations`.
+whose statuses only sometimes need a person gets a connection of its own for those requests.
+The whole flow, tested: `examples/integrations`.
+
+Wise asks a strong authentication its own way, which needs no person: a `403` with
+`x-2fa-approval-result: REJECTED` and a one-time token in `x-2fa-approval`, to be signed with
+the private key registered with Wise. `sca = "wise"` does it: the request goes again at once,
+with `x-2fa-approval` and `X-Signature` (the token's RSA-SHA256 signature by `sca_key`, in
+base64), once:
+
+```toml
+[connections.wise]
+kind = "http"
+url = "https://api.transferwise.com"
+bearer = { var = "WISE_TOKEN" }
+sca = "wise"
+sca_key = { var = "WISE_PRIVATE_KEY" }    # PEM, a secret
+```
 
 ### Files and forms
 
@@ -1022,6 +1038,13 @@ connection of its own for those requests. The whole flow, tested: `examples/inte
 | `post(path, render(Doc(…)))` | the bytes of the document rendered, with its type |
 | `post(path, Upload(…))`, a record `from multipart` | `multipart/form-data`: each field a part, a `File` field a part with its name and type (DocuSign, Yousign, Sendcloud) |
 | a record `from json` or `from xml` with a `File` field | the document, the file's bytes in base64 where the field is (DocuSign's `documentBase64`) |
+| `post(path, f, metadata = Meta(…))` | `multipart/related`: the record `from json`, then the file (Drive's metadata and content) |
+| `upload(address, f, chunk = "5MB")` | the file in pieces ([below](#uploads-in-pieces)) |
+
+A file is a file by its type: the body, or the field of a record, is a field declared `File`
+(of a record, or of the event: `e.contract.pdf`, `e.contract.pdf ?? …`). Text is sent as text,
+whatever it holds; a `File` held in a variable of the block is refused (`a file is sent from
+where it is kept`).
 
 ```typerule
 record SignatureUpload from multipart:
@@ -1044,6 +1067,41 @@ its hash, with its name (`Content-Disposition`) and its type (told from its byte
 not said), before the code that names it runs. A `File` field of a record `from json` or
 `from xml` is read from base64 text (the labels inside DHL's and UPS's answers):
 `pdf: File at "label.data"`.
+
+### Uploads in pieces
+
+Large files go in pieces to an upload session, whose address an earlier request gets:
+Microsoft Graph's `createUploadSession`, Google Drive's resumable uploads, Dropbox's upload
+session. `upload(address, f, chunk = "5MB")` ends the block:
+
+```typerule
+outbound ReportSession via graph as e:
+    reply UploadSession                                  # uploadUrl: Text at "uploadUrl"
+    post(f"/me/drive/root:/reports/{e.report.name}:/createUploadSession", "{}")
+
+on ReportSession delivered as d:
+    d.event.report.upload_url = d.reply?.uploadUrl
+    emit ReportUpload(report=d.event.report)
+
+outbound ReportUpload via graph as e:
+    reply DriveItem
+    upload(e.report.upload_url ?? "", e.report.file ?? "", chunk = "5MB")
+
+outbound BackupToDropbox via dropbox as e:
+    upload("/files/upload_session", e.backup.file ?? "", chunk = "8MB", style = "dropbox", commit = DropboxCommit(path=e.backup.path, mode="add").json())
+```
+
+| Style | The pieces |
+|---|---|
+| `"ranges"` (the default) | `PUT`s of the address, each with `Content-Range: bytes a-b/total`, without the connection's credentials (the address is the session's: Graph refuses them); a piece taken is answered `202` (Graph) or `308` (Drive), the last `200` or `201`, the delivery's answer (`reply`) |
+| `"dropbox"` | `POST`s of the path and `/start`, `/append_v2`, `/finish` with the connection's credentials, each with its `Dropbox-API-Arg` (`session_id` and `offset`), the last with `commit` (JSON: where the file goes) |
+
+`chunk` is from 256 KB to 100 MB; Graph wants multiples of 320 KB and Drive of 256 KB, so 5 MB
+fits both. The pieces go one after the other in one attempt; a piece refused fails the attempt,
+and the next one starts again from the first piece. The session's address is an address of the
+connection or of its `allow_urls` (Graph's are on SharePoint's hosts). A file up to 150 MB goes
+to Dropbox whole: `post("/files/upload", f, headers = {"Dropbox-API-Arg": …})` on its content
+API.
 
 ### Addresses besides the connection's
 
@@ -1100,6 +1158,10 @@ outbound EInvoiceSent via sdi as e:
 | `soap_version` | `"1.1"`: `text/xml` with the header `SOAPAction`; `"1.2"`: `application/soap+xml; action="…"` |
 | `soap_user`, `soap_password` | a WS-Security `UsernameToken` in the envelope's Header, added as it goes out (never in a capture) |
 | `soap_password_type` | `"text"` (PasswordText, the default) or `"digest"` (PasswordDigest: base64 of the SHA-1 of a nonce, the time and the password) |
+
+Attachments in MTOM/XOP (`multipart/related` SOAP) are not written: a service that wants
+them, as the SdI's web service does for intermediaries, is reached through an intermediary's
+REST API (Aruba, Fatture in Cloud, Openapi), which signs and sends the FatturaPA itself.
 
 ### GraphQL
 
@@ -1865,7 +1927,49 @@ pages until there are none, one after the other, in the same pull:
 | `next page` | `{page}` in the path, from 1 (`next page 0`: from 0) | a page without messages |
 | `next offset 100` | `{offset}` in the path, from 0, by 100; `{limit}` is 100 | a page with fewer than 100 |
 | `next Page.next_cursor` | the value of the answer at that field (`Text?` or `Int?`, by its `at`): `{page}` in the path, empty the first time, or the address of the next page itself when it is one (`@odata.nextLink`, HubSpot's `paging.next.link`, Salesforce's `nextRecordsUrl` from `/`) | none or empty |
+| `next m.id` | the value of the last message of the page, in `{page}` (Stripe's `starting_after`, Lightspeed's `after`) | a page without messages |
+| `next offset 100 from 1` | the same as `next offset 100`, the first position 1 (QuickBooks' `STARTPOSITION`) | |
 | `… while Page.has_more` | (with any of them) | a page whose `Bool` field is not true (Stripe's `has_more`, `pageInfo.hasNextPage`) |
+
+A field of a page may be found by what an item of a list says: `next: Text? at
+"links[rel=next].href"` is the `href` of the item of `links` whose `rel` is `next` (PayPal's and
+HAL's links). A key with dots of its own is found whole: `at "@odata.nextLink"`.
+
+**The cursor of the page.** `cursor Page.field` (`Text?` or `Int?`) takes the cursor from the
+answer, not from its messages: what the last page says is where the next pull starts, its first
+page asked with it in `{page}`, or at it when it is an address. Microsoft Graph's delta
+(`@odata.deltaLink`), Drive's changes (`newStartPageToken`), Dropbox's folders (`cursor`):
+
+```typerule
+record DriveChanges from json:
+    changes: [DriveChange]
+    next: Text? at "nextPageToken"
+    start: Text? at "newStartPageToken"
+
+inbound ChangesFromDrive via drive as m: DriveChange:
+    pull "/changes?pageToken={page}" every 5 minutes
+    items DriveChanges.changes
+    next DriveChanges.next
+    cursor DriveChanges.start
+    key m.id
+    let c = Change(file=m.file_id)
+```
+
+**A body.** `pull post "/search" with "{…}" every D` posts the JSON, its `{cursor}`, `{page}`,
+`{offset}` and `{limit}` filled (written as JSON text inside their quotes; a place quoted whole
+and empty is `null`): HubSpot's searches, Google Ads' `search`. `else "/first" with "{…}"` is
+the request when there is no cursor nor page yet: Dropbox's `list_folder` before
+`list_folder/continue`.
+
+```typerule
+inbound FilesFromDropbox via dropbox as m: DropboxEntry:
+    pull post "/files/list_folder/continue" with "{\"cursor\": \"{page}\"}" else "/files/list_folder" with "{\"path\": \"\", \"recursive\": true}" every 5 minutes
+    items DropboxFolder.entries
+    next DropboxFolder.cursor while DropboxFolder.has_more
+    cursor DropboxFolder.cursor
+    key m.id
+    let f = StoredFile(path=m.path)
+```
 
 ```typerule
 record Invoices from json:
@@ -2291,7 +2395,7 @@ endpoint POST "/sales" via pos as s: PosSale -> PosAck:
 |---|---|
 | Who | the caller is checked by the connection's `inbound_signature`, as for an `inbound` (for a cash register, `token`), after its handshake if it has one |
 | The request | `GET`: its query (`?sku=A-1`) read as the record (`from json`: an object of texts; `from form`: as it is); `POST`: its body, `from json`, `from xml` or `from form`; `header("Name")` reads its headers, in `key` too |
-| The answer | the block's last expression, a record `from json`, sent as JSON with `200`; a `fail` (or a broken rule) answers `422` with the message |
+| The answer | the block's last expression, a record `from json` sent as JSON with `200`, or `from xml` sent as `application/xml` (Danea Easyfatt's download of orders); a `fail` (or a broken rule) answers `422` with the message |
 | `GET` | reads only: a write there (a field assigned, a record created, an action run, an `emit`) is refused by the compiler, and at run time too |
 | `POST` | a transaction of its own (cause `inbound:POST /sales#id handled`), kept in the inbox like a message; with `key`, the same request sent again (a register that did not hear the answer) gets the same answer and is not handled twice |
 | No I/O | nothing goes out from the block; to tell another system, `emit` |
@@ -2349,7 +2453,7 @@ s.json()                                  # {"order":{"number":"#1001"},"parcel"
 
 | Rule | Detail |
 |---|---|
-| Keys | a field is under its name, or under `at "a.b.c"`; keys the record does not declare are ignored when reading |
+| Keys | a field is under its name, or under `at "a.b.c"`; keys the record does not declare are ignored when reading. Read, a key with dots of its own is found whole (`at "@odata.nextLink"`), and `links[rel=next]` is the item of the list `links` whose `rel` is `next` |
 | Types | `Text` (and `Code`, `Email`, `Phone`, `VatNumber`, `Barcode`): a string, or a number read as its text. `Int`, `Decimal` (written exactly; read from a number or a string), `Bool`, `Date` (`"2026-11-27"`), `DateTime` (`"2026-11-27T10:14:03Z"`; an instant without a zone is UTC), an enum (the variant's name), another record `from json`, `[T]`, `T?` (missing or `null`; left out when written) |
 
 ### XML

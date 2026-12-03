@@ -507,13 +507,29 @@ impl Engine {
         let at = now();
         let stamp = at.format("%Y-%m-%dT%H:%M:%S").to_string();
         let name = format!("{method} {}", ep.path);
+        // an answer `from xml` is its document (kept as a JSON string), sent as XML
+        let xml = model
+            .entity(&ep.answer)
+            .is_some_and(|e| e.format.as_deref() == Some("xml"));
         let answer = |v: &typerule_runtime::V| -> (u16, J) {
-            match typerule_runtime::formats::render_json(model, v) {
-                Ok(t) => (200, serde_json::from_str(&t).unwrap_or(J::Null)),
+            let written = if xml {
+                typerule_runtime::formats::render(model, v).map(|(t, _)| J::String(t))
+            } else {
+                typerule_runtime::formats::render_json(model, v)
+                    .map(|t| serde_json::from_str(&t).unwrap_or(J::Null)) // fallback: what render_json writes is JSON
+            };
+            match written {
+                Ok(j) => (200, j),
                 Err(e) => (
                     500,
                     json!({ "error": format!("the answer cannot be written: {e}") }),
                 ),
+            }
+        };
+        let send = |status: u16, body: J| -> Answer {
+            match (xml, status, body) {
+                (true, 200, J::String(t)) => Answer::text(200, "application/xml; charset=utf-8", t),
+                (_, s, b) => Answer::json(s, b),
             }
         };
         // the request, as its record
@@ -549,7 +565,7 @@ impl Engine {
                 Ok((v, _)) => answer(&v),
                 Err(e) => (422, json!({ "error": e })),
             };
-            return Answer::json(s, b);
+            return send(s, b);
         }
         // a POST: the same key, the same answer
         let hash = crate::inbound::hash(r.body.as_slice());
@@ -569,7 +585,7 @@ impl Engine {
             None => hash.clone(),
         };
         if let Ok(Some(r)) = typerule_store::deliveries::answered(&mut self.conn, &name, &key) {
-            return Answer::json(200, serde_json::from_str(&r).unwrap_or(J::Null));
+            return send(200, serde_json::from_str(&r).unwrap_or(J::Null));
         }
         let marks = typerule_store::deliveries::Marks {
             headers: Some(kept.to_string()),
@@ -640,7 +656,7 @@ impl Engine {
                 "{name}#{id}: the outcome could not be kept: {e}"
             );
         }
-        Answer::json(status, body)
+        send(status, body)
     }
 }
 

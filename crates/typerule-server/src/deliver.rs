@@ -38,6 +38,7 @@ pub(crate) mod auth;
 pub(crate) mod keys;
 pub mod request;
 pub(crate) mod signing;
+mod upload;
 pub use answer::{Answer, Reads};
 pub use auth::{Credentials, Each, Jwt, Login, OAuth, Parts};
 pub use keys::uuid5;
@@ -121,6 +122,8 @@ pub enum Send {
         key_header: Option<String>,
         /// how its answer is read besides its status (GraphQL, SOAP, held)
         reads: Reads,
+        /// `upload(…)`: the body sent in pieces
+        chunks: Option<request::Chunks>,
     },
     Smtp {
         url: String,
@@ -897,6 +900,10 @@ fn http_send(
         ..Default::default()
     };
     let mut mine = Vec::new();
+    let chunks = match &built {
+        Some(Built::Http(h)) => h.upload.clone(),
+        _ => None,
+    };
     // the request its block built, or the envelope of the event
     let (method, url, body, content_type) = match &built {
         Some(Built::Http(h)) => {
@@ -950,7 +957,18 @@ fn http_send(
     if let Some(h) = idempotency_header {
         headers.push((h.clone(), idempotency_key(due)));
     }
-    headers.extend(auth);
+    // the address of an upload session is its credential: the connection's are not sent
+    // there (Graph refuses them); Dropbox's session is the connection's own API
+    let ranges = chunks.as_ref().is_some_and(|c| c.dropbox.is_none());
+    let creds = if ranges {
+        Credentials {
+            plain: creds.plain,
+            ..Default::default()
+        }
+    } else {
+        headers.extend(auth);
+        creds
+    };
     let mut reserved: Vec<&str> = idempotency_header.iter().map(String::as_str).collect();
     reserved.extend(requests.request_id.as_deref());
     reserved.extend(creds.token_at.as_ref().map(|(h, _)| h.as_str()));
@@ -964,6 +982,7 @@ fn http_send(
         timeout,
         key_header: idempotency_header.clone(),
         reads,
+        chunks,
     })
 }
 
@@ -1277,9 +1296,25 @@ pub async fn run(
             creds,
             timeout,
             reads,
+            chunks,
             ..
         } => match client_for(client, creds, public_only) {
             Err(e) => Err(Failure::Waiting(e)),
+            Ok(client) if chunks.is_some() => {
+                let c = chunks.as_ref().expect("the guard");
+                let req = upload::Req {
+                    url,
+                    headers,
+                    body,
+                    creds,
+                    timeout: *timeout,
+                    public_only,
+                };
+                match upload::send(&client, &req, c).await {
+                    Ok(resp) => answered(resp, url, reads, &mut seen, &mut answer).await,
+                    Err(f) => Err(f),
+                }
+            }
             Ok(client) => {
                 let out = auth::Out {
                     method,

@@ -2157,25 +2157,8 @@ impl Engine {
             }
         };
         // a GraphQL answer's errors are a pull that failed
-        if p.graphql {
-            if let Some(J::Array(errors)) = doc
-                .get("errors")
-                .filter(|e| e.as_array().is_some_and(|a| !a.is_empty()))
-            {
-                let said: Vec<String> = errors
-                    .iter()
-                    .map(|e| {
-                        e["message"]
-                            .as_str()
-                            .map_or_else(|| e.to_string(), str::to_string)
-                    })
-                    .collect();
-                return fail(
-                    self,
-                    format!("the query answered errors: {}", said.join("; ")),
-                    None,
-                );
-            }
+        if let Some(e) = pages::graphql_errors(p, &doc) {
+            return fail(self, e, None);
         }
         // the messages: the list in the page (`items Page.field`), or the answer itself
         let list = match &p.items {
@@ -2185,14 +2168,11 @@ impl Engine {
                     .and_then(|e| model.find_field(e, field))
                     .map(typerule_ir::formats::place)
                     .unwrap_or_else(|| vec![field.clone()]);
-                let mut cur = Some(&doc);
-                for k in &keys {
-                    cur = cur.and_then(|c| c.get(k));
-                }
-                cur.cloned()
+                typerule_runtime::formats::json_walk(&doc, &keys).cloned()
             }
             None => Some(doc.clone()),
         };
+        let mut page_items: Vec<J> = Vec::new();
         if !is_job {
             let Some(J::Array(list)) = list else {
                 return fail(
@@ -2201,6 +2181,7 @@ impl Engine {
                     None,
                 );
             };
+            page_items = list.clone();
             items = list
                 .into_iter()
                 .map(|j| (None, j.to_string().into_bytes(), None))
@@ -2286,6 +2267,10 @@ impl Engine {
             stamp(at),
             stamp(at + chrono::Duration::seconds(every)),
         );
+        // `cursor Page.field`: what the page says, not its messages
+        if pages::page_cursor(model, i).is_some() {
+            cursor = pages::cursor_of_page(model, i, &doc);
+        }
         // the pages: the next one asked at once; the cursor moved once the last is read
         let mut next_pull = None;
         let mut page_kept: Option<Option<String>> = None;
@@ -2295,7 +2280,7 @@ impl Engine {
                 i,
                 &doc,
                 link.as_deref(),
-                kept.len(),
+                &page_items,
                 r,
                 cursor.take(),
             ) {

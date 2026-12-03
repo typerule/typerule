@@ -287,17 +287,17 @@ impl Engine {
                 use base64::Engine as _;
                 let mut out = String::with_capacity(t.len());
                 let mut rest = t.as_str();
-                while let Some(i) = rest.find("sha256:") {
+                let mark = typerule_runtime::formats::FILE_MARK;
+                while let Some(i) = rest.find(mark) {
                     out.push_str(&rest[..i]);
-                    let candidate = rest.get(i..i + 71).unwrap_or("");
-                    if typerule_runtime::formats::file_hash(candidate).is_some() {
-                        let (bytes, _, _) = read(candidate)?;
-                        out.push_str(&base64::engine::general_purpose::STANDARD.encode(bytes));
-                        rest = &rest[i + 71..];
-                    } else {
-                        out.push_str("sha256:");
-                        rest = &rest[i + 7..];
+                    let after = &rest[i + mark.len_utf8()..];
+                    let candidate = after.get(..71).unwrap_or(after);
+                    if typerule_runtime::formats::file_hash(candidate).is_none() {
+                        return Err("a file of the document is not a file kept".into());
                     }
+                    let (bytes, _, _) = read(candidate)?;
+                    out.push_str(&base64::engine::general_purpose::STANDARD.encode(bytes));
+                    rest = &after[71..];
                 }
                 out.push_str(rest);
                 h.body = Some(request::Body::Text(out));

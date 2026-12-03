@@ -73,6 +73,9 @@ pub struct Requests {
     /// `allow_urls = ["https://hooks.zapier.com/"]`: absolute addresses a request may go to
     /// besides the connection's url
     pub allow_urls: Vec<String>,
+    /// `sca = "wise"` with `sca_key`: a request refused for a strong authentication is sent
+    /// again once with the one-time token signed by this private key (Wise's flow)
+    pub sca_key: Option<Setting>,
 }
 
 /// A token of OAuth2 that the server asks itself, with no user involved.
@@ -416,6 +419,8 @@ pub(super) const KEYS: &[&str] = &[
     "soap_password_type",
     "hold_on",
     "allow_urls",
+    "sca",
+    "sca_key",
 ];
 
 /// The pieces `signature_signed` may have.
@@ -726,6 +731,20 @@ fn requests(
             .ok_or(format!(
                 "{at}: hold_on is a list of statuses of refusals, 400 to 599 (`[428]`)"
             ))?;
+    }
+    match (t.get("sca").map(|v| v.as_str()), t.get("sca_key")) {
+        (None, None) => {}
+        (Some(Some("wise")), Some(k)) => r.sca_key = Some(secret(m, at, "sca_key", k)?),
+        (Some(Some("wise")), None) => {
+            return Err(format!(
+                "{at}: sca = \"wise\" signs the one-time token with sca_key, the private key (PEM) registered with Wise"
+            ))
+        }
+        _ => {
+            return Err(format!(
+                "{at}: sca is \"wise\" (the one-time token of a refusal signed with sca_key and sent again)"
+            ))
+        }
     }
     if let Some(v) = t.get("allow_urls") {
         r.allow_urls = v
@@ -1774,6 +1793,7 @@ impl Connection {
         s.extend(requests.appsecret_proof.iter());
         s.extend(requests.soap_user.iter());
         s.extend(requests.soap_password.iter());
+        s.extend(requests.sca_key.iter());
         match auth {
             HttpAuth::None => {}
             HttpAuth::Bearer(v) => s.push(v),

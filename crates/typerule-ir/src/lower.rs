@@ -556,6 +556,36 @@ impl<'a> Lower<'a> {
                     let cursor =
                         clause("cursor").and_then(|c| exprs(&c).first().map(|x| self.expr(x)));
                     let graphql = ctx_words(&c).iter().any(|w| w == "graphql");
+                    // `pull post "…" with "…" else "…" with "…"`: the texts in their order
+                    let (mut post, mut first) = (None, None::<(String, Option<String>)>);
+                    if ctx_words(&c).get(1).map(String::as_str) == Some("post") {
+                        let mut after_else = false;
+                        let mut after_with = false;
+                        let mut seen_path = false;
+                        for t in tokens(&c) {
+                            match t.kind() {
+                                ELSE_KW => after_else = true,
+                                CONTEXT_KW if t.text() == "with" => after_with = true,
+                                STRING => {
+                                    let text = unquote(t.text());
+                                    match (after_else, after_with) {
+                                        (false, false) if !seen_path => seen_path = true,
+                                        (false, true) => post = Some(text),
+                                        (true, false) => first = Some((text, None)),
+                                        (true, true) => {
+                                            if let Some(f) = first.as_mut() {
+                                                f.1 = Some(text);
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                    after_with = false;
+                                }
+                                _ => {}
+                            }
+                        }
+                        post = post.or(Some(String::new()));
+                    }
                     let page_of = |p: SyntaxNode| {
                         let t = ast::path_text(&p);
                         t.split_once('.')
@@ -569,19 +599,27 @@ impl<'a> Lower<'a> {
                             let next = match words.get(1).map(String::as_str) {
                                 Some("link") => Some(Next::Link),
                                 Some(w @ ("page" | "offset")) => {
-                                    let n = ast::child(&n, LITERAL)
-                                        .and_then(|l| tokens(&l).find(|t| t.kind() == NUMBER))
-                                        .and_then(|t| t.text().replace('_', "").parse().ok()); // fallback: a number the parser checked
+                                    let nums: Vec<u32> = ast::children(&n, LITERAL)
+                                        .filter_map(|l| tokens(&l).find(|t| t.kind() == NUMBER))
+                                        .filter_map(|t| t.text().replace('_', "").parse().ok()) // fallback: a number the parser checked
+                                        .collect();
                                     Some(if w == "page" {
-                                        Next::Page(n.unwrap_or(1))
+                                        Next::Page(nums.first().copied().unwrap_or(1))
                                     } else {
-                                        Next::Offset(n.unwrap_or(0))
+                                        Next::Offset(
+                                            nums.first().copied().unwrap_or(0),
+                                            nums.get(1).copied().unwrap_or(0),
+                                        )
                                     })
                                 }
-                                _ => paths
-                                    .next()
-                                    .and_then(page_of)
-                                    .map(|(a, b)| Next::Field(a, b)),
+                                // `next m.id`: of the last message; `next Page.field`: of the page
+                                _ => paths.next().and_then(page_of).map(|(a, b)| {
+                                    if a == binding {
+                                        Next::Last(b)
+                                    } else {
+                                        Next::Field(a, b)
+                                    }
+                                }),
                             };
                             let has_while = words.iter().any(|w| w == "while");
                             (next, paths.next().filter(|_| has_while).and_then(page_of))
@@ -593,6 +631,8 @@ impl<'a> Lower<'a> {
                         items,
                         cursor,
                         graphql,
+                        post,
+                        first,
                         next,
                         next_while,
                     }

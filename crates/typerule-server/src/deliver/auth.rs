@@ -55,6 +55,8 @@ pub struct Added {
     pub appsecret: Option<String>,
     /// the user, the password, whether it is digested
     pub soap: Option<(String, String, bool)>,
+    /// Wise's strong authentication: the private key (PEM) that signs a one-time token
+    pub sca_key: Option<String>,
 }
 
 impl std::fmt::Debug for Credentials {
@@ -381,6 +383,7 @@ pub(super) fn http_parts(
             (Some(u), Some(p)) => Some((setting(u)?, setting(p)?, requests.soap_digest)),
             _ => None,
         },
+        sca_key: opt(&requests.sca_key)?,
     };
     if added != Added::default() {
         creds.added = Some(Box::new(added));
@@ -968,6 +971,15 @@ pub(crate) async fn send(
 ) -> Result<reqwest::Response, Failure> {
     let token = first(client, creds, public_only, out.timeout).await?;
     let resp = once(client, out, creds, token.as_ref(), public_only).await?;
+    if let Some(again) = sca_again(&resp, creds)? {
+        let mut headers = out.headers.to_vec();
+        headers.extend(again);
+        let signed = Out {
+            headers: &headers,
+            ..*out
+        };
+        return once(client, &signed, creds, token.as_ref(), public_only).await;
+    }
     let Some(old) = token.filter(|_| resp.status().as_u16() == 401) else {
         return Ok(resp);
     };
@@ -982,6 +994,30 @@ pub(crate) async fn send(
         }
     }
     Ok(resp)
+}
+
+/// Wise's strong authentication: a `403` with `x-2fa-approval-result: REJECTED` and a one-time
+/// token in `x-2fa-approval` is sent again once with the token and `X-Signature`, its
+/// RSA-SHA256 signature by the connection's `sca_key`, in base64.
+fn sca_again(
+    resp: &reqwest::Response,
+    creds: &Credentials,
+) -> Result<Option<Vec<(String, String)>>, Failure> {
+    let Some(key) = creds.added.as_ref().and_then(|a| a.sca_key.as_ref()) else {
+        return Ok(None);
+    };
+    let h = |n: &str| resp.headers().get(n).and_then(|v| v.to_str().ok()); // fallback: a header that is not text is not Wise's
+    if resp.status().as_u16() != 403 || h("x-2fa-approval-result") != Some("REJECTED") {
+        return Ok(None);
+    }
+    let Some(token) = h("x-2fa-approval").filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let sig = keys::sign(keys::Alg::RsaSha256, key, token.as_bytes()).map_err(Failure::Waiting)?;
+    Ok(Some(vec![
+        ("x-2fa-approval".to_string(), token.to_string()),
+        ("X-Signature".to_string(), keys::b64(&sig)),
+    ]))
 }
 
 /// The request with its token and what is made for it, sent.

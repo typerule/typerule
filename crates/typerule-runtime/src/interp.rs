@@ -84,28 +84,6 @@ pub enum CommitError {
 
 pub type R<T> = Result<T, Flow>;
 
-/// Whether a record `from` a format has `File` fields, in records inside it too.
-fn has_files(m: &Model, ent: &str, depth: usize) -> bool {
-    let Some(e) = m.entity(ent).filter(|_| depth < 16) else {
-        return false;
-    };
-    m.all_fields(e).iter().any(|f| {
-        f.ty.as_ref().is_some_and(|t| {
-            typerule_ir::formats::is_file(t)
-                || record_of(t).is_some_and(|r| r != ent && has_files(m, &r, depth + 1))
-        })
-    })
-}
-
-/// The record a field's type names, through lists and optionals.
-fn record_of(t: &typerule_ir::Ty) -> Option<String> {
-    match t {
-        typerule_ir::Ty::Optional(i) | typerule_ir::Ty::List(i) => record_of(i),
-        typerule_ir::Ty::Path { segments, .. } if segments.len() == 1 => Some(segments[0].clone()),
-        _ => None,
-    }
-}
-
 impl<'m> Interp<'m> {
     /// `post(path, body)`, `put`, `patch`, `delete(path)`, `email(to=, subject=, body=, html=)`:
     /// what an `outbound … as e:` block sends, as a tuple the engine reads (`method`, `path`,
@@ -227,6 +205,43 @@ impl<'m> Interp<'m> {
         Ok(V::Tuple(Rc::new(out)))
     }
 
+    /// Whether an expression is a `File` by what it reads: a field declared `File` of a record
+    /// or of the event (`e.contract.pdf`, `e.pdf ?? …`); a text is never a file.
+    fn declared_file(&mut self, e: &Expr, ctx: &mut Ctx) -> R<bool> {
+        match &e.kind {
+            ExprKind::Binary {
+                op: BinOp::Coalesce,
+                lhs,
+                ..
+            } => self.declared_file(lhs, ctx),
+            ExprKind::Field { base, name, .. } => {
+                let b = self.eval(base, ctx)?;
+                let ent = match &b {
+                    V::Ref { ent, .. } | V::Rec { ent, .. } => ent.to_string(),
+                    // the event itself: its declared fields
+                    V::Tuple(_) => match self.request_event.clone() {
+                        Some(ev) => {
+                            return Ok(self.m.event(&ev).is_some_and(|x| {
+                                x.fields
+                                    .iter()
+                                    .any(|(f, t)| f == name && typerule_ir::formats::is_file(t))
+                            }))
+                        }
+                        None => return Ok(false),
+                    },
+                    _ => return Ok(false),
+                };
+                Ok(self
+                    .m
+                    .entity(&ent)
+                    .and_then(|x| self.m.find_field(x, name))
+                    .and_then(|f| f.ty.as_ref())
+                    .is_some_and(typerule_ir::formats::is_file))
+            }
+            _ => Ok(false),
+        }
+    }
+
     /// The parts of an HTTP request (`post`, `get`, `soap`, `graphql`…): its method, path,
     /// body and its type, and what the server completes as it sends it (a file's bytes, the
     /// parts of a form, a SOAP envelope), with the headers of the code.
@@ -247,8 +262,23 @@ impl<'m> Interp<'m> {
         let (path, body) = match n {
             "graphql" => (get("path", None), V::None),
             "get" | "head" => (get("path", Some(0)), V::None),
+            "upload" => {
+                // in pieces: `PUT`s of ranges, or Dropbox's session
+                method = "PUT".into();
+                let chunk = as_text(&get("chunk", None)).unwrap_or_else(|| "5MB".into()); // fallback: 5 MB, a multiple of what Graph and Drive want
+                out.push((Some("chunk".into()), text(&chunk)));
+                for k in ["style", "commit"] {
+                    out.push((Some(k.into()), get(k, None)));
+                }
+                (get("path", Some(0)), get("file", Some(1)))
+            }
             _ => (get("path", Some(0)), get("body", Some(1))),
         };
+        // `metadata = Meta(…)`: sent before the file, in a `multipart/related` body (Drive)
+        if let rec @ V::Rec { .. } = get("metadata", None) {
+            let j = crate::formats::render_json(self.m, &rec).or_else(fail)?;
+            out.push((Some("metadata".into()), text(&j)));
+        }
         let path = as_text(&path).unwrap_or_default(); // fallback: no path: the connection's url itself
         let m = self.m;
         let multipart = |v: &V| matches!(v, V::Rec { ent, .. } if m.entity(ent).is_some_and(|e| e.format.as_deref() == Some("multipart")));
@@ -303,12 +333,12 @@ impl<'m> Interp<'m> {
                 (V::None, text("multipart/form-data"))
             }
             (_, rec @ V::Rec { .. }) => {
-                let (b, ctype) = crate::formats::render(self.m, &rec).or_else(fail)?;
-                // its files go as their bytes in base64, put in by the server
-                if let V::Rec { ent, .. } = &rec {
-                    if has_files(m, ent, 0) {
-                        out.push((Some("inline_files".into()), V::Bool(true)));
-                    }
+                // its files go as their bytes in base64, put in by the server where it marks
+                // them (by their fields' type, never by what a text holds)
+                let marked = crate::formats::mark_files(self.m, rec);
+                let (b, ctype) = crate::formats::render(self.m, &marked).or_else(fail)?;
+                if b.contains(crate::formats::FILE_MARK) {
+                    out.push((Some("inline_files".into()), V::Bool(true)));
                 }
                 (text(&b), text(ctype))
             }
@@ -331,7 +361,10 @@ impl<'m> Interp<'m> {
                 )
             }
             // a `File`: its bytes, which the server reads from the store of files
-            (_, V::Text(t)) if crate::formats::file_hash(&t).is_some() => {
+            (_, V::Text(t))
+                if matches!(get("__file", None), V::Bool(true))
+                    && crate::formats::file_hash(&t).is_some() =>
+            {
                 out.push((Some("file".into()), V::Text(t)));
                 (V::None, V::None)
             }
@@ -582,6 +615,8 @@ pub struct Interp<'m> {
     pub retention_armed: Option<std::collections::HashSet<String>>,
     /// evaluating the block of an `outbound … as e:`: `post(…)`, `email(…)`… build its request
     pub building_request: bool,
+    /// the event whose request is built: what tells its `File` fields
+    pub request_event: Option<String>,
     /// Code that only reads (a `GET` endpoint, the block of an `outbound`): what it would
     /// write fails with this reason instead of being lost when nothing is committed.
     pub read_only: Option<&'static str>,
@@ -796,6 +831,7 @@ impl<'m> Interp<'m> {
             sweep: false,
             retention_armed: None,
             building_request: false,
+            request_event: None,
             read_only: None,
             seed_upsert: false,
             headers: None,
@@ -4419,6 +4455,7 @@ impl<'m> Interp<'m> {
                     | "put"
                     | "patch"
                     | "delete"
+                    | "upload"
                     | "get"
                     | "head"
                     | "soap"
@@ -4429,7 +4466,17 @@ impl<'m> Interp<'m> {
                     | "print"
             )
         {
-            let (pos, named) = self.eval_args(args, ctx)?;
+            // a body that is a `File` by its declared type: its bytes, not its text
+            let body = args
+                .iter()
+                .find(|a| matches!(a.name.as_deref(), Some("body" | "file")))
+                .or_else(|| args.iter().filter(|a| a.name.is_none()).nth(1));
+            let file = match body {
+                Some(a) => self.declared_file(&a.value, ctx)?,
+                None => false,
+            };
+            let (pos, mut named) = self.eval_args(args, ctx)?;
+            named.push(("__file".into(), V::Bool(file)));
             return self.request(n, pos, named);
         }
         if let Some((f, captured)) = self.local_fns.get(n).cloned() {

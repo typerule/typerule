@@ -11,6 +11,8 @@ typerule-syntax.workspace = true
 typerule-sema.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 typerule-ir.workspace = true
+# the JSON body of a pull, checked when it is written
+serde_json = "1"
 
 [features]
 # the tests kept in the private repository core-tests, next to core: `q test core`

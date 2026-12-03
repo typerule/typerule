@@ -3218,7 +3218,15 @@ impl<'m> Checker<'m> {
         let fits = ends_with(stmts, &|n| match kind {
             "http" => matches!(
                 n,
-                "post" | "put" | "patch" | "delete" | "get" | "head" | "soap" | "graphql"
+                "post"
+                    | "put"
+                    | "patch"
+                    | "delete"
+                    | "get"
+                    | "head"
+                    | "soap"
+                    | "graphql"
+                    | "upload"
             ),
             "smtp" => n == "email",
             "sftp" | "ftp" => n == "write",
@@ -3420,7 +3428,10 @@ impl<'m> Checker<'m> {
             self.push();
             self.bind(&i.binding, T::Ent(i.ty.clone()));
             if let Some(c) = i.pull.as_ref().and_then(|p| p.cursor.as_ref()) {
-                self.infer(c);
+                // a field of the page is checked with the pages (`requests.rs`)
+                if requests::page_field(self.m, c, &i.binding).is_none() {
+                    self.infer(c);
+                }
             }
             if let Some(r) = &i.retry_for {
                 let t = self.infer(r);
@@ -3546,6 +3557,18 @@ impl<'m> Checker<'m> {
                         format!("`{t}`: a request and an answer are records `from json`"),
                     );
                 }
+            }
+            if m.entity(&ep.answer)
+                .and_then(|e| e.format.as_deref())
+                .is_some_and(|f| !matches!(f, "json" | "xml"))
+            {
+                self.error(
+                    ep.span,
+                    format!(
+                        "`{}`: an endpoint answers a record `from json` or `from xml`",
+                        ep.answer
+                    ),
+                );
             }
             self.entity = None;
             self.context = format!("endpoint {} {}", ep.method, ep.path);
@@ -4983,6 +5006,7 @@ impl<'m> Checker<'m> {
                 return T::None;
             }
             "post" | "put" | "patch" | "delete" | "get" | "head" | "soap" | "graphql"
+            | "upload"
                 if self.context.starts_with("outbound ") =>
             {
                 return self.check_request(n, args, span);

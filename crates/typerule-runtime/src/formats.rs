@@ -500,6 +500,57 @@ fn percent_decoded(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
+/// What precedes the reference of a file in a document to send (a character of private use,
+/// in no text of a person): the server puts the file's bytes there, in base64.
+pub const FILE_MARK: char = '\u{E000}';
+
+/// A record to send with the reference of each file of its `File` fields marked.
+pub fn mark_files(m: &Model, v: V) -> V {
+    let V::Rec {
+        ent,
+        fields: values,
+    } = v
+    else {
+        return v;
+    };
+    let Some(e) = m.entity(&ent).filter(|e| e.format.is_some()) else {
+        return V::Rec {
+            ent,
+            fields: values,
+        };
+    };
+    let mark = |x: V, file: bool| -> V {
+        match x {
+            V::Text(t) if file && file_hash(&t).is_some() => {
+                V::Text(Rc::from(format!("{FILE_MARK}{t}").as_str()))
+            }
+            V::Rec { .. } => mark_files(m, x),
+            other => other,
+        }
+    };
+    let new: Vec<(String, V)> = values
+        .iter()
+        .map(|(name, val)| {
+            let file = e
+                .field(name)
+                .or_else(|| m.find_field(e, name))
+                .and_then(|f| f.ty.as_ref())
+                .is_some_and(typerule_ir::formats::is_file);
+            let val = match val.clone() {
+                V::List(items) => V::List(Rc::new(
+                    items.iter().map(|x| mark(x.clone(), file)).collect(),
+                )),
+                x => mark(x, file),
+            };
+            (name.clone(), val)
+        })
+        .collect();
+    V::Rec {
+        ent,
+        fields: Rc::new(new),
+    }
+}
+
 /// The files of a record read (its `File` fields, in records inside it too): each field set
 /// to the reference of its file, and the files, to keep before the code reads them.
 pub fn take_files(m: &Model, v: V) -> Result<(V, Vec<ReadFile>), String> {
@@ -589,6 +640,31 @@ pub fn parse_json(m: &Model, rec: &str, text: &str) -> Result<V, String> {
 }
 
 /// A record of a document read as JSON (`fmt`: `json`, or `form`, whose keys were made a tree).
+/// A step of a field's place in a JSON document: a key, or `links[rel=next]`, the item of the
+/// list `links` whose `rel` is `next` (PayPal's and HAL's links).
+pub fn json_step<'a>(c: &'a J, k: &str) -> Option<&'a J> {
+    let Some((name, sel)) = k.split_once('[').filter(|_| k.ends_with(']')) else {
+        return c.get(k);
+    };
+    let (f, v) = sel.trim_end_matches(']').split_once('=')?;
+    c.get(name)?
+        .as_array()?
+        .iter()
+        .find(|x| x.get(f).and_then(|y| y.as_str()) == Some(v))
+}
+
+/// The value at a field's place: its keys one after the other, a key that has dots of its own
+/// (Graph's `@odata.nextLink`) taken whole when the document has it.
+pub fn json_walk<'a>(doc: &'a J, keys: &[String]) -> Option<&'a J> {
+    if keys.is_empty() {
+        return Some(doc);
+    }
+    (1..=keys.len()).rev().find_map(|n| {
+        let next = json_step(doc, &keys[..n].join("."))?;
+        json_walk(next, &keys[n..])
+    })
+}
+
 fn read_record(m: &Model, rec: &str, doc: &J, at: &str, fmt: &str) -> Result<V, String> {
     let e = record(m, rec)?;
     if !doc.is_object() {
@@ -598,10 +674,7 @@ fn read_record(m: &Model, rec: &str, doc: &J, at: &str, fmt: &str) -> Result<V, 
     for f in typerule_ir::formats::fields(m, e) {
         let Some(ty) = &f.ty else { continue };
         let keys = place(f);
-        let mut cur = Some(doc);
-        for k in &keys {
-            cur = cur.and_then(|c| c.get(k));
-        }
+        let cur = json_walk(doc, &keys);
         let k = kind(m, ty, fmt)?;
         let here = format!("{at}.{}", keys.join("."));
         let v = read(m, &k, f, cur.unwrap_or(&J::Null), &here, fmt)?;

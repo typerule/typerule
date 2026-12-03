@@ -1139,6 +1139,12 @@ pub struct Pull {
     /// `pull graphql "query(…) {…}"`: the path is a GraphQL query, posted to the connection's url
     /// with `cursor` and `page` as its variables
     pub graphql: bool,
+    /// `pull post "/search" with "{…}"`: posted with this JSON body (`{cursor}`, `{page}`,
+    /// `{offset}`, `{limit}` in it; quoted and empty, `null`)
+    pub post: Option<String>,
+    /// `… else "/first" with "{…}"`: the request when there is no cursor nor page yet
+    /// (Dropbox's `list_folder` before `list_folder/continue`)
+    pub first: Option<(String, Option<String>)>,
     /// `next …`: where the next page of a pull is; none: one page per pull
     pub next: Option<Next>,
     /// `next … while Page.has_more`: the page says whether another follows
@@ -1153,9 +1159,12 @@ pub enum Next {
     /// `next page`: `{page}` in the path, from 1 (or the number written: `next page 0`), until
     /// a page has no messages
     Page(u32),
-    /// `next offset 100`: `{offset}` in the path, from 0, by that many (`{limit}`), until a page
-    /// has fewer
-    Offset(u32),
+    /// `next offset 100`: `{offset}` in the path, from 0 (or `from 1`), by that many (`{limit}`),
+    /// until a page has fewer
+    Offset(u32, u32),
+    /// `next m.id`: the value of the last message of the page (Stripe's `starting_after`), in
+    /// `{page}`, until a page has none
+    Last(String),
     /// `next Page.field`: a value of the answer, `{page}` in the path (an address: the next
     /// page itself), until it is none or empty
     Field(String, String),

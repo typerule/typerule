@@ -37,6 +37,31 @@ pub struct Http {
     /// a document with `File` fields: each reference in it is replaced with the file's bytes
     /// in base64 (DocuSign's `documentBase64`)
     pub inline_files: bool,
+    /// `upload(…)`: the file sent in pieces
+    pub upload: Option<Chunks>,
+    /// `metadata = Meta(…)`: its JSON, sent before the file in a `multipart/related` body
+    pub metadata: Option<String>,
+}
+
+/// How a file is sent in pieces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chunks {
+    /// the bytes of each piece
+    pub size: usize,
+    /// Dropbox's upload session, with the `commit` of its `finish` (JSON); none: `PUT`s of
+    /// ranges with `Content-Range` (Graph's upload sessions, Drive's resumable uploads)
+    pub dropbox: Option<String>,
+}
+
+/// The bytes of a piece (`"5MB"`, `"320KB"`).
+fn chunk_size(s: &str) -> Option<usize> {
+    let t = s.trim().to_ascii_uppercase();
+    let (n, unit) = match t.strip_suffix("MB") {
+        Some(n) => (n, 1usize << 20),
+        None => (t.strip_suffix("KB")?, 1usize << 10),
+    };
+    let b = n.trim().parse::<usize>().ok()? * unit; // fallback: not a number: not a size
+    (256 << 10..=100 << 20).contains(&b).then_some(b)
 }
 
 /// The headers TypeRule writes itself, which the code does not set.
@@ -117,6 +142,18 @@ pub fn http_of(parts: &[(Option<String>, V)], method: String) -> Result<Http, St
         soap: get("soap").map(|v| v.to_string()),
         graphql: matches!(get("graphql"), Some(V::Bool(true))),
         inline_files: matches!(get("inline_files"), Some(V::Bool(true))),
+        upload: match text("chunk") {
+            None => None,
+            Some(c) => Some(Chunks {
+                size: chunk_size(&c)
+                    .ok_or_else(|| format!("`chunk = \"{c}\"`: a size of 256 KB to 100 MB"))?,
+                dropbox: match text("style").as_deref() {
+                    Some("dropbox") => Some(text("commit").unwrap_or_else(|| "{}".into())), // fallback: Dropbox's defaults
+                    _ => None,
+                },
+            }),
+        },
+        metadata: text("metadata"),
     })
 }
 
@@ -202,6 +239,19 @@ pub fn body_bytes(h: &Http, seed: &str, soap12: bool) -> Result<Bytes, String> {
     let (bytes, ctype) = match &h.body {
         None => (Vec::new(), h.content_type.clone()),
         Some(Body::Text(t)) => (t.clone().into_bytes(), h.content_type.clone()),
+        // Drive's metadata and content: `multipart/related`
+        Some(Body::Bytes(b)) if h.metadata.is_some() => {
+            let boundary = format!("typerule-{}", &crate::inbound::hash(seed.as_bytes())[..24]);
+            let mut out = format!(
+                "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{}\r\n--{boundary}\r\nContent-Type: {}\r\n\r\n",
+                h.metadata.as_deref().unwrap_or("{}"), // fallback: as the guard says, it is there
+                h.content_type.as_deref().unwrap_or("application/octet-stream")
+            )
+            .into_bytes();
+            out.extend_from_slice(b);
+            out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+            (out, Some(format!("multipart/related; boundary={boundary}")))
+        }
         Some(Body::Bytes(b)) => (b.clone(), h.content_type.clone()),
         Some(Body::File(_) | Body::Parts(_)) => {
             return Err("the files of the request were not read".into())
