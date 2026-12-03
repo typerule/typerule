@@ -110,7 +110,10 @@ draft, apply, publish again.
 The values of the variables (`[vars]` of `typerule.toml`) are per environment: a draft or a fork
 starts with none of production's, so that its copy of the data does not reach the services
 production talks to with production's keys. Set them on the console's **Environment Variables**
-page, choosing the environment (a `.env` pasted there adds them all).
+page, choosing the environment (a `.env` pasted there adds them all). **Copy from
+production…** lists production's variables to tick one by one: the ones the draft may use (a
+read-only key, say) take production's value, copied on the server and never shown; the others
+stay unset. Copying is for the team's owners, and goes to the audit log by name.
 
 ## AI agents in a draft
 
