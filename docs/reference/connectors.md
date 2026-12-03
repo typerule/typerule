@@ -105,8 +105,8 @@ A setting written in `[connections.<name>]` is that value (never a secret one), 
 variable. A setting in the text of a value (`https://{store}.myshopify.com`) is written in it,
 or read from its variable where the app runs.
 
-A connection with `oauth2_grant = "authorization_code"` whose consent was given elsewhere (the
-cloud's Connections) starts from the tokens of two optional variables:
+A connection with `oauth2_grant = "authorization_code"` whose consent was given elsewhere starts
+from the tokens of two optional variables:
 
 | Variable | Used |
 |---|---|
@@ -116,6 +116,9 @@ cloud's Connections) starts from the tokens of two optional variables:
 The tokens are kept, sealed, as those of a consent given in the app (`connected_by` is
 `variable:<VAR>#…`, never a token); new values start it again from them. A consent given in
 the app afterwards is not replaced by the variables.
+
+The cloud's Connections do not use them: there the tokens stay with the platform, which gives
+the app each access token when it needs one ([Tokens given by the host](/reference/connections#tokens-given-by-the-host)).
 
 ## The command line
 
@@ -284,9 +287,11 @@ version):
 - **Bind**: to environments, as one of the connections the code declares
   (`[connections.payments]`): production with the live account, the forks and drafts with the
   test one;
-- what it gives the environment is its settings as variables (`PAYMENTS__…`, and the tokens of
-  a consent: `PAYMENTS__OAUTH2_REFRESH_TOKEN`, `…__OAUTH2_ACCESS_TOKEN`), applied at the app's
-  next start, as variables are.
+- what it gives the environment is its settings as variables (`PAYMENTS__…`), applied at the
+  app's next start, as variables are; the tokens of a sign-in stay with the platform, which
+  gives the app each access token when it needs one and refreshes them, with TypeRule's app of
+  the provider or the connection's own. The secret of TypeRule's app is never a variable: the
+  app only checks with it the signatures of what the provider sends.
 
 ```bash
 typerule cloud connections list

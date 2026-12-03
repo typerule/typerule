@@ -1426,7 +1426,7 @@ fn serve(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let cfg = typerule_server::Config {
-        outside: typerule_server::Outside { env, deliver: true },
+        outside: typerule_server::Outside { env, deliver: true, held: Default::default() },
         url,
         port: num("--port", 8080) as u16,
         dev_login: args.iter().any(|a| a == "--dev-login"),

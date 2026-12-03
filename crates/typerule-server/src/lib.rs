@@ -23,8 +23,8 @@ pub mod oauth;
 pub mod ops_log;
 pub mod transport;
 pub use engine::{
-    app_params, bind_for, open_requests, unhex, AppRequest, Config, Drafts, Engines, Limits, Local,
-    Outside, Pulled, ENGINE_STACK,
+    app_params, bind_for, open_requests, unhex, AppRequest, Config, Drafts, Engines, Held, Limits,
+    Local, Outside, Pulled, ENGINE_STACK,
 };
 use engine::{Engine, Job, Reply, Req};
 

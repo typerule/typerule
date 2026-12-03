@@ -561,16 +561,26 @@ fn http_parts(
         }
         HttpAuth::Consent(c) => {
             creds.token_header = c.token_header.clone();
-            // the tokens themselves are the engine's to add (`Engine::consents`)
+            // the tokens themselves are the engine's to add (`Engine::fill_consent`); a client
+            // not set here is no error yet: the host may give the tokens (`Held::tokens`)
+            let (token_url, client_id, client_secret) = (
+                setting(&c.token_url),
+                setting(&c.client_id),
+                value(&c.client_secret),
+            );
+            let problem = [&token_url, &client_id, &client_secret]
+                .iter()
+                .find_map(|r| r.as_ref().err().cloned());
             creds.consent = Some(Box::new(crate::oauth::Use {
                 key: String::new(),
                 connection: connection.to_string(),
-                token_url: setting(&c.token_url)?,
-                client_id: setting(&c.client_id)?,
-                client_secret: value(&c.client_secret)?,
+                token_url: token_url.unwrap_or_default(), // fallback: said by `problem`
+                client_id: client_id.unwrap_or_default(), // fallback: said by `problem`
+                client_secret: client_secret.unwrap_or_default(), // fallback: said by `problem`
                 in_body: c.in_body,
                 stored: None,
-                problem: None,
+                problem,
+                source: None,
             }))
         }
     }

@@ -14,6 +14,11 @@
 //!    this process at once and written to the database by the engine right after the request
 //!    ([`unsaved`]): the next request already uses it.
 //!
+//! **Tokens given by the host.** A connection the host signed in elsewhere (TypeRule Cloud's
+//! Connections, [`Source`]) has no tokens of its own here: each access token is asked of the
+//! host, which keeps the refresh token and the client's secret and refreshes them; this process
+//! only keeps the access token while it holds.
+//!
 //! **The key.** Tokens are sealed with AES-256-GCM under `TYPERULE_TOKEN_KEY`, 32 random bytes
 //! in base64 (`openssl rand -base64 32`) or hex, given to the server's process: in
 //! self-hosting the environment of `typerule serve`, in TypeRule Cloud the platform's. Without it a
@@ -172,6 +177,25 @@ impl Tokens {
 }
 
 /// How a request of a connection with consent gets its token: the provider's token url and
+/// Where the host gives the access tokens of some connections: `POST url` with
+/// `Authorization: Bearer <key>` and `{"connection": …, "refused"?: …}` (the fingerprint of a token
+/// the other side refused, [`fingerprint`]), answered with `{"access_token", "expires_at"?}` (Unix
+/// seconds), or an error `{"error"}`: 409 for one only a person can solve (sign in again), any
+/// other to try again later.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Source {
+    pub url: String,
+    pub key: String,
+    /// the connections it gives the tokens of, by their names in typerule.toml
+    pub connections: std::collections::BTreeSet<String>,
+}
+
+/// A short fingerprint of a token: says which one was refused without sending it.
+pub fn fingerprint(token: &str) -> String {
+    use sha2::Digest;
+    hex::encode(&sha2::Sha256::digest(token.as_bytes())[..8])
+}
+
 /// the client, the tokens as the database has them, and where this process keeps the latest.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Use {
@@ -186,6 +210,8 @@ pub struct Use {
     pub stored: Option<Tokens>,
     /// why there are none to use (not connected, revoked, no key)
     pub problem: Option<String>,
+    /// the tokens come from the host, not from this process's own refreshes
+    pub source: Option<Source>,
 }
 
 impl std::fmt::Debug for Use {
@@ -311,6 +337,86 @@ fn set(u: &Use, tokens: Option<Tokens>, error: Option<String>) {
     e.dirty = true;
 }
 
+/// The access token the host gave for `u`, while it holds.
+fn given(u: &Use) -> Option<Tokens> {
+    let all = entries().lock().unwrap();
+    let e = all.get(&u.key)?;
+    e.tokens
+        .clone()
+        .filter(|t| e.error.is_none() && t.fresh(chrono::Utc::now().timestamp()))
+}
+
+/// An access token asked of the host (`refused`: the one the other side refused), kept in this
+/// process while it holds; never written to the database (the host has it).
+async fn from_source(
+    u: &Use,
+    s: &Source,
+    refused: Option<&str>,
+    timeout: Duration,
+) -> Result<String, Failed> {
+    let lock = refresh_lock(&u.key);
+    let _g = lock.lock().await;
+    if let Some(t) = given(u).filter(|t| Some(t.access_token.as_str()) != refused) {
+        return Ok(t.access_token);
+    }
+    let mut body = serde_json::json!({ "connection": u.connection });
+    if let Some(r) = refused {
+        body["refused"] = J::String(fingerprint(r));
+    }
+    // the host's own address, on its network: not one of the outside's
+    let client = reqwest::Client::builder()
+        .timeout(timeout.max(Duration::from_secs(5)))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| Failed::Again(e.to_string()))?;
+    let resp = client
+        .post(&s.url)
+        .bearer_auth(&s.key)
+        .header("Content-Type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|e| {
+            Failed::Again(format!(
+                "the tokens of `{}` cannot be asked: {e}",
+                u.connection
+            ))
+        })?;
+    let status = resp.status().as_u16();
+    let text = resp.text().await.unwrap_or_default(); // fallback: no body, said by the status
+    let j: J = serde_json::from_str(&text).unwrap_or(J::Null); // fallback: not JSON, said by the status
+    if !(200..300).contains(&status) {
+        let why = j["error"]
+            .as_str()
+            .map(|e| format!("`{}`: {e}", u.connection))
+            .unwrap_or_else(|| {
+                format!(
+                    "the tokens of `{}`: the platform answered {status}",
+                    u.connection
+                )
+            });
+        return Err(if status == 409 {
+            Failed::Waiting(why)
+        } else {
+            Failed::Again(why)
+        });
+    }
+    let access = j["access_token"]
+        .as_str()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| {
+            Failed::Again(format!("the tokens of `{}`: no access token", u.connection))
+        })?;
+    let tokens = Tokens {
+        access_token: access.to_string(),
+        refresh_token: None,
+        expires_at: j["expires_at"].as_i64(),
+        scope: None,
+    };
+    replace(&u.key, &u.connection, Some(tokens));
+    Ok(access.to_string())
+}
+
 /// The access token for a request: the one kept while it holds, else refreshed.
 pub async fn bearer(
     u: &Use,
@@ -318,6 +424,9 @@ pub async fn bearer(
     public_only: bool,
     timeout: Duration,
 ) -> Result<String, Failed> {
+    if let Some(s) = &u.source {
+        return from_source(u, s, None, timeout).await;
+    }
     let t = current(u)?;
     if t.fresh(chrono::Utc::now().timestamp()) {
         return Ok(t.access_token);
@@ -340,6 +449,9 @@ pub async fn refused(
     public_only: bool,
     timeout: Duration,
 ) -> Result<String, Failed> {
+    if let Some(s) = &u.source {
+        return from_source(u, s, Some(refused), timeout).await;
+    }
     let lock = refresh_lock(&u.key);
     let _g = lock.lock().await;
     let t = current(u)?;

@@ -372,7 +372,7 @@ pub fn dev(args: &[String]) -> ExitCode {
                     false
                 }
             };
-            typerule_server::Outside { env, deliver }
+            typerule_server::Outside { env, deliver, held: Default::default() }
         }
         Err(_) => Default::default(),
     };

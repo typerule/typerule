@@ -488,11 +488,28 @@ scope = "https://mail.google.com/"
 | `scope` | what the consent covers, in the provider's words: `https://mail.google.com/` for Gmail, `https://outlook.office.com/IMAP.AccessAsUser.All offline_access` for Microsoft 365 (`offline_access` gives the refresh token) |
 | `oauth2_token_header` | HTTP: the header the access token goes in, as it is (`"X-Shopify-Access-Token"`); without it, `Authorization: Bearer <token>` |
 
-A consent given elsewhere (the cloud's [Connections](/reference/connectors#in-the-cloud-connections-beta))
-reaches the app as two optional secret variables the connection declares itself:
-`<NAME>__OAUTH2_REFRESH_TOKEN`, refreshed at the first request, and
+A consent given elsewhere may reach the app as two optional secret variables the connection
+declares itself: `<NAME>__OAUTH2_REFRESH_TOKEN`, refreshed at the first request, and
 `<NAME>__OAUTH2_ACCESS_TOKEN`, used as it is and never expiring (a provider that gives no
 refresh token). The tokens are then kept as those of a consent given in the app.
+
+### Tokens given by the host
+
+Where the app is managed (TypeRule Cloud's [Connections](/reference/connectors#in-the-cloud-connections-beta)),
+the host may keep the tokens of a connection itself: the engine then asks it for each access
+token when it needs one (and again when the other side refuses it with 401), keeps it in memory
+while it holds, and never refreshes it, writes it to the database or needs the client's
+secret. The connection shows as connected and managed in the studio, and
+`/v1/connections/<name>/authorize` answers 409: it is signed in where the app is managed.
+
+The host may also give the engine values only for checking the signatures of the messages
+received (`inbound_secret`): a webhook signed with the secret of the host's own app of a
+provider. Such a value is not a variable: no setting of typerule.toml and no code can read or
+send it, so it counts as set for the variables a project must have, and is used for nothing
+else. A variable of the same name wins.
+
+Both come from the host, outside typerule.toml (`Outside::held` of the server); `typerule
+serve` has neither.
 
 Register `https://<app>/oauth/<connection>/callback` with the provider as the redirect URL
 (`https://shop.typerule.app/oauth/shop/callback`).

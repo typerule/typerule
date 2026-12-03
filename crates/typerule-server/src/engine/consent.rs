@@ -34,6 +34,16 @@ impl Engine {
     /// The tokens kept for a request of a connection with consent.
     pub(crate) fn fill_consent(&mut self, u: &mut oauth::Use) {
         u.key = oauth::cache_key(&self.url, &u.connection);
+        // given by the host: no tokens of its own, and no client needed here
+        if let Some(s) = self.held.source_for(&u.connection) {
+            u.source = Some(s);
+            u.problem = None;
+            return;
+        }
+        // its client is not set here (`connection_request`): nothing to refresh with
+        if u.problem.is_some() {
+            return;
+        }
         let row = match typerule_store::grants::get(&mut self.conn, &u.connection) {
             Ok(r) => r,
             Err(e) => {
@@ -159,6 +169,7 @@ impl Engine {
             in_body: c.in_body,
             stored: None,
             problem: None,
+            source: None,
         };
         match (
             value(&c.token_url),
@@ -169,10 +180,10 @@ impl Engine {
                 u.token_url = t;
                 u.client_id = i;
                 u.client_secret = s;
-                self.fill_consent(&mut u);
             }
             (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => u.problem = Some(e),
         }
+        self.fill_consent(&mut u);
         Some(u)
     }
 
@@ -288,7 +299,14 @@ impl Engine {
                     "kind": c.kind_name(),
                     "location": c.agent.as_ref().map(|a| format!("agent:{a}")),
                 });
-                if let Some(consent) = c.consent() {
+                if c.consent().is_some() && self.held.source_for(&c.name).is_some() {
+                    // signed in where the app is managed (TypeRule Cloud's Connections)
+                    j["oauth2"] = json!({
+                        "grant": "authorization_code",
+                        "connected": true,
+                        "managed": true,
+                    });
+                } else if let Some(consent) = c.consent() {
                     let r = rows.get(&c.name);
                     let z = |s: &Option<String>| s.as_ref().map(|s| format!("{s}Z"));
                     j["oauth2"] = json!({
@@ -330,6 +348,10 @@ impl Engine {
             [] => Ok(reply(
                 200,
                 json!({ "connections": self.connections_status() }),
+            )),
+            [name, "authorize"] if self.held.source_for(name).is_some() => Err((
+                409,
+                format!("`{name}` is signed in where the app is managed (TypeRule Cloud: the project's Connections), not here"),
             )),
             [name, "authorize"] => {
                 let checked = self.checked.clone();

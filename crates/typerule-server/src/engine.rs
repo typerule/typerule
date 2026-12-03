@@ -232,6 +232,51 @@ pub(crate) fn with_env(
 pub struct Outside {
     pub env: std::collections::BTreeMap<String, String>,
     pub deliver: bool,
+    /// what the host keeps out of the variables: the code and typerule.toml never read it
+    pub held: Held,
+}
+
+/// What the host gives the engine outside the variables, so that neither the project's code nor
+/// its typerule.toml can read it (a variable can be written into any setting of a connection,
+/// and so sent anywhere). TypeRule Cloud gives this way what its own app of a provider needs.
+#[derive(Clone, Default)]
+pub struct Held {
+    /// values of variables used only to check the signatures of the messages received
+    /// (`inbound_secret`), never for anything else: a variable of the same name wins
+    pub verify_only: std::collections::BTreeMap<String, String>,
+    /// the connections whose OAuth2 tokens the host gives
+    pub tokens: Option<crate::oauth::Source>,
+}
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Held")
+            .field("verify_only", &self.verify_only.keys().collect::<Vec<_>>())
+            .field("tokens", &self.tokens.as_ref().map(|t| &t.connections))
+            .finish()
+    }
+}
+
+impl Held {
+    /// The value of `var` for checking a signature received: the variables', else the host's.
+    pub fn verify_value<'a>(
+        &'a self,
+        manifest: &'a typerule_sema::manifest::Manifest,
+        env: &'a std::collections::BTreeMap<String, String>,
+        var: &str,
+    ) -> Option<&'a str> {
+        manifest
+            .value(env, var)
+            .or_else(|| self.verify_only.get(var).map(String::as_str))
+    }
+
+    /// Where the host gives the tokens of `connection`, if it does.
+    pub fn source_for(&self, connection: &str) -> Option<crate::oauth::Source> {
+        self.tokens
+            .as_ref()
+            .filter(|t| t.connections.contains(connection))
+            .cloned()
+    }
 }
 
 /// The engines of a project. One engine serves one request at a time; more engines serve
@@ -859,6 +904,8 @@ pub struct Engine {
     checked: Rc<Checked>,
     /// the values of typerule.toml's variables here (`Outside::env`): every model it checks gets them
     env: std::collections::BTreeMap<String, String>,
+    /// what the host keeps out of the variables ([`Held`])
+    held: Held,
     url: String,
     schema: Rc<typerule_store::schema::Schema>,
     cache: Rc<RefCell<Cache>>,
@@ -1020,7 +1067,12 @@ impl Engine {
         // where events go out, every variable has its value: a missing credential would only
         // show at the first delivery
         if cfg.outside.deliver {
-            model.manifest.check_values(&cfg.outside.env)?;
+            // the host's verify-only values count as set: they are, for what may use them
+            let mut set = cfg.outside.env.clone();
+            for (k, v) in &cfg.outside.held.verify_only {
+                set.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+            model.manifest.check_values(&set)?;
         }
         // the interface files are part of a version: one that does not check is not served
         let interface_errors = checked
@@ -1086,6 +1138,7 @@ impl Engine {
         getrandom::fill(&mut seed_key).map_err(|e| format!("system random generator: {e}"))?;
         let mut engine = Engine {
             env: cfg.outside.env.clone(),
+            held: cfg.outside.held.clone(),
             root: cfg.root.clone(),
             files,
             code,
@@ -1822,7 +1875,7 @@ impl Engine {
         }
         let mut secrets: Vec<String> = Vec::new();
         for v in std::iter::once(&auth.secret).chain(auth.previous.iter()) {
-            if let Some(s) = model.manifest.value(&self.env, v) {
+            if let Some(s) = self.held.verify_value(&model.manifest, &self.env, v) {
                 secrets.push(s.to_string());
             }
         }
@@ -1971,7 +2024,11 @@ impl Engine {
         }
         let secrets: Vec<String> = std::iter::once(&auth.secret)
             .chain(auth.previous.iter())
-            .filter_map(|v| model.manifest.value(&self.env, v).map(|s| s.to_string()))
+            .filter_map(|v| {
+                self.held
+                    .verify_value(&model.manifest, &self.env, v)
+                    .map(|s| s.to_string())
+            })
             .collect();
         let refs: Vec<&str> = secrets.iter().map(|s| s.as_str()).collect();
         if let Err(e) = crate::inbound::verify(
