@@ -29,6 +29,35 @@ pub trait Drafts: Send + Sync {
     /// What the editor shows of the draft: `production` (its address), `publishes_to`, and
     /// `versions` (`[{sha, author, at, message}]`, the newest first).
     fn info(&self) -> J;
+    /// What the editor shows beside the code, asked while it is open (off the engines): the
+    /// base, what production has past it (`behind`), how old the data is, how the last
+    /// publish goes, the other drafts.
+    fn status(&self) -> Result<J, String> {
+        Err("not a draft".into())
+    }
+    /// The sources to merge into the draft: production's now (`from` none), or another
+    /// draft's (its host).
+    fn pull(&self, _from: Option<&str>) -> Result<Pulled, String> {
+        Err("not a draft".into())
+    }
+    /// Production's sources merged: they are the draft's base now.
+    fn pulled(&self, _p: &Pulled) -> Result<(), String> {
+        Ok(())
+    }
+    /// The draft's data copied from production again (it restarts for it). Off the engines.
+    fn refresh(&self) -> Result<J, String> {
+        Err("not a draft".into())
+    }
+}
+
+/// Sources to merge into a draft ([`Drafts::pull`]).
+pub struct Pulled {
+    /// their files, in a folder
+    pub files: PathBuf,
+    /// what they are, for the conflict markers and the editor
+    pub label: String,
+    /// from production: the base the draft has once merged (for who runs it)
+    pub base: Option<J>,
 }
 
 /// `path → contents` of the project's files (the ones the editor lists).
@@ -200,6 +229,13 @@ impl Engine {
         if files == files_of(&base) {
             return Err((409, "the draft is the same as production".into()));
         }
+        let marked = super::merge::with_markers(&files);
+        if !marked.is_empty() {
+            return Err((
+                409,
+                format!("conflicts to resolve in {}", marked.join(", ")),
+            ));
+        }
         // what goes to production is what the draft has run on its data
         let version = version_of(&files);
         if self.running_version()?.as_deref() != Some(version.as_str()) {
@@ -293,8 +329,65 @@ impl Engine {
         Ok(reply(200, json!({ "admin": admin, "login": login })))
     }
 
+    /// `POST /v1/dev/pull {from?}`: production's changes since the draft's base (or another
+    /// draft's) merged into its files, three ways. What changed, and the conflicts left.
+    pub(super) fn dev_pull(&mut self, who: &Principal, from: Option<&str>) -> Result<Reply, Fail> {
+        let _login = self.editor_login(who)?;
+        let Some((draft, base)) = self.draft_of() else {
+            return Err((409, "this is not a draft".into()));
+        };
+        let theirs = draft
+            .pull(from)
+            .map_err(|e| (502, format!("pulling: {e}")))?;
+        let mine = files_of(&self.root);
+        let merged = super::merge::merge_into(
+            &self.root,
+            &files_of(&base),
+            &mine,
+            &files_of(&theirs.files),
+            &theirs.label,
+        )
+        .map_err(|e| (500, e))?;
+        self.dev_generation += 1;
+        if theirs.base.is_some() {
+            draft
+                .pulled(&theirs)
+                .map_err(|e| (502, format!("pulled, but: {e}")))?;
+        }
+        crate::ops!(
+            "info",
+            "code",
+            "the draft pulled {}: {} taken, {} merged, {} conflicts",
+            theirs.label,
+            merged.taken.len() + merged.added.len() + merged.deleted.len(),
+            merged.merged.len(),
+            merged.conflicts.len()
+        );
+        Ok(reply(
+            200,
+            json!({ "from": theirs.label, "result": merged, "changes": self.changes() }),
+        ))
+    }
+
+    /// The editor's gate to the calls made off the engines (`/v1/dev/draft/status`, `/refresh`):
+    /// who may edit the code of this draft.
+    pub(super) fn draft_gate(&mut self, who: &Principal) -> Result<Reply, Fail> {
+        let login = self.editor_login(who)?;
+        if self.draft_of().is_none() {
+            return Err((409, "this is not a draft".into()));
+        }
+        Ok(reply(200, json!({ "login": login })))
+    }
+
     /// The version of the code the database runs (`code_commit`): a commit, or a draft's version.
+    /// A draft runs what it applied last, as who runs it keeps it (its data copied again is
+    /// migrated to it when it wakes).
     pub(super) fn running_version(&mut self) -> Result<Option<String>, Fail> {
+        if let Some((d, _)) = self.draft_of() {
+            if let Some(v) = d.info()["versions"][0]["sha"].as_str() {
+                return Ok(Some(v.to_string()));
+            }
+        }
         let checked = self.checked.clone();
         let Some(model) = checked.model.as_ref() else {
             return Ok(None);

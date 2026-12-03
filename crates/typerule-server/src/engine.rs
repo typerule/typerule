@@ -30,6 +30,7 @@ mod explain;
 mod ide;
 mod interfaces;
 mod local;
+mod merge;
 mod params;
 mod schema;
 mod sheets;
@@ -38,7 +39,7 @@ mod views;
 mod xlsx;
 
 pub use apps::{app_params, bind_for, open_requests, unhex, AppRequest};
-pub use draft::Drafts;
+pub use draft::{Drafts, Pulled};
 pub use local::Local;
 
 #[derive(Clone)]
@@ -489,6 +490,12 @@ pub enum Req {
     },
     /// `/v1/dev/draft`: whether the user may open a draft of production, and their login
     DraftWho,
+    /// `POST /v1/dev/pull`: production's changes (or another draft's) merged into the draft
+    DevPull {
+        from: Option<String>,
+    },
+    /// who may call a draft's status and refresh (made off the engines)
+    DraftGate,
     DevIde {
         body: J,
     },
@@ -613,6 +620,7 @@ impl Req {
             Req::DevTest { .. }
                 | Req::DevCommit { .. }
                 | Req::DevPublish { .. }
+                | Req::DevPull { .. }
                 | Req::DevSchema { .. }
         )
     }
@@ -3704,6 +3712,8 @@ impl Engine {
             Req::DevCommit { message } => self.dev_commit(&who, &message),
             Req::DevPublish { message } => self.dev_publish(&who, &message),
             Req::DraftWho => self.draft_who(&who),
+            Req::DevPull { from } => self.dev_pull(&who, from.as_deref()),
+            Req::DraftGate => self.draft_gate(&who),
             Req::DevIde { body } => self.dev_ide(&who, &body),
             Req::Explain { body } => self.explain(&who, &body),
             Req::AiAgents { body } => self.ai_agents_api(&who, &body),

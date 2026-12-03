@@ -874,7 +874,7 @@ get ``403 editing the code is not allowed for this user (see `typerule serve --e
 | `GET /v1/dev/diff` · `GET /v1/dev/status` | the diff against `HEAD`; the branch, the history, the commit running |
 | `POST /v1/dev/ide {op, path, offset, buffers}` | editor features at a position (UTF-16 offset): `definition`, `hover`, `complete`, `inspect` (the distribution of a field's values on the live data; inside a `check` or a formula, the expression evaluated on every record) |
 | `POST /v1/dev/commit {message}` | a release, see below |
-| `POST /v1/dev/publish {message}` · `GET`/`POST /v1/dev/draft` | in the cloud, a draft to production; a draft opened from production ([Drafts](/reference/drafts)) |
+| `POST /v1/dev/publish {message}` · `POST /v1/dev/pull` · `/v1/dev/draft…` | in the cloud: a draft to production, production's changes pulled into it, its status and data; a draft opened from production ([Drafts](/reference/drafts)) |
 
 A commit is a release, step by step, stopping at the first failure:
 

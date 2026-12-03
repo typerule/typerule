@@ -24,7 +24,7 @@ pub mod ops_log;
 pub mod transport;
 pub use engine::{
     app_params, bind_for, open_requests, unhex, AppRequest, Config, Drafts, Engines, Limits, Local,
-    Outside, ENGINE_STACK,
+    Outside, Pulled, ENGINE_STACK,
 };
 use engine::{Engine, Job, Reply, Req};
 
@@ -1913,6 +1913,78 @@ async fn dev_draft(
     }
 }
 
+/// `POST /v1/dev/pull {from?}`: production's changes, or another draft's, merged into the draft.
+async fn dev_pull(
+    State(app): State<Shared>,
+    Ten(t): Ten,
+    method: Method,
+    headers: HeaderMap,
+    body: Option<Json<J>>,
+) -> Response {
+    let who = match authenticate(&app, &t, &method, &headers).await {
+        Ok(w) => w,
+        Err(r) => return r,
+    };
+    let from = body
+        .and_then(|Json(b)| b["from"].as_str().map(str::to_string))
+        .filter(|f| !f.is_empty());
+    match t
+        .ask(|reply| Job::Call {
+            who,
+            req: Req::DevPull { from },
+            reply,
+        })
+        .await
+    {
+        Some(Reply { status, body, .. }) => json_response(status, body),
+        None => fail(503, "the engine is not available"),
+    }
+}
+
+/// `GET /v1/dev/draft/status` and `POST /v1/dev/draft/refresh`: what a draft's editor shows
+/// beside the code, and its data copied from production again; asked of who runs the draft,
+/// off the engines, for who may edit its code.
+async fn dev_draft_remote(
+    State(app): State<Shared>,
+    Ten(t): Ten,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let who = match authenticate(&app, &t, &method, &headers).await {
+        Ok(w) => w,
+        Err(r) => return r,
+    };
+    let Some(drafts) = t.config.draft.clone() else {
+        return fail(409, "this is not a draft");
+    };
+    match t
+        .ask(|reply| Job::Call {
+            who,
+            req: Req::DraftGate,
+            reply,
+        })
+        .await
+    {
+        Some(r) if r.status == 200 => {}
+        Some(Reply { status, body, .. }) => return json_response(status, body),
+        None => return fail(503, "the engine is not available"),
+    }
+    let refresh = method == Method::POST;
+    let r = tokio::task::spawn_blocking(move || {
+        if refresh {
+            drafts.refresh()
+        } else {
+            drafts.status()
+        }
+    })
+    .await;
+    match r {
+        Ok(Ok(v)) => json_response(if refresh { 202 } else { 200 }, v),
+        Ok(Err(e)) => fail(502, &e),
+        Err(e) => fail(500, &e.to_string()),
+    }
+}
+
 /// `POST /v1/dev/publish`: a draft of the cloud to production (engine/draft.rs).
 async fn dev_publish(
     State(app): State<Shared>,
@@ -3544,6 +3616,9 @@ impl Host {
             .route("/v1/dev/diff", get(dev_diff))
             .route("/v1/dev/commit", post(dev_commit))
             .route("/v1/dev/publish", post(dev_publish))
+            .route("/v1/dev/pull", post(dev_pull))
+            .route("/v1/dev/draft/status", get(dev_draft_remote))
+            .route("/v1/dev/draft/refresh", post(dev_draft_remote))
             .route("/v1/dev/draft", get(dev_draft).post(dev_draft))
             .route("/v1/dev/ide", post(dev_ide))
             .route("/v1/explain", post(explain))

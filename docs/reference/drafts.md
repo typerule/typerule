@@ -35,26 +35,66 @@ sent as a fork's are).
 
 The editor is the one of `typerule serve --editors` ([the code of the project](/reference/http-api#the-code-of-the-project)):
 files, the compiler's messages as you type, the tests, the diff. The changes and the diff are
-measured against **production's** code.
+measured against the draft's **base**: production's code as it was when the draft was made,
+or when it last pulled.
 
 **Apply to the draft** is a release on the draft's data: check, tests, a dry run on the copy of
 the data, the database brought to the new model, the server reloaded. Every version applied is
 kept (the draft's history), and the draft wakes on it on any node. What is saved and not applied
 stays on the node that holds the draft: apply to keep it.
 
+## When production moves on
+
+Several people work at once, each in their draft (or on a computer, pushing to GitHub). When
+production gets a version the draft does not have, the column on the right says so: which
+deploys, by whom, when. **Pull from production** merges them into the draft's files, three ways,
+as git does:
+
+- a file only production changed is taken;
+- a file only the draft changed stays;
+- a file both changed is merged line by line; where both changed the same lines, the file gets
+  the two between markers, and the file is listed as a conflict:
+
+```text
+<<<<<<< this draft
+    finished: Bool default false
+=======
+    done: Bool default true
+>>>>>>> production (deploy 10)
+```
+
+Keep the lines you want, remove the markers, then apply: a file with markers is not applied.
+After the pull the draft's base is production's new version. With GitHub, the pull takes the
+production branch as it is, also the commits pushed from a computer.
+
+**Other drafts** lists the project's other drafts: who edits them, what they applied last,
+whether they are behind production. **Pull** merges what one of them applied into yours (the
+same three ways), **Open** opens it.
+
+## The draft's data
+
+The column says when the draft's data was copied from production. **Refresh data** replaces it
+with a copy of production's data now (what was written in the draft goes, the code stays): the
+draft restarts on it, migrated to the version it applied last. In the console, the
+**Environments** card has the same for forks and drafts (**Copy data again**), and **Erase data**
+starts one again empty, with the seeds.
+
 ## Publishing
 
 **Publish to production** sends what the draft runs, and only that (a change not applied yet is
-refused: it has not run on the data):
+refused: it has not run on the data). A draft behind production is refused too: pull first, so
+that nobody's work is overwritten.
 
 | The project | Publishing |
 |---|---|
 | deploys from GitHub | a commit on the production branch, in the project's folder, with the message and its author; its push deploys production as any push (the GitHub App needs to write the repository's contents) |
 | deploys from the command line | a deploy of production from the draft's files, through the pipeline: check, tests, the migration tried on a copy of production's data, then live |
 
-Production's data has changed since the draft was made: the pipeline tries the migration on
-it again, and refuses the deploy if it does not fit. A change to the production branch made
-meanwhile refuses the commit: publish again after the draft is up to date with it.
+Production's data is not the draft's: the pipeline tries the migration on a copy of it again,
+and refuses the deploy if it does not fit (a required field without a `default`, for records
+production has and the draft had not). The column follows the deploy: in the queue, deploying,
+online, or failed with its error and its log. Production keeps the version before; correct the
+draft, apply, publish again.
 
 ## AI agents in a draft
 
@@ -70,4 +110,7 @@ left to a person, from the editor.
 | `POST /v1/dev/draft` (production) | `{host, url, signed_in}`: their draft, made if they have none; `url` signs them in there |
 | `GET /v1/dev/status` (draft) | also `draft: {production, publishes_to, versions}`; `commits` are the versions applied |
 | `POST /v1/dev/commit {message}` (draft) | applies the files to the draft: steps `check`, `tests`, `dry run`, `apply`, `save` |
-| `POST /v1/dev/publish {message}` (draft) | `{version, published}`: `published.github {repository, branch, sha, url}` or `published.deploy {number, url}` |
+| `POST /v1/dev/publish {message}` (draft) | `{version, published}`: `published.github {repository, branch, sha, url}` or `published.deploy {number, url}`; `409` when behind production |
+| `GET /v1/dev/draft/status` (draft) | `{base, behind, github, data_copied_at, published, drafts}`: what the column shows; `published.deploy` with `status`, `error`, `log` |
+| `POST /v1/dev/pull {from?}` (draft) | production's changes (or the draft `from`'s) merged: `{from, result: {taken, merged, conflicts, added, deleted}, changes}` |
+| `POST /v1/dev/draft/refresh` (draft) | `202`: the data copied from production again, the draft restarting |

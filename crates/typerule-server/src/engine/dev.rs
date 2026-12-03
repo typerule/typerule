@@ -178,7 +178,7 @@ impl Engine {
     }
 
     /// `path → status` of changed files (git porcelain codes: M, A, D, ??).
-    fn changes(&self) -> HashMap<String, String> {
+    pub(super) fn changes(&self) -> HashMap<String, String> {
         if let Some((_, base)) = self.draft_of() {
             return super::draft::changes(&self.root, &base);
         }
@@ -507,6 +507,18 @@ impl Engine {
         let message = message.trim();
         if message.is_empty() || message.len() > 2000 {
             return Err((400, "a commit message is required".into()));
+        }
+        if draft.is_some() {
+            let marked = super::merge::with_markers(&super::draft::files_of(&self.root));
+            if !marked.is_empty() {
+                return Err((
+                    409,
+                    format!(
+                        "conflicts to resolve in {}: keep the lines you want between <<<<<<< and >>>>>>>, and remove the markers",
+                        marked.join(", ")
+                    ),
+                ));
+            }
         }
         let version = draft
             .as_ref()
