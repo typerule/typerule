@@ -23,6 +23,7 @@
 //!     typerule lsp                       start the language server on stdin/stdout
 //!     typerule add connector <name|repo@tag|path> [--as alias] [--version req]   a connector (connectors.rs)
 //!     typerule connectors list|outdated|update [alias]|remove <alias>|test <alias>|check <folder>
+//!     typerule connectors generate openapi|graphql …   the type layer of a connector from a spec (generate/)
 //!     typerule cloud login|logout|whoami TypeRule Cloud (cloud.rs)
 //!     typerule upgrade [--version X.Y.Z] the latest official binary in place of this one
 
@@ -40,6 +41,7 @@ mod connectors;
 mod deploy;
 mod dev;
 mod explain;
+mod generate;
 mod graph;
 mod http;
 mod locales;
@@ -162,6 +164,7 @@ fn usage() -> ExitCode {
          typerule lsp                           start the language server\n  \
          typerule add connector <name|github.com/owner/repo@tag|path> [--as alias] [--version 1.0]   a connector, vendored in connectors/\n  \
          typerule connectors list|outdated|update [alias]|remove <alias>|test <alias>|check <folder> [--against <folder>]   the project's connectors\n  \
+         typerule connectors generate openapi|graphql …   a connector's records from the provider's spec (`help` for more)\n  \
          typerule cloud login|deploy|deploys|rollback|link|projects|token|whoami|logout   TypeRule Cloud (typerule cloud help)\n  \
          typerule upgrade [--version X.Y.Z]     the latest official binary in place of this one\n  \
          typerule --version"

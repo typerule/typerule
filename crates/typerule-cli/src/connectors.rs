@@ -22,6 +22,7 @@ const USAGE: &str = "usage:
   typerule connectors remove <alias>
   typerule connectors test <alias>         the tests of a vendored connector
   typerule connectors check <folder> [--against <folder>]   a connector before publishing it
+  typerule connectors generate openapi|graphql …           its records from the provider's spec (help: more)
 
 Run them in the project's folder. Environment: TYPERULE_CLOUD_API (the registry's API),
 TYPERULE_TOKEN";
@@ -80,6 +81,9 @@ pub fn add(args: &[String]) -> ExitCode {
 
 /// `typerule connectors …`.
 pub fn main(args: &[String]) -> ExitCode {
+    if args.first().is_some_and(|a| a == "generate") {
+        return crate::generate::main(&args[1..]);
+    }
     let w = words(args, &["--against"]);
     let r = match (w.first().map(String::as_str), w.len()) {
         (Some("list"), 1) => list(false),

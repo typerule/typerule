@@ -132,6 +132,7 @@ typerule connectors update [alias]       # within what [connectors] allows; vend
 typerule connectors remove <alias>
 typerule connectors test <alias>
 typerule connectors check <folder> [--against <folder>]   # a connector before publishing it: compiles, tests, semver
+typerule connectors generate openapi|graphql …            # its records from the provider's spec (below)
 ```
 
 They run in the project's folder. `add` without `--version` asks for the newest major and
@@ -145,6 +146,7 @@ connector's name (`-` becomes `_`). A repository is cloned once into the user's 
 shopify/
   connector.toml
   orders.tr, products.tr, …   (modules; relative imports between them)
+  generated/*.tr              (written by `typerule connectors generate`, never by hand)
   tests/app.tr                (a small model the tests run on)
   tests/*.test.tr
   tests/payloads/*.json       (what the provider sends, as it sends it)
@@ -210,6 +212,86 @@ How the provider's webhooks prove who sent them is in `[connection]` too: `inbou
 ([Who sent it](/reference/connections#who-sent-it-inbound_signature)); its secret,
 `inbound_verify_token` included, is a `secret` setting, its public key (`inbound_public_key`) a
 setting that is not.
+
+### Generated from the provider's spec
+
+The records of a provider's API are many, and they change with each version of it: written by
+hand they are a copy that drifts. `typerule connectors generate` writes them from the spec the
+provider publishes, into `generated/`, a folder of modules that is never edited and is written
+again for each version of the API; the connector's own modules are the small part written by
+hand: its helpers, what the spec cannot say, its tests.
+
+```bash
+# in the connector's folder: generated/objects.tr, operations.tr, webhooks.tr
+typerule connectors generate openapi https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json \
+    --prefix Stripe --include /v1/payment_intents /v1/checkout/sessions /v1/refunds
+# generated/types.tr, operations.tr
+typerule connectors generate graphql --schema admin-2026-10.json --operations graphql/operations.graphql --prefix Shopify
+```
+
+**OpenAPI** (3.0, 3.1, Swagger 2.0; JSON or YAML; `$ref`s inside the spec and to files next to
+it). `--include` names what the connector uses: operation ids, tags, path prefixes (`/v1/refunds`
+is that path and those under it), schemas and webhooks. Those are generated, with the request
+bodies and the answers of the operations and the schemas they use, nothing else:
+
+| File | What it holds |
+|---|---|
+| `objects.tr` | a record `from json` for each schema used, and for the objects written inside it; the `from form` copy of one a form sends (`StripeAddressForm`) |
+| `operations.tr` | each operation as a comment (method, path, its path and query parameters, the record of its body, its reply and its error) above the record of its body, `from` the body's encoding (`from json`, `from form` with the nested keys `a[b][0][c]` Stripe reads, `from multipart`), and the records of a reply written inline. The outbound is written by hand: `post(path, body)` with `reply T` |
+| `webhooks.tr` | the payload of each webhook (3.1's `webhooks`) and callback, a record named after it (`order.paid` is `StripeOrderPaid`) |
+
+| In the spec | In the record |
+|---|---|
+| `integer` · `number` · `boolean` · `string` | `Int` (a unix time too) · `Decimal` · `Bool` · `Text` |
+| `string` of `format` `date-time` · `date` · `binary` or `byte` | `DateTime` · `Date` · `File` (refused in a form, where it is a comment) |
+| `array` · an object with properties | `[T]` · a record |
+| required · not required, `nullable`, `type: [T, "null"]` | `T` · `T?` |
+| `enum` | `Text` with the values in a comment above it; with `--enums closed` an enum of TypeRule, when every value can be the name of a variant |
+| `allOf` | one record of the properties of all its parts |
+| `anyOf` / `oneOf` of a text and objects (Stripe's expandable ids) | `Text`, the id, the objects named in a comment: an object expanded does not read |
+| `anyOf` / `oneOf` of objects | the first, the others named in a comment |
+| a map (`additionalProperties`), a value of any type, an object without properties | not generated: a comment says why |
+
+A name is `--prefix` and the schema's name in PascalCase (`payment_intent` is
+`StripePaymentIntent`); an object written inside another is named after its `title` when it has
+one (the same title and shape: one record), else after its record and its property
+(`StripePaymentIntentShipping`); a body is `<prefix><operation id>Body`, a reply written inline
+`…Reply`. A field is the property in snake case, with `at "theName"` when it is another
+(`amount_received`, `in_`, `_3d_secure`). Two names that would be the same get `2`, `3` in the
+order of the spec.
+
+An enum is open by default: a provider adds values without a new version of its API, and a closed
+enum would refuse the message that carries one. What is not generated is added by hand with
+`extend`, which takes fields `at` any place of the document:
+
+```typerule
+from .generated.objects import StripePaymentIntent
+
+# the metadata is a map: the key the connector writes
+extend StripePaymentIntent:
+    reference: Text? at "metadata.reference"
+```
+
+**GraphQL.** The operations file holds the queries and mutations the connector sends; the
+schema is an introspection result (`{"data": {"__schema": …}}`) or SDL. For each operation:
+
+| Generated | |
+|---|---|
+| `fn shopify_order_create_mutation() -> Text` | the operation's text and the fragments it uses, for `graphql(text, variables)` |
+| `ShopifyOrderCreateVariables` | its variables, sent as JSON; the input objects they hold in `types.tr` |
+| `ShopifyOrderCreateData` | its answer, read with `reply ShopifyOrderCreateData at "data"`: the exact shape of the selection, the record of a fragment shared (`ShopifyOrderFields`), the fields of another type of a union or an interface and those with `@include` / `@skip` optional, `userErrors` a record as any |
+
+`ID`, `String` and the scalars it does not know are `Text`; `Int`, `Float` and `Boolean` are
+`Int`, `Decimal` and `Bool`; a scalar named `…DateTime` is `DateTime`, `Date` a `Date`, `Money`
+and `Decimal` a `Decimal` (in variables, `Text`: the API takes them as strings), `JSON` is not
+generated.
+
+Each file starts with where it comes from (the spec, its SHA-256, the API's version) and the
+command that writes it again; the same spec and options give the same bytes. A file of
+`generated/` that the command did not write stops it. A new version of the API is the command
+run again: `typerule connectors check` then says what it changed for the projects, and the
+version that change needs. WSDL (SOAP) is not generated: its records `from xml` are written by
+hand ([SOAP](/reference/connections#soap)).
 
 ### Its tests
 

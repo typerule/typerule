@@ -26,6 +26,10 @@ typerule-blobs.workspace = true
 typerule-tri.workspace = true
 codespan-reporting = "0.11"
 serde_json = "1"
+# `connectors generate`: specs read in the order of their keys (serde), OpenAPI in YAML (serde_yaml,
+# already in the lock through another dependency, so nothing new is downloaded or audited)
+serde = "1"
+serde_yaml = "0.9"
 ureq = { version = "3", features = ["json"] }
 sha2 = "0.10"
 flate2 = "1"

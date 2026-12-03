@@ -27,6 +27,8 @@ typerule token create <login> [--name n] [--read-only] [--days 90] | revoke <nam
 typerule outbox list [--pending] [--json] | delivered <id…> [path] [--url URL]
 typerule add connector <name | github.com/owner/repo@tag | path> [--as alias] [--version 1.0]
 typerule connectors list | outdated | update [alias] | remove <alias> | test <alias> | check <folder> [--against <folder>]
+typerule connectors generate openapi <spec.json|spec.yaml|https://…> --prefix P --include <selector…> [--out generated] [--enums open|closed]
+typerule connectors generate graphql --schema <introspection.json|schema.graphql> --operations <ops.graphql> --prefix P [--out generated] [--enums open|closed]
 typerule bench gen --scale tiny|small|medium|large --out DIR [--seed N]
 typerule bench run [path] --url URL --scale … [--json file] [--timeout 60] [--reps 5] [--only a,b] [--skip a,b]
 typerule parse <file>
@@ -686,6 +688,8 @@ typerule add connector github.com/acme/typerule-dhl@v1.4.0 --as dhl
 typerule add connector ../connectors/my-erp --as mine
 typerule connectors update
 typerule connectors check ./my-erp --against ../my-erp-1.2.0
+typerule connectors generate openapi https://raw.githubusercontent.com/stripe/openapi/master/openapi/spec3.json \
+    --prefix Stripe --include /v1/payment_intents /v1/checkout/sessions /v1/refunds
 ```
 
 | Command | What it does |
@@ -697,10 +701,16 @@ typerule connectors check ./my-erp --against ../my-erp-1.2.0
 | `connectors remove <alias>` | out of `[connectors]`, `connectors/` and the lock; refused while a connection uses it |
 | `connectors test <alias>` | the tests of a vendored connector, in a project made for them |
 | `connectors check <folder> [--against <folder>]` | a connector before it is published: checked alone, its tests run, what it exports compared with the version before it (`--against`, else the latest of the registry), and its version refused when it is not the major, minor or patch the changes need ([Versions](/reference/connectors#versions)) |
+| `connectors generate openapi <spec> --prefix P --include <selector…>` | the records of a connector written from an OpenAPI 3.0 / 3.1 or Swagger 2.0 spec (a file, JSON or YAML, or an `https://` address): the operations `--include` names (operation ids, tags, path prefixes such as `/v1/payment_intents`, schema and webhook names; a name that matches nothing is an error), their bodies and replies, and the schemas they use; into `--out` (`generated/`), whose files it writes again each time. `--enums closed` makes enums of TypeRule instead of `Text` ([Generated from the provider's spec](/reference/connectors#generated-from-the-provider-s-spec)) |
+| `connectors generate graphql --schema <file> --operations <file> --prefix P` | for each query and mutation of the operations file, its text (a function), the record of its variables and of its answer, from the schema (an introspection result or SDL) |
 
 The registry is TypeRule Cloud's API (`TYPERULE_CLOUD_API`), with the token of `typerule cloud
 login` or `TYPERULE_TOKEN`. A repository is cloned with `git` into `~/.cache/typerule/git`
 (`XDG_CACHE_HOME`), once, and fetched again on each update.
+
+`generate` runs in the connector's folder and prints, for each file it wrote, its records, enums,
+functions and lines, and how many properties it left out (each is a comment in its record that
+says why). The same spec and options give the same bytes.
 
 ## On-premise agents: `typerule agent`
 
