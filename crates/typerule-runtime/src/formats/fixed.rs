@@ -273,7 +273,7 @@ pub(super) fn render_rows(m: &Model, rec: &str, rows: &[V]) -> Result<String, St
             if matches!(v, V::None) && matches!(k, Kind::Optional(_)) {
                 continue;
             }
-            let cell = write_cell(k.unopt(), &v, f, b - a).map_err(here)?;
+            let cell = write_cell(m, k.unopt(), &v, f, b - a).map_err(here)?;
             encodable(&cell, enc).map_err(here)?;
             for (j, c) in cell.chars().enumerate() {
                 line[a + j] = c;
@@ -315,7 +315,7 @@ pub(super) fn render_bytes(m: &Model, rec: &str, rows: &[V]) -> Result<Vec<u8>, 
             }
             let bytes = match digits(f) {
                 Digits::Text => {
-                    let cell = write_cell(k.unopt(), &v, f, b - a).map_err(here)?;
+                    let cell = write_cell(m, k.unopt(), &v, f, b - a).map_err(here)?;
                     ebcdic::encode(page, &cell).map_err(|c| {
                         here(format!(
                             "`{c}` cannot be written in {}",
@@ -352,7 +352,7 @@ fn integer(v: &V, f: &Field) -> Result<i128, String> {
 
 /// A value in `width` columns: numbers right-aligned with zeros, the rest left-aligned with
 /// spaces; what does not fit is an error.
-fn write_cell(k: &Kind, v: &V, f: &Field, width: usize) -> Result<String, String> {
+fn write_cell(m: &Model, k: &Kind, v: &V, f: &Field, width: usize) -> Result<String, String> {
     let number = match (k, v) {
         (Kind::Int, V::Int(i)) => Some((*i < 0, i.unsigned_abs().to_string())),
         (Kind::Decimal, V::Dec(d) | V::Pct(d)) => Some(decimal_digits(*d, f.decimals)?),
@@ -375,7 +375,7 @@ fn write_cell(k: &Kind, v: &V, f: &Field, width: usize) -> Result<String, String
     }
     let text = match (k, v) {
         (Kind::Bool, V::Bool(b)) if f.pattern.is_none() => (if *b { "1" } else { "0" }).into(),
-        _ => super::write_scalar(k, v, f, '.')?,
+        _ => super::write_scalar(m, k, v, f, '.')?,
     };
     if text.contains(['\n', '\r']) {
         return Err("a new line cannot be in a fixed-width line".into());

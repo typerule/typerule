@@ -152,6 +152,9 @@ pub struct Project {
     pub timezone: String,
     /// the variables and connections of typerule.toml (`manifest`)
     pub manifest: manifest::Manifest,
+    /// the modules each vendored connector exports (`exports` of its connector.toml), by its
+    /// alias: `from connectors.stripe import …` reads them
+    pub exports: HashMap<String, Vec<String>>,
     files: Vec<SourceFile>,
 }
 
@@ -374,11 +377,23 @@ impl Project {
         let edition = read_edition(root).unwrap_or_else(|_| DEFAULT_EDITION.to_string());
         let timezone = read_timezone(root).unwrap_or_else(|_| "UTC".to_string());
         let manifest = manifest::read(root).unwrap_or_default();
+        let exports = manifest
+            .connectors
+            .iter()
+            .filter_map(|c| {
+                // (a connector without a readable connector.toml is reported by `verify`, and by
+                // the imports that need its exports)
+                let p =
+                    connectors::read_package(&root.join(connectors::DIR).join(&c.alias)).ok()?; // fallback: it exports nothing
+                Some((c.alias.clone(), p.exports))
+            })
+            .collect();
         Project {
             root: root.to_path_buf(),
             edition,
             timezone,
             manifest,
+            exports,
             files,
         }
     }

@@ -349,6 +349,9 @@ record PostalAddress:
 PostalAddress.zip = 1: does not satisfy its `where`
 ```
 
+A record without fields has no block: `record Deleted from json` (the empty objects some APIs
+send as a mark). It is made with `Deleted()`, and two of them are equal.
+
 ## `trait`
 
 A trait declares fields (and their defaults) that several entities share. An entity that
@@ -443,6 +446,17 @@ the states of a document:
 
 ```typerule
 state: enum(Draft, Confirmed, Done, Cancelled) default Draft
+```
+
+A variant may say the text it is written with in a document of another system (a record
+`from` a [format](/reference/connections#formats-record-from)): read from that text, written as
+it. Without one, it is written as its name.
+
+```typerule
+enum SubscriptionStatus:
+    Active = "active"
+    PastDue = "past_due"
+    Canceled = "canceled"
 ```
 
 Variants are written by their bare name (`Draft`, `Storable`); the type the context expects

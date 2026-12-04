@@ -1,7 +1,7 @@
 //! The text of a generated file: its header, its imports from the other generated files, then
 //! its items, in the order the generator gave them.
 
-use super::model::{type_names, File, Item, Member, Record};
+use super::model::{type_names, File, Item, Member, Record, Union};
 use std::collections::BTreeMap;
 
 const WIDTH: usize = 100;
@@ -22,6 +22,16 @@ fn comment(out: &mut String, indent: &str, lines: &[String]) {
 
 fn record(out: &mut String, r: &Record) {
     comment(out, "", &r.doc);
+    // a record without fields has no block: what was not generated is said above it
+    if r.fields().next().is_none() {
+        for m in &r.members {
+            if let Member::Skipped(name, why) = m {
+                out.push_str(&format!("# {name}: not generated, {why}\n"));
+            }
+        }
+        out.push_str(&format!("record {} from {}\n", r.name, r.format));
+        return;
+    }
     out.push_str(&format!("record {} from {}:\n", r.name, r.format));
     for m in &r.members {
         match m {
@@ -31,6 +41,7 @@ fn record(out: &mut String, r: &Record) {
                 if let Some(at) = &f.at {
                     out.push_str(&format!(" at {}", quoted(at)));
                 }
+                out.push_str(&f.extra);
                 out.push('\n');
             }
             Member::Skipped(name, why) => {
@@ -40,13 +51,33 @@ fn record(out: &mut String, r: &Record) {
     }
 }
 
+fn union(out: &mut String, u: &Union) {
+    comment(out, "", &u.doc);
+    out.push_str(&format!(
+        "enum {} from json by {}:\n",
+        u.name,
+        quoted(&u.by)
+    ));
+    for (v, ty, value) in &u.variants {
+        match value {
+            Some(t) => out.push_str(&format!("    {v}(value: {ty}) = {}\n", quoted(t))),
+            None if ty == "Json" => out.push_str(&format!("    {v}(json: {ty})\n")),
+            None => out.push_str(&format!("    {v}(value: {ty})\n")),
+        }
+    }
+}
+
 /// `from .objects import A, B,` and the names that follow on lines of their own.
 fn imports(out: &mut String, f: &File, homes: &BTreeMap<String, String>) {
     let mut wanted: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for i in &f.items {
-        let Item::Record(r) = i else { continue };
-        for fd in r.fields() {
-            for n in type_names(&fd.ty) {
+        let tys: Vec<&str> = match i {
+            Item::Record(r) => r.fields().map(|fd| fd.ty.as_str()).collect(),
+            Item::Union(u) => u.variants.iter().map(|(_, t, _)| t.as_str()).collect(),
+            _ => continue,
+        };
+        for ty in tys {
+            for n in type_names(ty) {
                 if let Some(home) = homes.get(n).filter(|h| **h != f.name) {
                     wanted.entry(home.as_str()).or_default().push(n);
                 }
@@ -98,6 +129,7 @@ pub fn file(f: &File, header: &[String], homes: &BTreeMap<String, String>) -> St
         match i {
             Item::Comment(lines) => comment(&mut out, "", lines),
             Item::Record(r) => record(&mut out, r),
+            Item::Union(u) => union(&mut out, u),
             Item::Enum(e) => {
                 comment(&mut out, "", &e.doc);
                 out.push_str(&format!("enum {}:\n", e.name));

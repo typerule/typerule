@@ -270,6 +270,9 @@ pub struct SettingDecl {
     pub default: Option<String>,
     /// the value in tests (`typerule test`, `typerule connectors test`)
     pub test: Option<String>,
+    /// `multiline = true`: its value has several lines (a PEM, a key file), a text area in
+    /// the console
+    pub multiline: bool,
 }
 
 /// What a connector's `connector.toml` says.
@@ -287,6 +290,9 @@ pub struct Package {
     pub settings: Vec<SettingDecl>,
     /// `[oauth2] provider`: the cloud signs in with TypeRule's own app of this provider
     pub oauth2_provider: Option<String>,
+    /// `exports = ["generated.objects", "events"]`: the modules whose declarations a project
+    /// imports from the connector itself (`from connectors.stripe import StripeCharge`)
+    pub exports: Vec<String>,
 }
 
 impl Package {
@@ -329,10 +335,36 @@ pub fn parse_package(text: &str) -> Result<Package, String> {
     };
     let at_c = format!("{at}, [connector]");
     for k in c.keys() {
-        if !["name", "version", "title", "description", "api", "docs"].contains(&k.as_str()) {
+        if ![
+            "name",
+            "version",
+            "title",
+            "description",
+            "api",
+            "docs",
+            "exports",
+        ]
+        .contains(&k.as_str())
+        {
             return Err(format!(
-                "{at_c}: `{k}` is not a key of a connector (name, version, title, description, api, docs)"
+                "{at_c}: `{k}` is not a key of a connector (name, version, title, description, api, docs, exports)"
             ));
+        }
+    }
+    let mut exports = Vec::new();
+    if let Some(e) = c.get("exports") {
+        let bad = || {
+            format!("{at_c}: exports is a list of its modules, as a project imports them after `connectors.<alias>.`: `exports = [\"generated.objects\", \"events\"]`")
+        };
+        for m in e.as_array().ok_or_else(bad)? {
+            let m = m.as_str().ok_or_else(bad)?;
+            if m.is_empty() || !m.split('.').all(is_alias) {
+                return Err(bad());
+            }
+            if exports.iter().any(|x| x == m) {
+                return Err(format!("{at_c}: `{m}` is exported twice"));
+            }
+            exports.push(m.to_string());
         }
     }
     let name = text_of(c, "name", &at_c)?.ok_or(format!("{at_c}: name is needed"))?;
@@ -433,6 +465,7 @@ pub fn parse_package(text: &str) -> Result<Package, String> {
         connection,
         settings,
         oauth2_provider,
+        exports,
     })
 }
 
@@ -447,9 +480,19 @@ fn setting(name: &str, decl: &toml::Value) -> Result<SettingDecl, String> {
         .as_table()
         .ok_or(format!("{at}: a setting is a table (type, title, …)"))?;
     for k in t.keys() {
-        if !["type", "title", "description", "secret", "default", "test"].contains(&k.as_str()) {
+        if ![
+            "type",
+            "title",
+            "description",
+            "secret",
+            "default",
+            "test",
+            "multiline",
+        ]
+        .contains(&k.as_str())
+        {
             return Err(format!(
-                "{at}: `{k}` is not a key of a setting (type, title, description, secret, default, test)"
+                "{at}: `{k}` is not a key of a setting (type, title, description, secret, default, test, multiline)"
             ));
         }
     }
@@ -470,6 +513,15 @@ fn setting(name: &str, decl: &toml::Value) -> Result<SettingDecl, String> {
             .as_bool()
             .ok_or(format!("{at}: secret is true or false"))?,
     };
+    let multiline = match t.get("multiline") {
+        None => false,
+        Some(v) => v
+            .as_bool()
+            .ok_or(format!("{at}: multiline is true or false"))?,
+    };
+    if multiline && !matches!(ty, VarType::Text) {
+        return Err(format!("{at}: a value of several lines is text"));
+    }
     let single = |k: &str| -> Result<Option<String>, String> {
         Ok(match t.get(k) {
             None => None,
@@ -509,6 +561,7 @@ fn setting(name: &str, decl: &toml::Value) -> Result<SettingDecl, String> {
         secret,
         default,
         test,
+        multiline,
     })
 }
 

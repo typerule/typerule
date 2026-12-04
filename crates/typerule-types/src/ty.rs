@@ -112,6 +112,10 @@ pub enum T {
         at: Vec<(Vec<String>, Refine)>,
     },
     Tuple(Vec<(Option<String>, T)>),
+    /// `{Text: T}`: values by their text keys
+    Map(Box<T>),
+    /// `Json`: a value of any shape read from a document, kept as it is
+    Json,
     Fn {
         params: usize,
         ret: Box<T>,
@@ -409,6 +413,8 @@ impl fmt::Display for T {
                     .collect();
                 write!(f, "({})", s.join(", "))
             }
+            T::Map(v) => write!(f, "{{Text: {v}}}"),
+            T::Json => write!(f, "Json"),
             T::Fn { .. } => write!(f, "function"),
             T::None => write!(f, "none"),
             T::Current => write!(f, "current"),

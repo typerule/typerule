@@ -15,10 +15,10 @@
 
 use super::model::{
     pascal, snake, summary, values_note, variant_ok, wrap, Enum, Field, File, Item, Member, Names,
-    Record,
+    Record, Union,
 };
 use super::spec::Spec;
-use super::tree::Node;
+use super::tree::{self, Node};
 use super::{Enums, Generated, Options};
 use std::collections::{BTreeSet, HashMap};
 
@@ -77,6 +77,11 @@ struct Mapped {
     ty: String,
     nullable: bool,
     notes: Vec<String>,
+    /// the options of the field after `at`: ` format "text"`, ` key "id"`
+    extra: String,
+    /// an id or the object (Stripe's expandable fields): the type of the object, read by a
+    /// second field beside the id's
+    expanded: Option<String>,
 }
 
 impl Mapped {
@@ -85,7 +90,13 @@ impl Mapped {
             ty: ty.to_string(),
             nullable: false,
             notes: Vec::new(),
+            extra: String::new(),
+            expanded: None,
         }
+    }
+    fn with(mut self, extra: &str) -> Mapped {
+        self.extra.push_str(extra);
+        self
     }
     fn note(mut self, lines: Vec<String>) -> Mapped {
         self.notes.extend(lines);
@@ -108,6 +119,8 @@ struct Gen<'a> {
     pending: Vec<(String, &'a Node)>,
     /// the objects with a title made so far: (title, format, in a section, the schema, name)
     titled: Vec<(String, &'static str, bool, &'a Node, String)>,
+    /// the enums of objects told apart, by (property, values, schemas, in a section)
+    unions: HashMap<(String, Vec<String>, Vec<String>, bool), String>,
 }
 
 fn types(s: &Node) -> Vec<&str> {
@@ -165,7 +178,15 @@ impl<'a> Gen<'a> {
         if depth > 32 || s.get("anyOf").is_some() || s.get("oneOf").is_some() {
             return !s.at("properties").entries().is_empty();
         }
+        // `properties: {}` and no other keys: an object that is a mark (Stripe's
+        // `payment_method_affirm`), a record without fields
+        let marker = s.get("properties").is_some()
+            && matches!(
+                s.get("additionalProperties"),
+                None | Some(Node::Bool(false))
+            );
         !s.at("properties").entries().is_empty()
+            || (marker && depth == 0)
             || s.at("allOf")
                 .items()
                 .iter()
@@ -232,6 +253,7 @@ impl<'a> Gen<'a> {
         self.properties(d, s, &mut props, &mut required, 0);
         let mut members = Vec::new();
         let mut used = BTreeSet::new();
+        let props_names: Vec<String> = props.iter().map(|(n, ..)| n.clone()).collect();
         for (pname, pd, ps) in props {
             let (_, target) = self.spec.follow(pd, ps);
             if (dir == Dir::Request && target.at("readOnly").is_true())
@@ -249,19 +271,43 @@ impl<'a> Gen<'a> {
             let base = format!("{name}{}", pascal(&pname));
             let m = self
                 .map(pd, ps, &base, fmt, sink, 0)
-                .and_then(|m| allowed(m, fmt));
-            members.push(match m {
+                .and_then(|m| allowed(m, fmt))
+                .map(|m| money_value(m, &pname, &props_names, fmt));
+            match m {
                 Ok(m) => {
                     let optional = m.nullable || !required.contains(&pname);
-                    Member::Field(Field {
-                        at: (fname != pname).then(|| pname.clone()),
+                    let at = (fname != pname).then(|| pname.clone());
+                    // the object expanded, beside its id: none when only the id comes
+                    let object = m.expanded.clone().map(|ty| {
+                        let mut oname = format!("{fname}_object");
+                        while used.contains(&oname) {
+                            oname.push('_');
+                        }
+                        used.insert(oname.clone());
+                        Field {
+                            at: Some(pname.clone()),
+                            name: oname,
+                            ty: format!("{ty}?"),
+                            extra: m.extra.clone(),
+                            notes: Vec::new(),
+                        }
+                    });
+                    members.push(Member::Field(Field {
+                        at,
                         name: fname,
                         ty: if optional { format!("{}?", m.ty) } else { m.ty },
+                        extra: m.extra,
                         notes: m.notes,
-                    })
+                    }));
+                    if let Some(o) = object {
+                        members.push(Member::Field(o));
+                    }
                 }
-                Err(why) => Member::Skipped(pname.clone(), why.replace("<prop>", &pname)),
-            });
+                Err(why) => members.push(Member::Skipped(
+                    pname.clone(),
+                    why.replace("<prop>", &pname),
+                )),
+            }
         }
         Record {
             name: name.to_string(),
@@ -350,10 +396,14 @@ impl<'a> Gen<'a> {
             [] if s.get("properties").is_some() || s.get("additionalProperties").is_some() => {
                 "object"
             }
-            [] => return Err("a value of any type".into()),
+            [] => return json_value(fmt, "a value of any type").map(with_null),
             many if many.iter().all(|t| matches!(*t, "integer" | "number")) => "number",
             many if many.iter().any(|t| matches!(*t, "object" | "array")) => {
-                return Err(format!("a value of several types ({})", many.join(", ")))
+                return json_value(
+                    fmt,
+                    &format!("a value of several types ({})", many.join(", ")),
+                )
+                .map(with_null)
             }
             many => {
                 return Ok(with_null(
@@ -367,6 +417,8 @@ impl<'a> Gen<'a> {
                 "date-time" => Mapped::of("DateTime"),
                 "date" => Mapped::of("Date"),
                 "binary" | "byte" => Mapped::of("File"),
+                // a number written as a string (`"10.00"`): exact, read and written so
+                "decimal" | "number" | "double" | "float" | "money" => number_text(fmt),
                 _ => Mapped::of("Text"),
             },
             "integer" => Mapped::of("Int"),
@@ -383,10 +435,22 @@ impl<'a> Gen<'a> {
                 Mapped::of(&ty).note(inner.notes)
             }
             "object" => {
-                return Err(match s.get("additionalProperties") {
-                    Some(Node::Bool(false)) | None => "an object without properties".into(),
-                    Some(_) => "a map with keys of the provider's choice: add those the connector uses by hand (`extend`, a field `at \"<prop>.<key>\"`)".into(),
-                })
+                return match s.get("additionalProperties") {
+                    // the keys of the provider's choice (`metadata`): a map of their values
+                    Some(v @ Node::Obj(_)) if !v.entries().is_empty() && fmt != "multipart" => {
+                        let inner =
+                            self.map(d, v, &format!("{base}Value"), fmt, sink, depth + 1)?;
+                        let ty = if inner.nullable {
+                            format!("{{Text: {}?}}", inner.ty)
+                        } else {
+                            format!("{{Text: {}}}", inner.ty)
+                        };
+                        Ok(with_null(Mapped::of(&ty).note(inner.notes)))
+                    }
+                    Some(Node::Bool(false)) => json_value(fmt, "an object without properties"),
+                    _ => json_value(fmt, "an object of the provider's choice"),
+                }
+                .map(with_null);
             }
             other => return Err(format!("a value of type `{other}`")),
         };
@@ -561,7 +625,11 @@ impl<'a> Gen<'a> {
                     !self.record_like(ad, t, 0) && types(t) == ["object"]
                 });
                 if free {
-                    return Err("a value of several shapes, an object of the provider's choice among them: add the shape the connector uses by hand (`extend`, a field `at \"<prop>…\"`)".into());
+                    return json_value(
+                        fmt,
+                        "a value of several shapes, an object of the provider's choice among them",
+                    )
+                    .map(with_null);
                 }
                 let text = kept.iter().any(|a| {
                     let (_, t) = self.spec.follow(d, a);
@@ -575,14 +643,36 @@ impl<'a> Gen<'a> {
                     .unwrap_or_default(); // fallback: no discriminator: nothing to add
                 let names: Vec<String> = objects.iter().map(|a| label(self, a)).collect();
                 if text && !objects.is_empty() {
-                    let note = if s.get("x-expansionResources").is_some() {
+                    // an id, or the object with that id: both read, the id from either
+                    let with_id = objects.iter().all(|a| {
+                        let (ad, t) = self.spec.follow(d, a);
+                        let mut props = Vec::new();
+                        self.properties(ad, t, &mut props, &mut BTreeSet::new(), 0);
+                        props.iter().any(|(n, ..)| n == "id")
+                    });
+                    let expandable = s.get("x-expansionResources").is_some() || with_id;
+                    let note = if expandable {
                         format!("expandable: the id; expanded, a {}", names.join(" or a "))
                     } else {
                         format!("a text or an object ({}): the text", names.join(", "))
                     };
                     let mut m = Mapped::of("Text").note(vec![note]);
                     m.nullable = null;
+                    if fmt == "json" && with_id {
+                        let alts: Vec<&'a Node> = objects.iter().map(|a| **a).collect();
+                        let object =
+                            self.objects_of(d, &alts, &format!("{base}Object"), sink, depth)?;
+                        m = m.with(" key \"id\"");
+                        m.expanded = Some(object);
+                    }
                     return Ok(m);
+                }
+                // told apart by a property (`discriminator`, or a value each fixes): an enum
+                if fmt == "json" && objects.len() > 1 {
+                    let alts: Vec<&'a Node> = objects.iter().map(|a| **a).collect();
+                    if let Some(name) = self.tagged(d, s, &alts, base, sink, depth)? {
+                        return Ok(with_null(Mapped::of(&name)));
+                    }
                 }
                 if let Some(first) = objects.first() {
                     let m = self.map(d, first, base, fmt, sink, depth + 1)?;
@@ -612,6 +702,171 @@ impl<'a> Gen<'a> {
                 }))
             }
         }
+    }
+}
+
+/// A value of any shape: a `Json` in JSON; in a form or a multipart form, not generated.
+fn json_value(fmt: &str, what: &str) -> Result<Mapped, String> {
+    if fmt == "json" {
+        Ok(Mapped::of("Json").note(vec![format!("{what}: as it comes")]))
+    } else {
+        Err(format!("{what}, which {} cannot hold", format_title(fmt)))
+    }
+}
+
+/// A number the API writes as a string: in JSON a `Decimal` written so, in a form a
+/// `Decimal` (every value of a form is text).
+fn number_text(fmt: &str) -> Mapped {
+    let m = Mapped::of("Decimal");
+    if fmt == "json" {
+        m.with(" format \"text\"")
+    } else {
+        m
+    }
+}
+
+/// Mollie's amounts, `{"currency": "EUR", "value": "10.00"}`: the value beside a currency, a
+/// string, is a `Decimal` written as text.
+fn money_value(m: Mapped, prop: &str, props: &[String], fmt: &str) -> Mapped {
+    if prop == "value"
+        && m.ty == "Text"
+        && m.extra.is_empty()
+        && props.iter().any(|p| p == "currency")
+    {
+        let mut n = number_text(fmt);
+        n.nullable = m.nullable;
+        return n;
+    }
+    m
+}
+
+impl<'a> Gen<'a> {
+    /// The property that tells objects apart, and its value in each: the spec's
+    /// `discriminator` (its `mapping`, else the schemas' names), or a property every one of
+    /// them fixes to a value of its own (Stripe's `object`).
+    fn discriminator(
+        &self,
+        d: usize,
+        s: &Node,
+        alts: &[&'a Node],
+    ) -> Option<(String, Vec<String>)> {
+        let fixed = |a: &Node, prop: &str| -> Option<String> {
+            let (ad, t) = self.spec.follow(d, a);
+            let mut props = Vec::new();
+            self.properties(ad, t, &mut props, &mut BTreeSet::new(), 0);
+            let (_, pd, ps) = props.into_iter().find(|(n, ..)| n == prop)?;
+            let (_, p) = self.spec.follow(pd, ps);
+            let vals: Vec<&Node> = p
+                .get("const")
+                .into_iter()
+                .chain(p.at("enum").items())
+                .collect();
+            match vals.as_slice() {
+                [v] => v.str().map(str::to_string),
+                _ => None,
+            }
+        };
+        let distinct = |vals: &[String]| {
+            let set: BTreeSet<&String> = vals.iter().collect();
+            set.len() == vals.len()
+        };
+        if let Some(prop) = s.at("discriminator").at("propertyName").str() {
+            let mapping = s.at("discriminator").at("mapping");
+            let vals: Option<Vec<String>> = alts
+                .iter()
+                .map(|a| {
+                    let r = a.at("$ref").str();
+                    mapping
+                        .entries()
+                        .iter()
+                        .find(|(_, v)| v.str().is_some() && v.str() == r)
+                        .map(|(k, _)| k.clone())
+                        .or_else(|| fixed(a, prop))
+                        .or_else(|| r.map(|r| r.rsplit('/').next().unwrap_or(r).to_string()))
+                })
+                .collect();
+            return vals.filter(|v| distinct(v)).map(|v| (prop.to_string(), v));
+        }
+        for prop in ["object", "type", "kind", "__typename"] {
+            let vals: Option<Vec<String>> = alts.iter().map(|a| fixed(a, prop)).collect();
+            if let Some(v) = vals.filter(|v| distinct(v)) {
+                return Some((prop.to_string(), v));
+            }
+        }
+        None
+    }
+
+    /// One of several objects told apart by a property: an enum `from json by "…"` of their
+    /// records, and a last variant for the others; None when nothing tells them apart.
+    fn tagged(
+        &mut self,
+        d: usize,
+        s: &'a Node,
+        alts: &[&'a Node],
+        base: &str,
+        sink: Sink,
+        depth: usize,
+    ) -> Result<Option<String>, String> {
+        let Some((by, values)) = self.discriminator(d, s, alts) else {
+            return Ok(None);
+        };
+        // the same schemas told apart the same way, in another place: the same enum
+        let refs: Option<Vec<String>> = alts
+            .iter()
+            .map(|a| a.at("$ref").str().map(str::to_string))
+            .collect();
+        let key = refs.map(|r| (by.clone(), values.clone(), r, matches!(sink, Sink::Local)));
+        if let Some(n) = key.as_ref().and_then(|k| self.unions.get(k)) {
+            return Ok(Some(n.clone()));
+        }
+        let name = self.names.claim(base);
+        if let Some(k) = key {
+            self.unions.insert(k, name.clone());
+        }
+        let mut variants = Vec::new();
+        for (a, v) in alts.iter().zip(&values) {
+            let m = self.map(
+                d,
+                a,
+                &format!("{name}{}", pascal(v)),
+                "json",
+                sink,
+                depth + 1,
+            )?;
+            let vname = self.names.claim(&format!("{name}{}", pascal(v)));
+            variants.push((vname, m.ty, Some(v.clone())));
+        }
+        let other = self.names.claim(&format!("{name}Other"));
+        variants.push((other, "Json".to_string(), None));
+        let doc = vec![format!(
+            "one of {} objects, told apart by `{by}`",
+            values.len()
+        )];
+        self.sink(sink).push(Item::Union(Union {
+            name: name.clone(),
+            doc,
+            by,
+            variants,
+        }));
+        Ok(Some(name))
+    }
+
+    /// The type of the object of an expandable field: its record; of one of several, the enum
+    /// of them when something tells them apart, else the first.
+    fn objects_of(
+        &mut self,
+        d: usize,
+        alts: &[&'a Node],
+        base: &str,
+        sink: Sink,
+        depth: usize,
+    ) -> Result<String, String> {
+        if alts.len() > 1 {
+            if let Some(name) = self.tagged(d, &tree::NULL, alts, base, sink, depth)? {
+                return Ok(name);
+            }
+        }
+        Ok(self.map(d, alts[0], base, "json", sink, depth + 1)?.ty)
     }
 }
 
@@ -737,6 +992,21 @@ impl<'a> Gen<'a> {
         Ok(m.ty)
     }
 
+    /// An object of no properties (and no other keys).
+    fn no_properties(&self, s: &Node) -> bool {
+        let (d, t) = self.spec.follow(0, s);
+        let mut props = Vec::new();
+        self.properties(d, t, &mut props, &mut BTreeSet::new(), 0);
+        props.is_empty()
+            && t.get("anyOf").is_none()
+            && t.get("oneOf").is_none()
+            && matches!(
+                t.get("additionalProperties"),
+                None | Some(Node::Bool(false))
+            )
+            && types(t) == ["object"]
+    }
+
     fn params(&self, item: &Node, op: &Node, place: &str) -> Vec<String> {
         item.at("parameters")
             .items()
@@ -767,6 +1037,8 @@ impl<'a> Gen<'a> {
         if let Some(content) = body.get("content") {
             match encoding(content) {
                 Some((fmt, media)) => match media.get("schema") {
+                    // a GET's body of no parameters (Stripe writes one): nothing to send
+                    Some(s) if self.no_properties(s) => {}
                     Some(s) => {
                         match self.top(s, &format!("{base}Body"), fmt, Dir::Request, Vec::new()) {
                             Ok(ty) => {
@@ -942,6 +1214,7 @@ pub fn generate(o: &Options) -> Result<Generated, String> {
         local: Vec::new(),
         pending: Vec::new(),
         titled: Vec::new(),
+        unions: HashMap::new(),
     };
     // the names of the spec's schemas first, in its order: they do not change with --include
     for (k, _) in root.at("components").at("schemas").entries() {

@@ -11,6 +11,8 @@ pub const MAX_FORMULA_CHAIN: usize = 64;
 
 mod documents;
 mod files;
+mod formats;
+mod maps;
 mod requests;
 mod retention;
 mod stdlib;
@@ -513,6 +515,9 @@ impl<'m> Checker<'m> {
         for e in &m.entities {
             self.check_entity(e);
         }
+        for en in &m.enums {
+            self.check_enum_format(en);
+        }
         for f in &m.fns {
             self.entity = None;
             self.context = format!("fn {}", f.name);
@@ -844,6 +849,7 @@ impl<'m> Checker<'m> {
         let self_root = vec!["self".to_string()];
         for f in &e.fields {
             self.check_file_field(e, f);
+            self.check_stored_value(e, f);
             let decl = f.ty.as_ref().map(|t| self.decl_ty_field(t, f.per_company));
             self.company_ctx = f.per_company;
             if let Some(d) = &f.default {
@@ -1175,6 +1181,7 @@ impl<'m> Checker<'m> {
                         .map(|a| self.decl_ty(a, root).with_exact(true))
                         .unwrap_or(T::Unknown),
                     n if self.m.entity(n).is_some() => T::Ent(n.to_string()),
+                    n if typerule_ir::formats::is_json(self.m, n) => T::Json,
                     n => match self.m.enum_def(n) {
                         Some(e) => T::Enum {
                             name: n.to_string(),
@@ -1194,6 +1201,7 @@ impl<'m> Checker<'m> {
                 set: true,
                 facts: Vec::new(),
             },
+            Ty::Map(_, v) => T::Map(Box::new(self.decl_ty(v, root))),
             Ty::Tuple(fs) => T::Tuple(
                 fs.iter()
                     .map(|(n, t)| (Some(n.clone()), self.decl_ty(t, root)))
@@ -1366,6 +1374,8 @@ impl<'m> Checker<'m> {
                     format!("cannot store {value} in {art}{what} of type {target}"),
                 );
             }
+            // pairs written for a map, `{"reference": o.number}`, or another map
+            (T::Map(_), v) if maps::map_like(v) => {}
             (T::Coll { elem: te, .. }, T::Coll { elem: ve, .. }) => {
                 if let (T::Ent(x), T::Ent(y)) = (te.unopt(), ve.unopt()) {
                     if x != y && !self.compatible_entities(x, y) {
@@ -1562,6 +1572,8 @@ impl<'m> Checker<'m> {
                 let elem = match it.unopt() {
                     T::Coll { elem, .. } => (**elem).clone(),
                     T::Table(n) => T::Ent(n.clone()),
+                    // `for key, value in metadata`
+                    T::Map(v) => T::Tuple(vec![(None, T::text()), (None, (**v).clone())]),
                     _ => T::Unknown,
                 };
                 self.push();
@@ -2370,9 +2382,16 @@ impl<'m> Checker<'m> {
                     }
                 }
                 let bt = self.infer(base);
-                self.infer(index);
+                let it = self.infer(index);
                 match bt.unopt() {
                     T::Coll { elem, .. } => (**elem).clone(),
+                    // a key that is not there is none
+                    T::Map(v) => {
+                        if !matches!(it.unopt(), T::Text(_) | T::Unknown) {
+                            self.error(index.span, format!("the keys of a map are text, not {it}"));
+                        }
+                        T::opt((**v).clone())
+                    }
                     _ => T::Unknown,
                 }
             }
@@ -2920,6 +2939,8 @@ impl<'m> Checker<'m> {
                     "`format` says how a value is written in a document or a file"
                 } else if f.decimals.is_some() {
                     "`decimals` says how a number is written in a document or a file"
+                } else if f.id_key.is_some() {
+                    "`key` says where the id of an object is in a document"
                 } else {
                     continue;
                 };
@@ -2998,6 +3019,8 @@ impl<'m> Checker<'m> {
                 Kind::List(i) => i.unopt().clone(),
                 k => k.clone(),
             });
+            // `key "id"`, `format "text"`: check/formats.rs
+            self.check_document_field(e, f, fmt, k.as_ref(), item.as_ref());
             match fmt {
                 "multipart" => {
                     if let Some(p) = &f.at {
@@ -3079,6 +3102,8 @@ impl<'m> Checker<'m> {
                         format!("{here}: `{p}` is a way of writing an `Int` or a `Decimal`"),
                     );
                 }
+            } else if f.pattern.as_deref() == Some("text") {
+                // checked with the other options of documents
             } else if let Some(p) = &f.pattern {
                 match &item {
                     Some(Kind::Date | Kind::DateTime) => {
@@ -4352,6 +4377,17 @@ impl<'m> Checker<'m> {
                         }
                         T::Bool
                     }
+                    // two maps (or the pairs written for one): `+` the keys of both
+                    (T::Map(_), x) | (x, T::Map(_))
+                        if matches!(op, Add | Eq | Ne) && maps::map_like(x) =>
+                    {
+                        if matches!(l, T::Map(_)) {
+                            l.clone()
+                        } else {
+                            r.clone()
+                        }
+                    }
+                    (T::Json, T::Json) if matches!(op, Eq | Ne) => T::Bool,
                     (a, b) if matches!(op, Lt | Le | Gt | Ge) && orderable(a, b) => T::Bool,
                     (T::Ent(a), T::Ent(b)) if matches!(op, Eq | Ne) => {
                         if a != b && !self.compatible_entities(a, b) {
@@ -4874,6 +4910,10 @@ impl<'m> Checker<'m> {
         }
         // sha256, vat_valid, random_code, add_business_days…: check/stdlib.rs
         if let Some(t) = self.std_call(n, args, span) {
+            return t;
+        }
+        // `Int(x)`, `Decimal(x)`, `Text(x)`: check/maps.rs
+        if let Some(t) = self.conversion(n, args, span) {
             return t;
         }
         match n {
@@ -5717,6 +5757,10 @@ impl<'m> Checker<'m> {
         args: &[Arg],
         span: Span,
     ) -> T {
+        // a map's keys and values, a Json value's accessors: check/maps.rs
+        if let Some(t) = self.map_method(base, name, args, span) {
+            return t;
+        }
         // collection-like receivers
         let coll = match base {
             T::Coll { elem, set, facts } => Some(((**elem).clone(), *set, facts.clone())),
@@ -6516,6 +6560,8 @@ fn kind_of(t: &T) -> Option<&'static str> {
         T::Enum { .. } | T::Variant(_) => "choice",
         T::Coll { .. } => "collection",
         T::Tuple(_) => "tuple",
+        T::Map(_) => "map",
+        T::Json => "json",
         T::Role => "role",
         _ => return None,
     })

@@ -44,6 +44,9 @@ pub enum Ty {
     Optional(Box<Ty>),
     List(Box<Ty>),
     Set(Box<Ty>),
+    /// `{Text: T}`: values by their text keys (the key type is kept for the checker, which
+    /// takes `Text` only)
+    Map(Box<Ty>, Box<Ty>),
     Tuple(Vec<(String, Ty)>),
     Enum(Vec<Variant>),
     /// Anonymous union: rejected by the analysis, kept for error recovery.
@@ -55,6 +58,9 @@ pub enum Ty {
 pub struct Variant {
     pub name: String,
     pub fields: Vec<(String, Ty)>,
+    /// `Card(card: StripeCard) = "card"`: the text of the variant in a document (the value of
+    /// the discriminator of an enum `from json by "type"`); none: its name
+    pub value: Option<String>,
 }
 
 // ---- expressions --------------------------------------------------------------------------
@@ -689,6 +695,10 @@ pub struct Field {
     /// `decimals 2`: the decimals a `Decimal` is written with (in a fixed-width line, the
     /// last digits of the number, without a separator)
     pub decimals: Option<u32>,
+    /// `key "id"` in a record `from json`: the place holds either the id of an object or the
+    /// object itself, its id under this key (Stripe's expandable fields). A text field reads
+    /// the id from either; a record field reads the object, none when it is the id alone
+    pub id_key: Option<String>,
     /// A `File` field (`File<pdf, image>`, `[File]`): the files it takes and `max 10 MB`
     /// (also set by a `max` on a field of another type, which the checker refuses)
     pub file: Option<files::FileSpec>,
@@ -1001,6 +1011,10 @@ impl Entity {
 pub struct EnumDef {
     pub name: String,
     pub variants: Vec<Variant>,
+    /// `enum PaymentSource from json by "object":`: the format its values are read from, a
+    /// record each variant, told apart by the text at `by`
+    pub format: Option<String>,
+    pub by: Option<String>,
     pub span: Span,
 }
 

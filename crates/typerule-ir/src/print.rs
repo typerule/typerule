@@ -19,6 +19,7 @@ pub fn ty(t: &Ty) -> String {
         Ty::Optional(i) => format!("{}?", ty(i)),
         Ty::List(i) => format!("[{}]", ty(i)),
         Ty::Set(i) => format!("{{{}}}", ty(i)),
+        Ty::Map(k, v) => format!("{{{}: {}}}", ty(k), ty(v)),
         Ty::Tuple(fs) => format!(
             "({})",
             fs.iter()

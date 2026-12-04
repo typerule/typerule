@@ -13,6 +13,7 @@ pub fn ty_sig(m: &Model, t: &Ty) -> String {
         Ty::Optional(x) => ty_sig(m, x),
         Ty::List(x) => format!("[{}]", ty_sig(m, x)),
         Ty::Set(x) => format!("{{{}}}", ty_sig(m, x)),
+        Ty::Map(k, x) => format!("{{{}: {}}}", ty_sig(m, k), ty_sig(m, x)),
         Ty::Enum(vs) => {
             let mut names: Vec<&str> = vs.iter().map(|v| v.name.as_str()).collect();
             names.sort();

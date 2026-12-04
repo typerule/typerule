@@ -325,26 +325,35 @@ fn read_scalar(m: &Model, k: &Kind, s: &str, f: &Field, decimal: char) -> Result
             }
         }
         Kind::Enum(name) => variant(m, name, t),
-        Kind::Text | Kind::Record(_) | Kind::List(_) | Kind::Optional(_) => {
-            Err("one value was expected".into())
-        }
+        Kind::Text
+        | Kind::Record(_)
+        | Kind::List(_)
+        | Kind::Optional(_)
+        | Kind::Map(_)
+        | Kind::Json
+        | Kind::Union(_) => Err("one value was expected".into()),
     }
 }
 
-/// A variant of an enum by its name.
+/// A variant of an enum by its text: its `= "…"`, else its name.
 fn variant(m: &Model, name: &str, s: &str) -> Result<V, String> {
     let e = m.enum_def(name);
-    if !e.is_some_and(|e| e.variants.iter().any(|v| v.name == s)) {
+    let Some(v) = e.and_then(|e| typerule_ir::formats::variant_of(e, s)) else {
         let known: Vec<&str> = e
-            .map(|e| e.variants.iter().map(|v| v.name.as_str()).collect())
+            .map(|e| {
+                e.variants
+                    .iter()
+                    .map(|v| v.value.as_deref().unwrap_or(&v.name))
+                    .collect()
+            })
             .unwrap_or_default();
         return Err(format!(
             "`{s}` is not a value of {name} ({})",
             known.join(", ")
         ));
-    }
+    };
     Ok(V::Variant {
-        name: Rc::from(s),
+        name: Rc::from(v.name.as_str()),
         fields: Rc::new(Vec::new()),
     })
 }
@@ -363,7 +372,7 @@ fn example_datetime(p: &str) -> String {
 }
 
 /// Writes one value as text (not a list, an optional or a record).
-fn write_scalar(k: &Kind, v: &V, f: &Field, decimal: char) -> Result<String, String> {
+fn write_scalar(m: &Model, k: &Kind, v: &V, f: &Field, decimal: char) -> Result<String, String> {
     Ok(match (k, v) {
         (Kind::Decimal, V::Dec(d) | V::Pct(d)) => decimal_text(*d, f.decimals, decimal)?,
         (Kind::Decimal, V::Int(i)) => decimal_text(Decimal::from(*i), f.decimals, decimal)?,
@@ -381,6 +390,9 @@ fn write_scalar(k: &Kind, v: &V, f: &Field, decimal: char) -> Result<String, Str
             .format(f.pattern.as_deref().unwrap_or("%Y-%m-%dT%H:%M:%SZ"))
             .to_string(),
         (_, V::Text(t)) => t.to_string(),
+        (Kind::Enum(en), V::Variant { name, .. }) => {
+            typerule_ir::formats::variant_text(m, en, name).to_string()
+        }
         (_, V::Variant { name, .. }) => name.to_string(),
         (_, V::None) => return Err("missing".into()),
         (_, other) => other.to_string(),
@@ -694,6 +706,17 @@ fn read(m: &Model, k: &Kind, f: &Field, j: &J, at: &str, fmt: &str) -> Result<V,
     if j.is_null() {
         return Err(format!("{at}: missing"));
     }
+    // `key "id"`: the id alone, or the object with its id under the key
+    if let Some(key) = &f.id_key {
+        match k {
+            Kind::Text if j.is_object() => {
+                let id = j.get(key).unwrap_or(&J::Null);
+                return read(m, k, f, id, &format!("{at}.{key}"), fmt);
+            }
+            Kind::Record(_) | Kind::Union(_) if !j.is_object() => return Ok(V::None),
+            _ => {}
+        }
+    }
     let bad = |what: &str| Err(format!("{at}: {what} was expected, not {j}"));
     // `format "base64"`: a text in base64 holding the value, JSON (a record, a list) or text
     if f.pattern.as_deref() == Some("base64") {
@@ -772,6 +795,19 @@ fn read(m: &Model, k: &Kind, f: &Field, j: &J, at: &str, fmt: &str) -> Result<V,
             variant(m, name, s).map_err(|e| format!("{at}: {e}"))
         }
         Kind::Record(r) => read_record(m, r, j, at, fmt),
+        Kind::Map(inner) => match j {
+            J::Object(o) => Ok(V::Map(Rc::new(
+                o.iter()
+                    .map(|(key, x)| {
+                        read(m, inner, f, x, &format!("{at}.{key}"), fmt)
+                            .map(|v| (Rc::from(key.as_str()), v))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            ))),
+            _ => bad("an object"),
+        },
+        Kind::Json => Ok(V::Json(Rc::new(j.clone()))),
+        Kind::Union(name) => read_union(m, name, j, at, fmt),
         Kind::List(inner) => match j {
             J::Array(a) => Ok(V::List(Rc::new(
                 a.iter()
@@ -783,6 +819,56 @@ fn read(m: &Model, k: &Kind, f: &Field, j: &J, at: &str, fmt: &str) -> Result<V,
         },
         Kind::Optional(_) => unreachable!(),
     }
+}
+
+/// A value of an enum `from json by "type"`: the variant whose text is at `by`, its record
+/// read from the whole object.
+fn read_union(m: &Model, name: &str, j: &J, at: &str, fmt: &str) -> Result<V, String> {
+    let e = m
+        .enum_def(name)
+        .ok_or_else(|| format!("`{name}` is not an enum"))?;
+    if !j.is_object() {
+        return Err(format!("{at}: an object was expected, not {j}"));
+    }
+    let by = e.by.as_deref().unwrap_or("type");
+    let keys: Vec<String> = by.split('.').map(str::to_string).collect();
+    let tag = match json_walk(j, &keys) {
+        Some(J::String(t)) => t.clone(),
+        Some(J::Number(n)) => n.to_string(),
+        _ => {
+            return Err(format!(
+                "{at}.{by}: missing: it says which {name} the object is"
+            ))
+        }
+    };
+    let Some(v) = typerule_ir::formats::variant_of(e, &tag) else {
+        let known: Vec<&str> = e
+            .variants
+            .iter()
+            .filter_map(|v| v.value.as_deref())
+            .collect();
+        return Err(format!(
+            "{at}.{by}: `{tag}` is not one of {name} ({})",
+            known.join(", ")
+        ));
+    };
+    let mut fields = Vec::new();
+    if let Some((_, ty)) = v.fields.first() {
+        fields.push(match kind(m, ty, fmt)? {
+            Kind::Json => V::Json(Rc::new(j.clone())),
+            Kind::Record(r) => read_record(m, &r, j, at, fmt)?,
+            _ => {
+                return Err(format!(
+                    "`{}` holds a record `from {fmt}` or a Json",
+                    v.name
+                ))
+            }
+        });
+    }
+    Ok(V::Variant {
+        name: Rc::from(v.name.as_str()),
+        fields: Rc::new(fields),
+    })
 }
 
 /// An instant as text: RFC 3339 with its zone, or without one (UTC).
@@ -828,8 +914,45 @@ pub(crate) fn write_value(
         s(out, &base64::engine::general_purpose::STANDARD.encode(raw));
         return Ok(());
     }
+    // `format "text"`: a number written as a string (`"10.00"`)
+    let as_text = pattern.is_some_and(|p| p == "text");
     match v {
         V::None => out.push_str("null"),
+        V::Int(i) if as_text => match f.and_then(|f| f.decimals) {
+            Some(n) => s(out, &fixed_scale(Decimal::from(*i), n)?.to_string()),
+            None => s(out, &i.to_string()),
+        },
+        V::Dec(d) | V::Pct(d) if as_text => match f.and_then(|f| f.decimals) {
+            Some(n) => s(out, &fixed_scale(*d, n)?.to_string()),
+            // the decimals the value has: `10.00` read is written `"10.00"`
+            None => s(out, &d.to_string()),
+        },
+        V::Map(_) | V::List(_) | V::Set(_) if matches!(k, Some(Kind::Map(_))) => {
+            let inner = match k {
+                Some(Kind::Map(i)) => Some(i.unopt().clone()),
+                _ => None,
+            };
+            let pairs = crate::value::map_pairs(v)
+                .ok_or_else(|| format!("{v} is not a map of text keys"))?;
+            out.push('{');
+            for (i, (key, x)) in pairs.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                s(out, key);
+                out.push(':');
+                write_value(m, inner.as_ref(), f, x, out)?;
+            }
+            out.push('}');
+        }
+        V::Map(_) => return Err(format!("{v} is a map: write it in a field `{{Text: …}}`")),
+        V::Json(j) => out.push_str(&j.to_string()),
+        V::Variant { .. } if matches!(k, Some(Kind::Union(_))) => {
+            let Some(Kind::Union(name)) = k else {
+                unreachable!()
+            };
+            write_union(m, name, v, out)?;
+        }
         V::Bool(b) => match pattern {
             // `format "S/N"`: the text of true and of false
             Some(p) => {
@@ -860,7 +983,10 @@ pub(crate) fn write_value(
             &t.format(pattern.map_or("%Y-%m-%dT%H:%M:%SZ", |p| p.as_str()))
                 .to_string(),
         ),
-        V::Variant { name, .. } => s(out, name),
+        V::Variant { name, .. } => match k {
+            Some(Kind::Enum(en)) => s(out, typerule_ir::formats::variant_text(m, en, name)),
+            _ => s(out, name),
+        },
         V::List(items) | V::Set(items) => {
             let inner = match k {
                 Some(Kind::List(i)) => Some(i.as_ref().clone()),
@@ -876,12 +1002,50 @@ pub(crate) fn write_value(
             out.push(']');
         }
         V::Rec { ent, fields } => {
-            let e = record(m, ent)?;
-            // nested objects for the `at` paths, in the order of the fields
             let mut tree = Tree::default();
+            record_tree(m, ent, fields, &[], &mut tree)?;
+            tree.write(out);
+        }
+        other => return Err(format!("{other} cannot be written to JSON")),
+    }
+    Ok(())
+}
+
+/// The places where a record holds an object expanded (`key "id"`): there the object is
+/// written, not the id beside it.
+pub(crate) fn expanded(m: &Model, e: &Entity, fields: &[(String, V)]) -> Vec<Vec<String>> {
+    typerule_ir::formats::fields(m, e)
+        .into_iter()
+        .filter(|f| f.id_key.is_some() && !matches!(field_value(fields, f), V::None | V::Text(_)))
+        .map(place)
+        .collect()
+}
+
+/// A field of a record that is the id beside an object expanded at its place.
+pub(crate) fn hidden(f: &Field, v: &V, expanded: &[Vec<String>]) -> bool {
+    f.id_key.is_some() && matches!(v, V::Text(_)) && expanded.contains(&place(f))
+}
+
+/// The fields of a record into the tree of an object, but those at `skip` (the discriminator
+/// of a union, written first).
+fn record_tree(
+    m: &Model,
+    ent: &str,
+    fields: &[(String, V)],
+    skip: &[String],
+    tree: &mut Tree,
+) -> Result<(), String> {
+    let e = record(m, ent)?;
+    let objects = expanded(m, e, fields);
+    {
+        {
+            // nested objects for the `at` paths, in the order of the fields
             for f in typerule_ir::formats::fields(m, e) {
                 let Some(ty) = &f.ty else { continue };
                 let value = field_value(fields, f);
+                if hidden(f, &value, &objects) || place(f) == skip {
+                    continue;
+                }
                 let k = kind(m, ty, "json")?;
                 // an optional without a value is left out
                 if matches!(value, V::None) && matches!(k, Kind::Optional(_)) {
@@ -896,9 +1060,44 @@ pub(crate) fn write_value(
                     .map_err(|e| format!("{ent}.{}: {e}", f.name))?;
                 tree.put(&place(f), text);
             }
+        }
+    }
+    Ok(())
+}
+
+/// A value of an enum `from json by "type"`: its record's object with the variant's text at
+/// `by`; the variant of a `Json` as it was read.
+fn write_union(m: &Model, name: &str, v: &V, out: &mut String) -> Result<(), String> {
+    let V::Variant { name: vn, fields } = v else {
+        return Err(format!("{v} is not a value of {name}"));
+    };
+    let e = m
+        .enum_def(name)
+        .ok_or_else(|| format!("`{name}` is not an enum"))?;
+    let variant = e.variants.iter().find(|x| *x.name == **vn);
+    let by: Vec<String> =
+        e.by.as_deref()
+            .unwrap_or("type")
+            .split('.')
+            .map(str::to_string)
+            .collect();
+    match (variant.and_then(|x| x.value.as_deref()), fields.first()) {
+        (_, Some(V::Json(j))) => out.push_str(&j.to_string()),
+        // the variant of the others: its record as it was read, its discriminator among its fields
+        (None, Some(V::Rec { ent, fields })) => {
+            let mut tree = Tree::default();
+            record_tree(m, ent, fields, &[], &mut tree)?;
             tree.write(out);
         }
-        other => return Err(format!("{other} cannot be written to JSON")),
+        (Some(tag), inner) => {
+            let mut tree = Tree::default();
+            tree.put(&by, serde_json::to_string(tag).unwrap_or_default());
+            if let Some(V::Rec { ent, fields }) = inner {
+                record_tree(m, ent, fields, &by, &mut tree)?;
+            }
+            tree.write(out);
+        }
+        (None, _) => return Err(format!("`{vn}` of {name} has no text to be written with")),
     }
     Ok(())
 }

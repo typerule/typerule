@@ -234,7 +234,7 @@ pub(super) fn render_rows(m: &Model, rec: &str, rows: &[V]) -> Result<String, St
                 (V::None, Kind::Optional(_)) => String::new(),
                 _ => {
                     let k = k.unopt();
-                    let mut t = write_scalar(k, &v, f, opts.decimal).map_err(here)?;
+                    let mut t = write_scalar(m, k, &v, f, opts.decimal).map_err(here)?;
                     if matches!(k, Kind::Text | Kind::Enum(_)) && t.starts_with(FORMULA) {
                         t.insert(0, '\'');
                     }

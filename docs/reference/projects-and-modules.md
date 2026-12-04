@@ -214,6 +214,10 @@ modules import each other so, whatever alias the project gives it.
 from .lines import SalesLine
 ```
 
+A connector is imported by its alias, `from connectors.stripe import StripeCharge`: the names its
+modules declare, those it lists in `exports` ([Connectors](/reference/connectors#writing-a-connector)),
+whichever module of them declares each.
+
 | Situation | Message |
 |---|---|
 | A name used without importing it | `` unknown type `Customer`: it is declared in `sales`, add `from sales import Customer` `` |
@@ -223,6 +227,7 @@ from .lines import SalesLine
 | A module imports itself | ``a module cannot import itself`` |
 | A relative import above the root | ``` `..up` goes above the project: `app` is in its root folder ``` |
 | A connector importing the project | `` a connector depends on the standard library only: `connectors.stripe.events` cannot import `orders` (its own modules it imports relatively: `from .records import …`) `` |
+| A name a connector does not export | `` `StripeHelper` is not declared in the modules the connector `stripe` exports (generated.objects, events) `` |
 | Two imports of the same name | warning: `` `Partner` is imported more than once `` |
 | Cycles between modules | ``import cycle: billing → sales → billing (use `extend` in the higher module instead)`` |
 

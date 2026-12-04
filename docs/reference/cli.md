@@ -710,7 +710,20 @@ login` or `TYPERULE_TOKEN`. A repository is cloned with `git` into `~/.cache/typ
 
 `generate` runs in the connector's folder and prints, for each file it wrote, its records, enums,
 functions and lines, and how many properties it left out (each is a comment in its record that
-says why). The same spec and options give the same bytes.
+says why). The same spec and options give the same bytes. Inside a connector, it lists the
+modules it wrote in the `exports` of its connector.toml.
+
+The connections of a project on TypeRule Cloud, the accounts its environments use
+([In the cloud](/reference/connectors#in-the-cloud-connections-beta)), are
+`typerule cloud connections` (`--project p`, else the project the folder is linked to):
+
+| Command | What it does |
+|---|---|
+| `cloud connections list` | the connections, their settings (which are set) and their bindings |
+| `cloud connections add <connector> --label L [--version 1] [--setting k=v …]` | a new connection of a connector of the registry |
+| `cloud connections bind <label> --as <name> --environment <label>` · `unbind <label> --environment <label> [--as name]` | it fills `[connections.<name>]` of an environment (`production`, or a preview's label), or no longer |
+| `cloud connections copy <name…> --environment <label>` | production's bindings of those names, the same connections, bound in a preview, a fork or a draft (one bound there under a name is replaced) |
+| `cloud connections remove <label>` | the connection, and its bindings everywhere |
 
 ## On-premise agents: `typerule agent`
 

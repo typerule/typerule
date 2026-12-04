@@ -63,7 +63,7 @@ pub fn parts(m: &Model, v: &V) -> Result<Vec<(String, String, bool)>, String> {
                 }
                 out.push((name.clone(), text, true));
             } else {
-                let text = write_scalar(&k, &item, f, '.')
+                let text = write_scalar(m, &k, &item, f, '.')
                     .map_err(|e| format!("{ent}.{}: {e}", f.name))?;
                 out.push((name.clone(), text, false));
             }

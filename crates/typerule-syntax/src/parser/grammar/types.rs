@@ -1,4 +1,4 @@
-//! Types: paths with generic arguments, optionals, lists, sets, unions, tuples, variants.
+//! Types: paths with generic arguments, optionals, lists, sets, maps, unions, tuples, variants.
 
 use super::super::Parser;
 use super::name;
@@ -58,8 +58,15 @@ fn primary_type(p: &mut Parser) -> super::super::CompletedMarker {
         L_BRACE => {
             p.bump();
             type_(p);
+            // `{Text: T}`: a map from text to values, as pairs are written
+            let kind = if p.eat(COLON) {
+                type_(p);
+                TYPE_MAP
+            } else {
+                TYPE_SET
+            };
             p.expect(R_BRACE);
-            m.complete(p, TYPE_SET)
+            m.complete(p, kind)
         }
         L_PAREN if p.nth(1) == IDENT && p.nth(2) == COLON => {
             p.bump();

@@ -16,6 +16,8 @@ pub struct Field {
     pub name: String,
     pub ty: String,
     pub at: Option<String>,
+    /// the options after `at`, written: ` key "id"`, ` format "text"`
+    pub extra: String,
     /// comment lines above it (the values of an open enum, the other forms of a union)
     pub notes: Vec<String>,
 }
@@ -48,6 +50,16 @@ pub struct Enum {
     pub variants: Vec<String>,
 }
 
+/// One of several records, told apart by the text at `by` (`enum X from json by "type":`).
+pub struct Union {
+    pub name: String,
+    pub doc: Vec<String>,
+    pub by: String,
+    /// (variant, the record it holds, its text): the variant without a text holds the others,
+    /// as a `Json` or as the record of what they have in common
+    pub variants: Vec<(String, String, Option<String>)>,
+}
+
 /// A function returning a text (a GraphQL operation).
 pub struct Func {
     pub name: String,
@@ -59,6 +71,7 @@ pub enum Item {
     Comment(Vec<String>),
     Record(Record),
     Enum(Enum),
+    Union(Union),
     Func(Func),
 }
 
@@ -67,6 +80,7 @@ impl Item {
         match self {
             Item::Record(r) => Some(&r.name),
             Item::Enum(e) => Some(&e.name),
+            Item::Union(u) => Some(&u.name),
             Item::Func(f) => Some(&f.name),
             Item::Comment(_) => None,
         }
@@ -235,40 +249,6 @@ pub fn type_names(ty: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Removes the records left without a field (every property skipped, an object without
-/// properties) and the fields that name them, until none is left: a record needs a field.
-pub fn prune(files: &mut [File]) {
-    loop {
-        let empty: BTreeSet<String> = files
-            .iter()
-            .flat_map(|f| &f.items)
-            .filter_map(|i| match i {
-                Item::Record(r) if r.fields().next().is_none() => Some(r.name.clone()),
-                _ => None,
-            })
-            .collect();
-        if empty.is_empty() {
-            return;
-        }
-        for f in files.iter_mut() {
-            f.items
-                .retain(|i| !matches!(i, Item::Record(r) if empty.contains(&r.name)));
-            for i in &mut f.items {
-                let Item::Record(r) = i else { continue };
-                for m in &mut r.members {
-                    let Member::Field(fd) = m else { continue };
-                    if type_names(&fd.ty).iter().any(|n| empty.contains(*n)) {
-                        *m = Member::Skipped(
-                            fd.at.clone().unwrap_or(fd.name.clone()),
-                            "an object none of whose properties a record holds".into(),
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// How many records, enums and functions each file has.
 pub fn counts(f: &File) -> (usize, usize, usize, usize) {
     let mut r = (0, 0, 0, 0);
@@ -282,7 +262,7 @@ pub fn counts(f: &File) -> (usize, usize, usize, usize) {
                     .filter(|m| matches!(m, Member::Skipped(..)))
                     .count();
             }
-            Item::Enum(_) => r.1 += 1,
+            Item::Enum(_) | Item::Union(_) => r.1 += 1,
             Item::Func(_) => r.2 += 1,
             Item::Comment(_) => {}
         }

@@ -272,6 +272,7 @@ fn entity(p: &mut Parser) {
     } else if p.eat(EXTEND_KW) {
         path(p);
     } else {
+        let record = p.at(RECORD_KW);
         if !(p.eat(ENTITY_KW) || p.eat(RECORD_KW) || p.eat(TRAIT_KW)) {
             p.error("expected `entity`, `record` or `trait`");
         }
@@ -305,6 +306,12 @@ fn entity(p: &mut Parser) {
             }
             c.complete(p, FORMAT_CLAUSE);
         }
+        // `record StripeDeletedMarker from json`: a record without fields has no block
+        if record && ((p.at(NEWLINE) && p.nth(1) != INDENT) || p.at_eof()) {
+            end_line(p);
+            m.complete(p, ENTITY);
+            return;
+        }
     }
     p.expect(COLON);
     member_block(p, MemberCtx::Entity);
@@ -315,6 +322,17 @@ fn enum_(p: &mut Parser) {
     let m = p.start();
     p.bump();
     name(p);
+    // `enum PaymentSource from json by …:`: one of several records, told apart by a text
+    if p.at(FROM_KW) {
+        let c = p.start();
+        p.bump();
+        name(p);
+        if p.at_ctx("by") {
+            p.bump_ctx();
+            p.expect(STRING);
+        }
+        c.complete(p, FORMAT_CLAUSE);
+    }
     p.expect(COLON);
     let block = p.eat(NEWLINE) && p.eat(INDENT);
     loop {
@@ -354,6 +372,11 @@ pub(crate) fn variant(p: &mut Parser) {
     name(p);
     if p.at(L_PAREN) {
         types::field_list(p);
+    }
+    // `PastDue = …`, a string: its text in a document
+    if p.at(EQ) && p.nth(1) == STRING {
+        p.bump();
+        p.bump();
     }
     m.complete(p, VARIANT);
 }
@@ -1560,6 +1583,10 @@ fn modifiers(p: &mut Parser) -> bool {
         } else if (p.at_ctx("at") || p.at_ctx("format")) && p.nth(1) == STRING {
             // where a field of a record `from` a format is (`at "shipping.zip"`, `at "1..10"`)
             // and how its value is written there (`format "%d/%m/%Y"`)
+            p.bump_ctx();
+            p.bump();
+        } else if p.at_ctx("key") && p.nth(1) == STRING {
+            // `key …`, a string: the place holds an id, or the object with that id under this key
             p.bump_ctx();
             p.bump();
         } else if p.at_ctx("decimals") && p.nth(1) == NUMBER {

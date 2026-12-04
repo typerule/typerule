@@ -28,6 +28,8 @@ can be converted exactly.
 | `T?` | a `T` or `none` | Optional. |
 | `[T]` | `[1, 2, 3]` | A list (ordered, duplicates allowed). |
 | `{T}` | `{Receivable, Payable}` | A set. |
+| `{Text: T}` | `{"reference": "A-1"}` | A map: values by their text keys, each key once. In records (the `metadata` of a provider's object), not in fields of entities. See [Maps](#maps). |
+| `Json` | `{"a": [1, 2]}` | A value of a document of any shape, kept as it was read. In records `from json`, not in fields of entities. See [Maps](#maps). |
 | `(name: T, …)` | `(due: d, amount: a)` | A named tuple. |
 | `enum(A, B)` / an `enum` name | `Draft` | A closed set of values; see [Entities](/reference/entities#enum). |
 | an entity, record or trait name | a record | A reference to a record (or, for a `record`, the value itself). |
@@ -35,6 +37,8 @@ can be converted exactly.
 
 There are no anonymous unions. `x: Int | Text` is refused:
 ``anonymous unions are not allowed: use `enum(A, B)` for a set of values, or a trait for references to different entities``.
+One of several records is an enum whose variants hold them: in a document, an enum
+`from json by "type"` ([Formats](/reference/connections#json)).
 
 ## Files
 
@@ -448,9 +452,72 @@ entity SupplierPrice:
     price: Price<currency, ingredient.uom>
 ```
 
+`Int(x)`, `Decimal(x)` and `Text(x)` convert a number or a text:
+
+| Expression | Result |
+|---|---|
+| `Int(3.0)`, `Int("42")` | `3`, `42`: exactly; a number with a fraction fails, `` Int(2.5): 2.5 has decimals: round it first, `Int(x.round(0))` ``, as does a text that is no whole number |
+| `Decimal(3)`, `Decimal("10.50")`, `Decimal(22%)` | `3`, `10.50`, `0.22` |
+| `Text(x)` | the text an f-string shows of any value: `Text(2.5)` is `"2.5"`, `Text(10.00 EUR)` is `"10.00 EUR"` |
+
+`none` gives `none` (the result is optional when the value is). An amount or a quantity is
+converted through its number: `Int(qty.raw)`; `Int(qty)` is refused, as is `Money(x)` and
+`Code(x)`, types rather than functions.
+
 `.raw` drops the unit: `3.25 EUR.raw` is `3.25`. Use it to combine values of different
 currencies or units on purpose, for example as weights:
 `moves.allocate(amount, by=m => m.qty_base.raw)`.
+
+## Maps
+
+`{Text: T}` holds values by their text keys: the keys another system chooses (Stripe's
+`metadata`, Shopify's attributes). It is written as pairs, `{"reference": o.number}`; where a
+map is declared (a field, a `let x: {Text: T}`, a parameter, a return value), the pairs are a
+map.
+
+```typerule
+record Charge from json:
+    id: Text
+    metadata: {Text: Text}
+
+fn reference(c: Charge) -> Text:
+    return c.metadata["reference"] ?? ""
+
+test "a map":
+    let c = Charge(id="ch_1", metadata={"reference": "A-1"})
+    expect c.metadata["reference"] == "A-1"
+    expect c.metadata["missing"] == none
+    expect "reference" in c.metadata
+    expect c.metadata.keys() == ["reference"]
+    expect (c.metadata + {"note": "x"}).count() == 2
+    let seen = ""
+    for key, value in c.metadata:
+        seen = f"{key}={value}"
+    expect seen == "reference=A-1"
+```
+
+| Expression | Result |
+|---|---|
+| `m["key"]` | the value, `T?`: `none` when the map has no such key |
+| `"key" in m`, `m.contains("key")` | whether it has the key |
+| `m.keys()` · `m.values()` · `m.count()` | its keys (`[Text]`), its values (`[T]`), how many |
+| `m + n` | the keys of both; the value of `n` where both have a key |
+| `for key, value in m:` | each pair, in the order the keys came |
+| `m == n` | the same keys with the same values, in any order |
+
+`Json` is a value of any shape read from a document (a GraphQL `JSON`, an object whose keys
+and values the provider chooses), kept as it came and written back the same:
+
+| Method | Result |
+|---|---|
+| `j.text("a.b")` · `j.decimal("…")` · `j.int("…")` · `j.bool("…")` | the value at a path of keys (an index of a list is a key: `items.0.id`), or `none` when it is not there; a value of another kind fails (`` `a.b` is [1,2], not text ``). A number is read from a string too, as in a record |
+| `j.list("…")` · `j.get("…")` | the list there (`[Json]`), the value there (`Json`) |
+| `j.text()` … `j.get()` | without a path: the value itself |
+| `j.json()` | its text |
+
+Maps and `Json` are values of records: a field of an entity holds them neither (keep the
+values the app uses in fields of their own): `` `Store.metadata`: a map is a value of a record
+(a document read or written), not of an entity ``.
 
 ## Sums over records
 

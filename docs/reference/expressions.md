@@ -68,7 +68,7 @@ and the functions of `where`, `any`, `all`, `none` and `count` refuse anything e
 or a text is never true by itself (`` `and` takes a condition, true or false, not Int ``), and
 a condition that may be none is refused too, since `not none` would be true by accident:
 compare it, `flag == true`, or give it a default, `flag ?? false`.
-| `x in coll`, `x not in coll` | membership in a list or a set; `date in range` for a `DateRange` |
+| `x in coll`, `x not in coll` | membership in a list or a set; `date in range` for a `DateRange`; `"key" in m`, a key of a [map](/reference/types#maps) |
 | `x is Variant`, `x is not Variant` | the value of an enum |
 | `x is Entity`, `x is Trait` | the entity of a reference (also through traits) |
 | `x is none`, `x is not none` | the value is missing (the same as `x == none`) |
@@ -173,8 +173,8 @@ expect add(2, 3) == 5
 | Set | `{Receivable, Payable}` |
 | Tuple | `(1, "a")` |
 | Named tuple | `(due: date, amount: total)`; fields read with `.due` |
-| Pairs | `{"Dropbox-API-Arg": json(args), "X-Trace": id}`: the list of `(name, value)` pairs, `[("Dropbox-API-Arg", …), (…)]`, its names written as text (the headers of a request: [connections](/reference/connections#the-request-outbound--as-e)) |
-| Index | `items[0]` (from 0); an index past the end, or negative, is an error: `index 3 out of range: the collection has 3 elements` |
+| Pairs | `{"Dropbox-API-Arg": json(args), "X-Trace": id}`: the list of `(name, value)` pairs, `[("Dropbox-API-Arg", …), (…)]`, its names written as text (the headers of a request: [connections](/reference/connections#the-request-outbound--as-e)); where a map is declared, a [map](/reference/types#maps) |
+| Index | `items[0]` (from 0); an index past the end, or negative, is an error: `index 3 out of range: the collection has 3 elements`. Of a [map](/reference/types#maps), `metadata["reference"]`: the value, or `none` |
 | Positional and named arguments | `exchange_rate(USD, EUR, on=today())`; the number, names and types of the arguments are checked: `` `half` takes 1 argument, not 2 ``, `` `tax` has no argument `amont` ``, `` cannot store Text in the argument `x` of `half` of type Int `` |
 | Record construction | `Customer(name="Anna")`: see [Entities](/reference/entities#creating-records) |
 
@@ -429,6 +429,7 @@ tree = {self} + self.closure(l => l.children)
 | `convert(x, to=C)` · `convert(x, to=C, on=d)` · `convert(x, to=C, rate=r)` | `x` (`Money` or `Price`) in currency `C`, `Exact` | without `on=` or `rate=`, at the latest rate recorded |
 | `exchange_rate(src, dst, on)` | `Decimal` | from the standard library ([Types](/reference/types#conversions)) |
 | `next_number(company, code, on=today())` | the next number of a sequence, as `Code` | see below |
+| `Int(x)` · `Decimal(x)` · `Text(x)` | `x` as a whole number, a decimal, a text | a number or a text; exactly: `Int(2.5)` fails, `Int(x.round(0))` rounds first ([Types](/reference/types#conversions)) |
 | `Qty(value, unit)` | a quantity | when the unit is known only at run time: `Qty(1, product.uom)` |
 | `Price(amount, per=unit)` | a price | |
 | `DateRange(from, to)` | a range of dates, both included | |

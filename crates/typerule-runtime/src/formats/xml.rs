@@ -504,7 +504,8 @@ fn write_record(m: &Model, v: &V, into: &mut W, at: &str) -> Result<(), String> 
                     }
                     Step::Attribute(q) => {
                         let (u, _) = resolve(q, &ns, false)?;
-                        let t = write_scalar(k, v, f, '.').map_err(|e| format!("{here}: {e}"))?;
+                        let t =
+                            write_scalar(m, k, v, f, '.').map_err(|e| format!("{here}: {e}"))?;
                         check_chars(&t).map_err(|e| format!("{here}: {e}"))?;
                         cur.attrs.retain(|(n, _, _)| n != q);
                         cur.attrs.push((q.clone(), u, t));
@@ -512,8 +513,8 @@ fn write_record(m: &Model, v: &V, into: &mut W, at: &str) -> Result<(), String> 
                     Step::Text => match k {
                         Kind::Record(_) => write_record(m, v, cur, here)?,
                         k => {
-                            let t =
-                                write_scalar(k, v, f, '.').map_err(|e| format!("{here}: {e}"))?;
+                            let t = write_scalar(m, k, v, f, '.')
+                                .map_err(|e| format!("{here}: {e}"))?;
                             check_chars(&t).map_err(|e| format!("{here}: {e}"))?;
                             cur.text = t;
                         }

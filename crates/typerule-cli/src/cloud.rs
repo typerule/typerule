@@ -30,8 +30,9 @@ const USAGE: &str = "usage: typerule cloud <command>
                          (production, or --environment <label>; `set` without a value reads it hidden)
   connections list | add <connector> --label L [--version 1] [--setting k=v …]
               | bind <label> --as <name> --environment <label> | unbind <label> --environment <label>
-              | remove <label>       the project's connections (beta): accounts of other systems
-                         whose settings an environment's app gets as variables (`--project p`)
+              | copy <name…> --environment <label> | remove <label>
+                         the project's connections (beta): accounts of other systems whose
+                         settings an environment's app gets as variables (`--project p`)
 
 Environment: TYPERULE_CLOUD_API (default https://api.typerule.com), TYPERULE_TOKEN (CI)";
 
@@ -446,7 +447,7 @@ fn refused(r: Refused) -> Failure {
     })
 }
 
-/// `connections list | add | bind | unbind | remove`: the project's connections (beta).
+/// `connections list | add | bind | unbind | copy | remove`: the project's connections (beta).
 fn connections(args: &[String]) -> Result<()> {
     const WITH_VALUE: [&str; 6] = [
         "--project",
@@ -456,7 +457,7 @@ fn connections(args: &[String]) -> Result<()> {
         "--as",
         "--environment",
     ];
-    let usage = "usage: typerule cloud connections list | add <connector> --label L [--version 1] [--setting k=v …] | bind <label> --as <name> --environment <label> | unbind <label> --environment <label> [--as name] | remove <label>   [--project p]";
+    let usage = "usage: typerule cloud connections list | add <connector> --label L [--version 1] [--setting k=v …] | bind <label> --as <name> --environment <label> | unbind <label> --environment <label> [--as name] | copy <name…> --environment <label> | remove <label>   [--project p]";
     let t = token()?;
     let project = linked_project(args)?;
     let base = format!("/v1/projects/{project}/connections");
@@ -662,6 +663,43 @@ fn connections(args: &[String]) -> Result<()> {
                 c["label"].as_str().unwrap_or(label),
                 v["environment"].as_str().unwrap_or("")
             );
+            Ok(())
+        }
+        // production's bindings of those names, the same connections in a preview
+        Some("copy") => {
+            let names: Vec<&str> = words.clone();
+            if names.is_empty() {
+                return Err("copy <name…>: the names production binds (`payments`), to bind the same connections in the environment".into());
+            }
+            let env = environment(true)?;
+            if env.is_null() {
+                return Err("production's bindings are its own: --environment <label> is a preview, a fork or a draft".into());
+            }
+            let v = call(
+                "POST",
+                &format!("{base}/copy"),
+                Some(&t),
+                Some(&json!({ "environment": env, "names": names })),
+            )?
+            .map_err(refused)?;
+            let list = |k: &str| -> Vec<String> {
+                v[k].as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default() // fallback: none
+            };
+            eprintln!(
+                "{} of production in {}: the app restarts with them.",
+                list("copied").join(", "),
+                v["environment"].as_str().unwrap_or("")
+            );
+            let replaced = list("replaced");
+            if !replaced.is_empty() {
+                eprintln!("{} bound there before: replaced.", replaced.join(", "));
+            }
             Ok(())
         }
         Some("remove") => {

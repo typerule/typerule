@@ -959,8 +959,9 @@ fn test(alias: &str) -> Result<()> {
             sc::FIX
         ));
     }
-    let (t, ..) = harness(&dir)?;
+    let (t, p, alias) = harness(&dir)?;
     let project = typerule_sema::Project::load(&t.0).map_err(|e| e.to_string())?;
+    exports_exist(&project, &p, &alias)?;
     if run_tests(&project)? {
         Ok(())
     } else {
@@ -1005,6 +1006,7 @@ fn ty_text(t: &typerule_ir::Ty) -> String {
         Ty::Optional(t) => format!("{}?", ty_text(t)),
         Ty::List(t) => format!("[{}]", ty_text(t)),
         Ty::Set(t) => format!("{{{}}}", ty_text(t)),
+        Ty::Map(k, t) => format!("{{{}: {}}}", ty_text(k), ty_text(t)),
         Ty::Tuple(fs) => format!(
             "({})",
             fs.iter()
@@ -1247,10 +1249,25 @@ fn version_follows(old: &str, new: &str, breaking: bool, added: bool) -> Result<
 }
 
 /// `typerule connectors check <folder> [--against <folder>]`.
+/// The modules `exports` names are the connector's.
+fn exports_exist(project: &typerule_sema::Project, p: &Package, alias: &str) -> Result<()> {
+    for e in &p.exports {
+        let module = format!("{}.{alias}.{e}", sc::DIR);
+        if !project.user_files().any(|f| f.module == module) {
+            return Err(format!(
+                "connector.toml exports `{e}`, which is not one of its modules ({}.tr)",
+                e.replace('.', "/")
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn check(dir: &Path, against: Option<String>) -> Result<()> {
     let dir = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let (t, p, alias) = harness(&dir)?;
     let project = typerule_sema::Project::load(&t.0).map_err(|e| e.to_string())?;
+    exports_exist(&project, &p, &alias)?;
     let new = api(&project, &alias)?;
     println!(
         "{} {}: {} records, {} events, {} enums, {} functions",

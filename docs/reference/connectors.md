@@ -30,13 +30,17 @@ it, whatever the source. A requirement of versions is semver's (`"1.0"` is `>= 1
 `"=1.0.2"` that one only, `">=1.2, <1.5"`).
 
 ```typerule
-from connectors.stripe.events import StripePaymentSucceeded
+from connectors.stripe import StripePaymentSucceeded
 
 inbound PaymentIn via payments path "/succeeded" as m: StripePaymentSucceeded:
     key m.id
     let o = Order.where(x => x.payment_ref == m.intent.id).first() ?? fail "unknown payment"
     o.paid()
 ```
+
+A project imports from the connector itself what the connector exports (`exports` in its
+connector.toml: [Writing a connector](#writing-a-connector)), or from one of its modules
+(`from connectors.stripe.events import StripePaymentSucceeded`).
 
 A name is declared once in a project, the connectors' included: a connector names what it
 declares after itself (`StripePaymentIntent`, `ShopifyOrder`, `stripe_amount`), so that it
@@ -50,6 +54,8 @@ never meets the project's own `Order` or `Customer`.
 | `` typerule.toml, [connections.payments]: `url` is neither a setting of the connector `stripe` (api_key, webhook_secret) nor one of rate, concurrency, pause_after, timeout, location, inbound_max_kb: the other keys of the connection are the connector's `` | |
 | `` typerule.toml, [vars] PAYMENTS__API_KEY: it is a setting of the connection payments, declared by its connector `stripe` `` | the connector declares its variables |
 | `` a connector depends on the standard library only: `connectors.stripe.events` cannot import `orders` `` | |
+| `` `StripeHelper` is not declared in the modules the connector `stripe` exports (generated.objects, events) `` | `from connectors.stripe import …` names what its `exports` declare; another module by its name |
+| `` connectors/stripe/connector.toml exports `events`, which is not one of its modules (`connectors/stripe/events.tr`) `` | |
 
 ### Vendored, locked
 
@@ -161,6 +167,7 @@ title = "Shopify"
 description = "Orders, products and customers of a Shopify store, and its webhooks."
 api = "2026-10"                # the version of the provider's API it speaks
 docs = "https://shopify.dev/docs/api/admin-rest"
+exports = ["generated.operations", "orders", "products"]   # imported from the connector itself
 
 [connection]                   # what [connections.<name>] becomes: the keys of a connection
 kind = "http"
@@ -189,6 +196,11 @@ type = "Text"
 type = "Text"
 secret = true
 
+[settings.signing_key]
+title = "Signing key"
+secret = true
+multiline = true               # a PEM: several lines, a text area in the console
+
 [oauth2]
 provider = "shopify"           # the cloud signs in with TypeRule's own app of this provider
 ```
@@ -206,7 +218,13 @@ what it sends is a key of `[connection]` like the others ([`kind = "http"`](/ref
 their values, text (its `{<setting>}` replaced), a list of text, or `{ setting = "<name>" }`: a
 header with a secret (`headers = { "Api-Key" = { setting = "api_key" } }`); `oauth2_values` is
 a list. A setting has `type` (`Text` when not said), `title`, `description`, `secret`,
-`default` and `test` (its value in tests).
+`default`, `test` (its value in tests) and `multiline` (`true`: its value has several lines, a
+PEM or a key file; the cloud's console asks it in a text area. Without it, a setting a PEM key
+of `[connection]` uses, as `client_certificate`, is one).
+`exports` names the modules a project imports from the connector itself, as it would after
+`connectors.<alias>.`: `from connectors.shopify import ShopifyOrder` finds `ShopifyOrder` in
+whichever of them declares it (a name is declared once). The others are imported by their
+module, `from connectors.shopify.helpers import …`.
 How the provider's webhooks prove who sent them is in `[connection]` too: `inbound_signature`
 (its preset, `"shopify"`, `"stripe"`, `"slack"`…) and the `inbound_…` keys that complete it
 ([Who sent it](/reference/connections#who-sent-it-inbound_signature)); its secret,
@@ -236,7 +254,7 @@ bodies and the answers of the operations and the schemas they use, nothing else:
 
 | File | What it holds |
 |---|---|
-| `objects.tr` | a record `from json` for each schema used, and for the objects written inside it; the `from form` copy of one a form sends (`StripeAddressForm`) |
+| `objects.tr` | a record `from json` for each schema used, and for the objects written inside it; the `from form` copy of one a form sends (`StripeAddressForm`); the enums of objects told apart by a property |
 | `operations.tr` | each operation as a comment (method, path, its path and query parameters, the record of its body, its reply and its error) above the record of its body, `from` the body's encoding (`from json`, `from form` with the nested keys `a[b][0][c]` Stripe reads, `from multipart`), and the records of a reply written inline. The outbound is written by hand: `post(path, body)` with `reply T` |
 | `webhooks.tr` | the payload of each webhook (3.1's `webhooks`) and callback, a record named after it (`order.paid` is `StripeOrderPaid`) |
 
@@ -244,33 +262,41 @@ bodies and the answers of the operations and the schemas they use, nothing else:
 |---|---|
 | `integer` · `number` · `boolean` · `string` | `Int` (a unix time too) · `Decimal` · `Bool` · `Text` |
 | `string` of `format` `date-time` · `date` · `binary` or `byte` | `DateTime` · `Date` · `File` (refused in a form, where it is a comment) |
+| `string` of `format` `decimal` (`number`, `double`, `money`); Mollie's amounts, a string `value` beside a `currency` | `Decimal format "text"`: read from the string, written as one (in a form, a `Decimal`) |
 | `array` · an object with properties | `[T]` · a record |
+| an object of `properties: {}` (Stripe's marks, `payment_method_affirm`) | a record without fields: `record StripePaymentMethodAffirm from json` |
+| `additionalProperties` of a schema (`metadata`) | `{Text: T}`: a map; in a form, the keys in brackets |
+| a value of any type, an object without properties nor `additionalProperties` (or `true`), several types an object among them | `Json`, as it comes (in a form or a multipart form, a comment) |
 | required · not required, `nullable`, `type: [T, "null"]` | `T` · `T?` |
 | `enum` | `Text` with the values in a comment above it; with `--enums closed` an enum of TypeRule, when every value can be the name of a variant |
 | `allOf` | one record of the properties of all its parts |
-| `anyOf` / `oneOf` of a text and objects (Stripe's expandable ids) | `Text`, the id, the objects named in a comment: an object expanded does not read |
-| `anyOf` / `oneOf` of objects | the first, the others named in a comment |
-| a map (`additionalProperties`), a value of any type, an object without properties | not generated: a comment says why |
+| `anyOf` / `oneOf` of a text and objects with an `id` (Stripe's expandable fields) | two fields at the same place: `customer: Text? key "id"`, the id (of the object too, when expanded), and `customer_object: StripeCustomer? at "customer" key "id"`, the object when expanded; of several objects told apart, their enum |
+| `anyOf` / `oneOf` of objects with a `discriminator` (its `mapping`, else the schemas' names), or each fixing its own value of `object`, `type` or `kind` | an enum `from json by "<property>"`: a variant of each record (`StripeApiErrorsSourceCard(value: StripeCard) = "card"`) and one for the others, `…Other(json: Json)`; the same schemas told apart the same way are one enum |
+| `anyOf` / `oneOf` of objects nothing tells apart | the first, the others named in a comment |
 
 A name is `--prefix` and the schema's name in PascalCase (`payment_intent` is
 `StripePaymentIntent`); an object written inside another is named after its `title` when it has
 one (the same title and shape: one record), else after its record and its property
 (`StripePaymentIntentShipping`); a body is `<prefix><operation id>Body`, a reply written inline
-`…Reply`. A field is the property in snake case, with `at "theName"` when it is another
+`…Reply`; an enum of objects is named after its place, its variants after it and their value. A field is the property in snake case, with `at "theName"` when it is another
 (`amount_received`, `in_`, `_3d_secure`). Two names that would be the same get `2`, `3` in the
 order of the spec.
 
 An enum is open by default: a provider adds values without a new version of its API, and a closed
-enum would refuse the message that carries one. What is not generated is added by hand with
-`extend`, which takes fields `at` any place of the document:
+enum would refuse the message that carries one. What the connector wants beside the generated
+fields is added by hand with `extend`, which takes fields `at` any place of the document:
 
 ```typerule
 from .generated.objects import StripePaymentIntent
 
-# the metadata is a map: the key the connector writes
+# the key of the metadata the connector writes, a field of its own
 extend StripePaymentIntent:
     reference: Text? at "metadata.reference"
 ```
+
+When `generated/` is inside a connector (a `connector.toml` above it), the command also lists
+its modules in the connector's `exports`, keeping those written by hand: a project imports
+`from connectors.stripe import StripePaymentIntent`.
 
 **GraphQL.** The operations file holds the queries and mutations the connector sends; the
 schema is an introspection result (`{"data": {"__schema": …}}`) or SDL. For each operation:
@@ -279,12 +305,12 @@ schema is an introspection result (`{"data": {"__schema": …}}`) or SDL. For ea
 |---|---|
 | `fn shopify_order_create_mutation() -> Text` | the operation's text and the fragments it uses, for `graphql(text, variables)` |
 | `ShopifyOrderCreateVariables` | its variables, sent as JSON; the input objects they hold in `types.tr` |
-| `ShopifyOrderCreateData` | its answer, read with `reply ShopifyOrderCreateData at "data"`: the exact shape of the selection, the record of a fragment shared (`ShopifyOrderFields`), the fields of another type of a union or an interface and those with `@include` / `@skip` optional, `userErrors` a record as any |
+| `ShopifyOrderCreateData` | its answer, read with `reply ShopifyOrderCreateData at "data"`: the exact shape of the selection, the record of a fragment shared (`ShopifyOrderFields`), those with `@include` / `@skip` optional, `userErrors` a record as any. A union or an interface whose `__typename` is selected is an enum `from json by "__typename"`, a variant of each type its conditions name (`… on Order`: the record `…OnOrder`) and one for the others, the record of what is asked of every type; without `__typename`, one record, the fields of the other types optional |
 
 `ID`, `String` and the scalars it does not know are `Text`; `Int`, `Float` and `Boolean` are
 `Int`, `Decimal` and `Bool`; a scalar named `…DateTime` is `DateTime`, `Date` a `Date`, `Money`
-and `Decimal` a `Decimal` (in variables, `Text`: the API takes them as strings), `JSON` is not
-generated.
+and `Decimal` a `Decimal` (in variables, `Decimal format "text"`: the API takes them as
+strings), `JSON` a `Json`.
 
 Each file starts with where it comes from (the spec, its SHA-256, the API's version) and the
 command that writes it again; the same spec and options give the same bytes. A file of
@@ -393,4 +419,5 @@ typerule cloud connections list
 typerule cloud connections add stripe --label "ACME live"
 typerule cloud connections bind "ACME live" --as payments --environment production
 typerule cloud connections unbind "ACME test" --environment feat-x--shop
+typerule cloud connections copy payments --environment feat-x--shop    # production's, in a preview
 ```

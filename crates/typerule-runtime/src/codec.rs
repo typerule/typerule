@@ -35,6 +35,10 @@ pub fn to_json(v: &V) -> J {
         }
         V::List(items) => json!({ "list": items.iter().map(to_json).collect::<Vec<_>>() }),
         V::Set(items) => json!({ "set": items.iter().map(to_json).collect::<Vec<_>>() }),
+        V::Map(items) => {
+            json!({ "map": items.iter().map(|(k, v)| json!([k.to_string(), to_json(v)])).collect::<Vec<_>>() })
+        }
+        V::Json(j) => json!({ "json": j.as_ref().clone() }),
         V::Tuple(items) => {
             json!({ "tuple": items.iter().map(|(n, v)| json!([n, to_json(v)])).collect::<Vec<_>>() })
         }
@@ -217,6 +221,14 @@ pub fn from_json(j: &J) -> V {
                         .map(|a| a.iter().map(from_json).collect())
                         .unwrap_or_default(),
                 ))
+            } else if let Some(items) = o.get("map") {
+                crate::value::map(
+                    pairs(items)
+                        .into_iter()
+                        .map(|(k, v)| (Rc::from(k.as_str()), v)),
+                )
+            } else if let Some(j) = o.get("json") {
+                V::Json(Rc::new(j.clone()))
             } else if let Some(items) = o.get("tuple") {
                 let t = items
                     .as_array()

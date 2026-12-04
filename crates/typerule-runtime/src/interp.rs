@@ -13,6 +13,7 @@ use typerule_ir::*;
 
 use typerule_analysis::deps;
 mod incr;
+mod maps;
 mod rollup;
 pub use rollup::{
     COMPUTED as FORMULAS_COMPUTED, DELTAS as FORMULAS_BY_DELTA, STORED as FORMULAS_STORED,
@@ -2189,6 +2190,10 @@ impl<'m> Interp<'m> {
                         None => V::None,
                     },
                 };
+                let v = match &f.ty {
+                    Some(t) => maps::conform(v, t),
+                    None => v,
+                };
                 fields.push((f.name.clone(), v));
             }
             for (n, v) in &args {
@@ -3135,7 +3140,10 @@ impl<'m> Interp<'m> {
                             )),
                         }
                     }
-                    _ => fail(format!("cannot index {b}")),
+                    _ => match maps::index(&b, &i) {
+                        Some(v) => Ok(v),
+                        None => fail(format!("cannot index {b}")),
+                    },
                 }
             }
             ExprKind::Unary { op, expr } => {
@@ -3596,6 +3604,7 @@ impl<'m> Interp<'m> {
             }
             In | NotIn => {
                 let hit = match &r {
+                    V::Map(m) => matches!(&l, V::Text(k) if m.iter().any(|(x, _)| x == k)),
                     V::List(v) | V::Set(v) => v.iter().any(|x| self.equal(&l, x).unwrap_or(false)),
                     V::DateRange(a, b) => match &l {
                         V::Date(d) => a <= d && d <= b,
@@ -3696,6 +3705,13 @@ impl<'m> Interp<'m> {
             // a day and an instant: the day of the instant, in the project's zone
             (V::Date(a), V::DateTime(b)) | (V::DateTime(b), V::Date(a)) => {
                 *a == time::local(*b, self.tz).date()
+            }
+            // a map and the pairs written for one
+            (V::Map(_), V::List(_) | V::Set(_)) | (V::List(_) | V::Set(_), V::Map(_)) => {
+                match (maps::pairs_of(l), maps::pairs_of(r)) {
+                    (Some(a), Some(b)) => crate::value::map(a) == crate::value::map(b),
+                    _ => false,
+                }
             }
             _ => l == r,
         })
@@ -3813,6 +3829,12 @@ impl<'m> Interp<'m> {
             })
         };
         let neg = |v: Decimal| if add { v } else { -v };
+        // two maps: the keys of both, those of the right taking the place of the left's
+        if add && (matches!(l, V::Map(_)) || matches!(r, V::Map(_))) {
+            if let (Some(a), Some(b)) = (maps::pairs_of(&l), maps::pairs_of(&r)) {
+                return Ok(crate::value::map(a.into_iter().chain(b)));
+            }
+        }
         Ok(match (&l, &r) {
             (V::Money { amt: a, cur: c }, V::Money { amt: b, cur: e }) => {
                 if c != e {
@@ -4280,6 +4302,10 @@ impl<'m> Interp<'m> {
                     },
                 },
             };
+            let v = match &p.ty {
+                Some(t) => maps::conform(v, t),
+                None => v,
+            };
             fctx.bind(&p.name, v);
         }
         if f.builtin {
@@ -4291,7 +4317,10 @@ impl<'m> Interp<'m> {
         self.enter(&format!("function `{}`", f.name))?;
         let r = match self.stmts(body, &mut fctx) {
             Ok(()) => Ok(V::None),
-            Err(Flow::Return(v)) => Ok(v),
+            Err(Flow::Return(v)) => Ok(match &f.ret {
+                Some(t) => maps::conform(v, t),
+                None => v,
+            }),
             Err(e) => Err(e),
         };
         self.depth -= 1;
@@ -4400,6 +4429,20 @@ impl<'m> Interp<'m> {
         // sha256, vat_valid, random_code, add_business_days…: stdlib.rs
         if let Some(v) = self.std_fn(n, args, ctx)? {
             return Ok(v);
+        }
+        // `Int(x)`, `Decimal(x)`, `Text(x)`: maps.rs
+        if matches!(n, "Int" | "Decimal" | "Text") && self.m.function(n).is_none() {
+            let (pos, _) = self.eval_args(args, ctx)?;
+            if n == "Text" {
+                return Ok(match pos.first() {
+                    None | Some(V::None) => V::None, // fallback: none is none, as `Text(x)` of an optional is
+                    Some(t @ V::Text(_)) => t.clone(),
+                    Some(v) => text(&self.display(v)),
+                });
+            }
+            if let Some(r) = maps::conversion(n, &pos) {
+                return r;
+            }
         }
         // a header of the request an inbound or an endpoint handles
         if n == "header" && !self.m.fns.iter().any(|f| f.name == n) && ctx.local(n).is_none() {
@@ -4987,6 +5030,10 @@ impl<'m> Interp<'m> {
         // pow, sqrt, ln, exp: stdlib.rs
         if let Some(v) = stdlib::number_method(&base, name, &pos)? {
             return Ok(v);
+        }
+        // a map's keys and values, a Json value's accessors: maps.rs
+        if let Some(r) = maps::method(&base, name, &pos) {
+            return r;
         }
         Ok(match (&base, name) {
             (V::Money { amt, cur }, "round") => {
@@ -5669,8 +5716,12 @@ impl<'m> Interp<'m> {
 
     pub fn stmt(&mut self, s: &Stmt, ctx: &mut Ctx) -> R<()> {
         match &s.kind {
-            StmtKind::Let { name, value, .. } => {
+            StmtKind::Let { name, value, ty } => {
                 let v = self.eval(value, ctx)?;
+                let v = match ty {
+                    Some(t) => maps::conform(v, t),
+                    None => v,
+                };
                 ctx.bind(name, v);
             }
             StmtKind::If {
@@ -5705,7 +5756,20 @@ impl<'m> Interp<'m> {
                 if self.query_loop(iter, names, body, ctx)?.is_some() {
                     return Ok(());
                 }
-                let it = self.eval(iter, ctx)?;
+                let mut it = self.eval(iter, ctx)?;
+                // a map: its pairs, `for key, value in metadata`
+                if let V::Map(m) = &it {
+                    it = list(
+                        m.iter()
+                            .map(|(k, v)| {
+                                V::Tuple(Rc::new(vec![
+                                    (None, V::Text(k.clone())),
+                                    (None, v.clone()),
+                                ]))
+                            })
+                            .collect(),
+                    );
+                }
                 let Some(items) = it.items() else {
                     return fail(format!(
                         "for: `{}` is {it}, not a collection",

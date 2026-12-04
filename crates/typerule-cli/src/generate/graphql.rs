@@ -10,6 +10,7 @@
 use super::gql::{self, Kind, Sel, TypeDef, TypeRef};
 use super::model::{
     pascal, snake, values_note, variant_ok, Enum, Field, File, Func, Item, Member, Names, Record,
+    Union,
 };
 use super::tree::{self, Node};
 use super::{Enums, Generated, Options};
@@ -114,18 +115,18 @@ fn schema(text: &str, what: &str) -> Result<Schema, String> {
     Ok(s)
 }
 
-/// A scalar of GraphQL as a type of TypeRule, by its name; `None` for JSON, which a record
-/// cannot hold.
-fn scalar(name: &str) -> Option<&'static str> {
-    Some(match name {
+/// A scalar of GraphQL as a type of TypeRule, by its name: JSON, a value of any shape, is a
+/// `Json`.
+fn scalar(name: &str) -> &'static str {
+    match name {
         "Int" | "UnsignedInt64" | "BigInt" | "Long" | "Int64" => "Int",
         "Float" | "Money" | "Decimal" | "BigDecimal" => "Decimal",
         "Boolean" => "Bool",
         "Date" => "Date",
-        "JSON" | "JSONObject" | "Json" => return None,
+        "JSON" | "JSONObject" | "Json" => "Json",
         n if n.contains("DateTime") || n == "Timestamp" => "DateTime",
         _ => "Text",
-    })
+    }
 }
 
 /// A field of a selection with everything that selects it merged: its type, whether it may be
@@ -151,6 +152,8 @@ struct Gen<'a> {
     /// the records of the fragments, shared by the operations: by the fragment's name
     frag_made: HashMap<String, String>,
     shared: Vec<Item>,
+    /// the options of the field the last leaf is (` format "text"`): taken by the record
+    extra: String,
 }
 
 impl<'a> Gen<'a> {
@@ -275,6 +278,7 @@ impl<'a> Gen<'a> {
                         at: (fname != p.key).then(|| p.key.clone()),
                         name: fname,
                         ty: if opt { format!("{ty}?") } else { ty },
+                        extra: std::mem::take(&mut self.extra),
                         notes,
                     }));
                 }
@@ -334,6 +338,13 @@ impl<'a> Gen<'a> {
                                 return Ok(Ok((self.fragment(f)?, false, Vec::new())));
                             }
                         }
+                        // a union or an interface whose `__typename` is asked: one record of
+                        // each type it may be, told apart by it
+                        if def.kind != Kind::Object {
+                            if let Some(name) = self.typed_union(n, sels, base)? {
+                                return Ok(Ok((name, false, Vec::new())));
+                            }
+                        }
                         let name = self.selection(n, sels, base, Vec::new())?;
                         Ok((name, false, Vec::new()))
                     }
@@ -341,6 +352,90 @@ impl<'a> Gen<'a> {
                 }
             }
         })
+    }
+
+    /// The types a selection on a union or an interface names in its conditions (`... on
+    /// Order`, a fragment on it), in order.
+    fn conditions(&self, sels: &[Sel], out: &mut Vec<String>) {
+        for s in sels {
+            let on = match s {
+                Sel::Inline { on: Some(t), .. } => Some(t.clone()),
+                Sel::Spread { name, .. } => self.frags.get(name).map(|f| f.on.clone()),
+                _ => None,
+            };
+            if let Some(t) = on {
+                let concrete = self
+                    .schema
+                    .types
+                    .get(&t)
+                    .is_some_and(|d| d.kind == Kind::Object);
+                if concrete && !out.contains(&t) {
+                    out.push(t);
+                }
+            }
+        }
+    }
+
+    /// An enum `from json by "__typename"` of the records of the types a selection names, and a
+    /// last variant for the others; None without `__typename` or such conditions.
+    fn typed_union(
+        &mut self,
+        on: &str,
+        sels: &[Sel],
+        base: &str,
+    ) -> Result<Option<String>, String> {
+        let asks = sels
+            .iter()
+            .any(|s| matches!(s, Sel::Field { name, alias: None, .. } if name == "__typename"));
+        let mut types = Vec::new();
+        self.conditions(sels, &mut types);
+        if !asks || types.is_empty() {
+            return Ok(None);
+        }
+        let name = self.names.claim(base);
+        let mut variants = Vec::new();
+        for t in &types {
+            // what is asked of every type, and what is asked of this one
+            let mine: Vec<Sel> = sels
+                .iter()
+                .filter(|s| match s {
+                    Sel::Inline { on: Some(x), .. } => x == t || x == on,
+                    Sel::Spread { name, .. } => self
+                        .frags
+                        .get(name)
+                        .is_some_and(|f| f.on == *t || f.on == on),
+                    _ => true,
+                })
+                .cloned()
+                .collect();
+            // `… on Order`: the fields selected on that type
+            let rec = self.selection(t, &mine, &format!("{name}On{}", pascal(t)), Vec::new())?;
+            let vname = self.names.claim(&format!("{name}{}", pascal(t)));
+            variants.push((vname, rec, Some(t.clone())));
+        }
+        // the others: what is asked of every type (its `__typename` with it), when more than that
+        let common: Vec<Sel> = sels
+            .iter()
+            .filter(|s| matches!(s, Sel::Field { .. }))
+            .cloned()
+            .collect();
+        let other = self.names.claim(&format!("{name}Other"));
+        let rest = if common.len() > 1 {
+            self.selection(on, &common, &format!("{name}On{}", pascal(on)), Vec::new())?
+        } else {
+            "Json".to_string()
+        };
+        variants.push((other, rest, None));
+        self.local.push(Item::Union(Union {
+            name: name.clone(),
+            doc: vec![format!(
+                "a {on}: one of {}, told apart by `__typename`",
+                types.join(", ")
+            )],
+            by: "__typename".into(),
+            variants,
+        }));
+        Ok(Some(name))
     }
 
     /// The record of a fragment, made once: a field that selects only it is of its record.
@@ -394,17 +489,16 @@ impl<'a> Gen<'a> {
             return Ok(("Text".into(), false, notes));
         }
         match scalar(n) {
-            // sent, a number of these is a string of its digits ("10.00"), and a Decimal or an
-            // Int of a record is written as a JSON number: the text, as the API takes it
-            Some("Decimal" | "Int") if input && !matches!(n, "Int" | "Float") => Ok((
-                "Text".into(),
-                false,
-                vec![format!("a {n}, sent as the text of its digits (\"10.00\")")],
-            )),
-            Some(t) => Ok((t.to_string(), false, Vec::new())),
-            None => Err(format!(
-                "a `{n}`, a value of any shape, which a record cannot hold"
-            )),
+            // sent, a number of these is a string of its digits ("10.00"): written so
+            "Decimal" | "Int" if input && !matches!(n, "Int" | "Float") => {
+                self.extra = " format \"text\"".into();
+                Ok((
+                    scalar(n).to_string(),
+                    false,
+                    vec![format!("a {n}, sent as the text of its digits (\"10.00\")")],
+                ))
+            }
+            t => Ok((t.to_string(), false, Vec::new())),
         }
     }
 
@@ -469,6 +563,7 @@ impl<'a> Gen<'a> {
                         at: (fname != *orig).then(|| orig.clone()),
                         name: fname,
                         ty: if opt { format!("{ty}?") } else { ty },
+                        extra: std::mem::take(&mut self.extra),
                         notes,
                     }));
                 }
@@ -542,6 +637,7 @@ pub fn generate(o: &Options) -> Result<Generated, String> {
         local: Vec::new(),
         frag_made: HashMap::new(),
         shared: Vec::new(),
+        extra: String::new(),
     };
     let fn_prefix = snake(&o.prefix);
     let mut ops = Vec::new();

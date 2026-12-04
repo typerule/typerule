@@ -208,6 +208,8 @@ pub enum SyntaxKind {
     TYPE_OPTIONAL,
     TYPE_LIST,
     TYPE_SET,
+    /// `{Text: T}`
+    TYPE_MAP,
     TYPE_UNION,
     TYPE_ENUM,
     TYPE_PAREN,

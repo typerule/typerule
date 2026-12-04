@@ -189,6 +189,61 @@ fn write(out: &Path, texts: &[(String, String)]) -> Result<(), String> {
     Ok(())
 }
 
+/// The connector the folder `out` is in (its connector.toml, in `out`'s parent or above):
+/// its `exports` name the generated modules, so that a project imports them from the
+/// connector itself (`from connectors.stripe import StripeCharge`). The modules exported by
+/// hand stay; those of `out` are those just written.
+fn export(out: &Path, modules: &[&str]) -> Result<Option<std::path::PathBuf>, String> {
+    let out = std::fs::canonicalize(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let Some(root) = out
+        .ancestors()
+        .skip(1)
+        .take(3)
+        .find(|d| d.join("connector.toml").is_file())
+    else {
+        return Ok(None);
+    };
+    let rel: Vec<String> = out
+        .strip_prefix(root)
+        .map_err(|e| e.to_string())?
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_string())
+        .collect();
+    let package = rel.join(".");
+    let file = root.join("connector.toml");
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    let Some(c) = doc.get_mut("connector").and_then(|c| c.as_table_mut()) else {
+        return Ok(None);
+    };
+    let mut list: Vec<String> = c
+        .get("exports")
+        .and_then(|e| e.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str())
+                .filter(|m| !m.starts_with(&format!("{package}.")))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default(); // fallback: no exports yet
+    let mut generated: Vec<String> = modules.iter().map(|m| format!("{package}.{m}")).collect();
+    generated.append(&mut list);
+    let mut arr = toml_edit::Array::new();
+    for m in &generated {
+        arr.push(m.as_str());
+    }
+    let before = c.get("exports").map(|e| e.to_string());
+    c.insert("exports", toml_edit::value(arr));
+    if before == c.get("exports").map(|e| e.to_string()) {
+        return Ok(None);
+    }
+    std::fs::write(&file, doc.to_string()).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(Some(file))
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     let o = parse_args(args)?;
     let mut g = match o.kind.as_str() {
@@ -196,7 +251,6 @@ fn run(args: &[String]) -> Result<(), String> {
         "graphql" => graphql::generate(&o)?,
         _ => return Err(USAGE.into()),
     };
-    model::prune(&mut g.files);
     g.files.retain(|f| !f.items.is_empty());
     let homes = model::homes(&g.files);
     let mut header = vec![format!(
@@ -213,6 +267,10 @@ fn run(args: &[String]) -> Result<(), String> {
         .collect();
     let out = Path::new(&o.out);
     write(out, &texts)?;
+    let names: Vec<&str> = texts.iter().map(|(n, _)| n.as_str()).collect();
+    if let Some(toml) = export(out, &names)? {
+        println!("{}: exports the generated modules", toml.display());
+    }
     let (mut records, mut enums, mut fns, mut skipped, mut lines) = (0, 0, 0, 0, 0);
     for (f, (_, text)) in g.files.iter().zip(&texts) {
         let (r, e, fu, s) = model::counts(f);

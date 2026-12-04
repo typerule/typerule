@@ -51,6 +51,10 @@ pub enum V {
     },
     List(Rc<Vec<V>>),
     Set(Rc<Vec<V>>),
+    /// `{Text: T}`: values by their keys, each key once, in the order they were added
+    Map(Rc<Vec<(Rc<str>, V)>>),
+    /// `Json`: a value of a document of any shape, kept as it was read
+    Json(Rc<serde_json::Value>),
     Tuple(Rc<Vec<(Option<String>, V)>>),
     Lambda(Rc<Closure>),
     Role(Rc<str>),
@@ -84,6 +88,37 @@ pub fn text(s: &str) -> V {
 
 pub fn list(v: Vec<V>) -> V {
     V::List(Rc::new(v))
+}
+
+/// The pairs of a map, or of a list of `(text, value)` pairs (a literal not yet conformed);
+/// an empty collection is an empty map.
+pub fn map_pairs(v: &V) -> Option<Vec<(Rc<str>, V)>> {
+    match v {
+        V::Map(m) => Some(m.to_vec()),
+        V::List(items) | V::Set(items) => items
+            .iter()
+            .map(|p| match p {
+                V::Tuple(t) if t.len() == 2 => match &t[0].1 {
+                    V::Text(k) => Some((k.clone(), t[1].1.clone())),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    }
+}
+
+/// A map of pairs: a later value of a key takes the place of an earlier one.
+pub fn map(pairs: impl IntoIterator<Item = (Rc<str>, V)>) -> V {
+    let mut out: Vec<(Rc<str>, V)> = Vec::new();
+    for (k, v) in pairs {
+        match out.iter_mut().find(|(x, _)| *x == k) {
+            Some(slot) => slot.1 = v,
+            None => out.push((k, v)),
+        }
+    }
+    V::Map(Rc::new(out))
 }
 
 impl V {
@@ -179,6 +214,13 @@ impl PartialEq for V {
             (Rec { fields: a, .. }, Rec { fields: b, .. }) => a == b,
             (Variant { name: a, fields: f }, Variant { name: b, fields: g }) => a == b && f == g,
             (List(a), List(b)) | (Set(a), Set(b)) | (List(a), Set(b)) | (Set(a), List(b)) => a == b,
+            // the same keys with the same values, in any order
+            (Map(a), Map(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .all(|(k, x)| b.iter().any(|(j, y)| j == k && x == y))
+            }
+            (Json(a), Json(b)) => a == b,
             (Tuple(a), Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|((_, x), (_, y))| x == y)
             }
@@ -261,6 +303,15 @@ impl fmt::Display for V {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            V::Map(v) => write!(
+                f,
+                "{{{}}}",
+                v.iter()
+                    .map(|(k, x)| format!("{k:?}: {x}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            V::Json(j) => write!(f, "{j}"),
             V::Tuple(v) => write!(
                 f,
                 "({})",

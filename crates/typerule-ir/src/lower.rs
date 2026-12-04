@@ -277,6 +277,7 @@ const TYPE_KINDS: &[SyntaxKind] = &[
     TYPE_ENUM,
     TYPE_LIST,
     TYPE_SET,
+    TYPE_MAP,
     TYPE_PAREN,
     TYPE_TUPLE,
 ];
@@ -401,9 +402,16 @@ impl<'a> Lower<'a> {
                     .filter(|n| n.kind() == VARIANT)
                     .map(|v| self.variant(&v))
                     .collect();
+                let clause = ast::child(item, FORMAT_CLAUSE);
                 self.model.enums.push(EnumDef {
                     name,
                     variants,
+                    format: clause.as_ref().and_then(ast::name_text),
+                    by: clause.as_ref().and_then(|c| {
+                        tokens(c)
+                            .find(|t| t.kind() == STRING)
+                            .map(|t| unquote(t.text()))
+                    }),
                     span,
                 });
             }
@@ -1111,6 +1119,7 @@ impl<'a> Lower<'a> {
                         at: None,
                         pattern: None,
                         decimals: None,
+                        id_key: None,
                         file: None,
                         extension,
                         default_override: false,
@@ -1241,6 +1250,7 @@ impl<'a> Lower<'a> {
             at: None,
             pattern: None,
             decimals: None,
+            id_key: None,
             file,
             extension,
             default_override: false,
@@ -1362,6 +1372,11 @@ impl<'a> Lower<'a> {
                     _ => 0,
                 };
                 f.file.get_or_insert_with(Default::default).max = Some((bytes, self.span(m)));
+            }
+            (_, "key") => {
+                f.id_key = tokens(m)
+                    .find(|t| t.kind() == STRING)
+                    .map(|t| unquote(t.text()))
             }
             (_, "decimals") => {
                 // a number too large for one is refused as `u32::MAX` by the checker
@@ -1885,6 +1900,11 @@ impl<'a> Lower<'a> {
             fields: ast::child(v, FIELD_LIST)
                 .map(|l| self.tuple_fields(&l))
                 .unwrap_or_default(),
+            value: v
+                .children_with_tokens()
+                .filter_map(|t| t.into_token())
+                .find(|t| t.kind() == STRING)
+                .map(|t| unquote(t.text())),
         }
     }
 
@@ -1960,6 +1980,15 @@ impl<'a> Lower<'a> {
             TYPE_OPTIONAL => Ty::Optional(Box::new(inner(self))),
             TYPE_LIST => Ty::List(Box::new(inner(self))),
             TYPE_SET => Ty::Set(Box::new(inner(self))),
+            TYPE_MAP => {
+                let mut ts = n
+                    .children()
+                    .filter(|c| TYPE_KINDS.contains(&c.kind()))
+                    .map(|c| self.ty(&c));
+                let k = ts.next().unwrap_or(Ty::Error);
+                let v = ts.next().unwrap_or(Ty::Error);
+                Ty::Map(Box::new(k), Box::new(v))
+            }
             TYPE_PAREN => inner(self),
             TYPE_TUPLE => Ty::Tuple(self.tuple_fields(n)),
             TYPE_ENUM => Ty::Enum(

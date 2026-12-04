@@ -42,6 +42,12 @@ pub enum Kind {
     Record(String),
     List(Box<Kind>),
     Optional(Box<Kind>),
+    /// `{Text: T}`: an object of keys chosen by the other side (JSON), `a[key]` in a form
+    Map(Box<Kind>),
+    /// `Json`: any value, kept as it is read
+    Json,
+    /// an enum `from json by "type"`: one of its records, told apart by the text at `by`
+    Union(String),
 }
 
 impl Kind {
@@ -118,9 +124,31 @@ pub fn kind(m: &Model, ty: &Ty, fmt: &str) -> Result<Kind, String> {
 
 fn kind_of(m: &Model, ty: &Ty, fmt: &str) -> Result<Kind, String> {
     let what = title(fmt);
+    let document = matches!(fmt, "json" | "form");
     match ty {
         Ty::Optional(t) => Ok(Kind::Optional(Box::new(kind_of(m, t, fmt)?))),
         Ty::List(t) => Ok(Kind::List(Box::new(kind_of(m, t, fmt)?))),
+        Ty::Map(k, v) if document => {
+            if !matches!(&**k, Ty::Path { segments, args, .. } if segments.len() == 1 && args.is_empty() && TEXT.contains(&segments[0].as_str()))
+            {
+                return Err(format!(
+                    "the keys of a map in {what} are text: `{{Text: …}}`"
+                ));
+            }
+            Ok(Kind::Map(Box::new(kind_of(m, v, fmt)?)))
+        }
+        Ty::Map(..) => Err(format!(
+            "a map is an object of JSON or the keys `a[key]` of a form, not a value of {what}"
+        )),
+        Ty::Path { segments, args, .. }
+            if segments.len() == 1 && args.is_empty() && is_json(m, &segments[0]) =>
+        {
+            if fmt == "json" {
+                Ok(Kind::Json)
+            } else {
+                Err(format!("`Json` is a value of a JSON document, not of {what}"))
+            }
+        }
         // a file: base64 text in a document, a part of its own in a multipart form
         Ty::Path { segments, .. }
             if segments.len() == 1
@@ -141,6 +169,12 @@ fn kind_of(m: &Model, ty: &Ty, fmt: &str) -> Result<Kind, String> {
                 "Bool" => Ok(Kind::Bool),
                 "Date" => Ok(Kind::Date),
                 "DateTime" => Ok(Kind::DateTime),
+                _ if m.enum_def(n).is_some_and(|e| e.format.is_some()) => {
+                    match m.enum_def(n).and_then(|e| e.format.as_deref()) {
+                        Some(f) if f == fmt => Ok(Kind::Union(n.to_string())),
+                        f => Err(format!("`{n}` is an enum `from {}`: inside a record `from {fmt}` it is `from {fmt}` too", f.unwrap_or("json"))),
+                    }
+                }
                 _ if m.enum_def(n).is_some() => Ok(Kind::Enum(n.to_string())),
                 _ => match m.entity(n) {
                     Some(e) if e.format.as_deref() == Some(fmt) => Ok(Kind::Record(n.to_string())),
@@ -152,6 +186,36 @@ fn kind_of(m: &Model, ty: &Ty, fmt: &str) -> Result<Kind, String> {
         }
         _ => Err(format!("this type cannot be read from or written to {what} (Text, Int, Decimal, Bool, Date, DateTime, an enum, a record `from {fmt}`, a list or an optional of them)")),
     }
+}
+
+/// Whether a type's name is the builtin `Json` (a record or an enum of the project named so
+/// takes the name instead).
+pub fn is_json(m: &Model, name: &str) -> bool {
+    name == "Json" && m.entity(name).is_none() && m.enum_def(name).is_none()
+}
+
+/// The variant of an enum whose text in a document is `text`: its `= "…"`, else its name.
+/// An enum `from json` takes the variant without a text for any other.
+pub fn variant_of<'m>(e: &'m crate::EnumDef, text: &str) -> Option<&'m crate::Variant> {
+    e.variants
+        .iter()
+        .find(|v| {
+            v.value.as_deref().unwrap_or(&v.name) == text
+                && (e.format.is_none() || v.value.is_some())
+        })
+        .or_else(|| {
+            e.format
+                .as_ref()
+                .and_then(|_| e.variants.iter().find(|v| v.value.is_none()))
+        })
+}
+
+/// The text of a variant of an enum in a document: its `= "…"`, else its name.
+pub fn variant_text<'m>(m: &'m Model, en: &str, name: &'m str) -> &'m str {
+    m.enum_def(en)
+        .and_then(|e| e.variants.iter().find(|v| v.name == name))
+        .and_then(|v| v.value.as_deref())
+        .unwrap_or(name)
 }
 
 /// Whether a declared type is `File`, `File?`, `[File]` (with or without its families).

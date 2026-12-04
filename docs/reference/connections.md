@@ -2823,7 +2823,59 @@ s.json()                                  # {"order":{"number":"#1001"},"parcel"
 |---|---|
 | Keys | a field is under its name, or under `at "a.b.c"`; keys the record does not declare are ignored when reading. Read, a key with dots of its own is found whole (`at "@odata.nextLink"`), and `links[rel=next]` is the item of the list `links` whose `rel` is `next` |
 | Base64 | `format "base64"` on a field: its value is a string in base64 holding the field's value, JSON for a record or a list (`note: Note at "message.data" format "base64"`: Pub/Sub's push, the Merchant API's notifications), text for a `Text`; written the same way. Base64 standard or url-safe, padded or not |
-| Types | `Text` (and `Code`, `Email`, `Phone`, `VatNumber`, `Barcode`): a string, or a number read as its text. `Int`, `Decimal` (written exactly; read from a number or a string), `Bool`, `Date` (`"2026-11-27"`), `DateTime` (`"2026-11-27T10:14:03Z"`; an instant without a zone is UTC), an enum (the variant's name), another record `from json`, `[T]`, `T?` (missing or `null`; left out when written) |
+| Types | `Text` (and `Code`, `Email`, `Phone`, `VatNumber`, `Barcode`): a string, or a number read as its text. `Int`, `Decimal` (written exactly; read from a number or a string), `Bool`, `Date` (`"2026-11-27"`), `DateTime` (`"2026-11-27T10:14:03Z"`; an instant without a zone is UTC), an enum (the variant's text, `= "past_due"`, or its name), another record `from json`, `[T]`, `T?` (missing or `null`; left out when written), a map `{Text: T}` (an object of any keys), `Json` (any value, as it is), an enum `from json` (below) |
+| Numbers as text | `format "text"` on an `Int` or a `Decimal`: written as a string, `"10.00"` (Mollie's amounts, Shopify's `Money` in variables); read from a string or a number. With `decimals 2`, exactly that many; without, the decimals the value has (`10.00` read is written `"10.00"`) |
+| An id or its object | `key "id"` on two fields at the same place (Stripe's expandable fields, `"cus_123"` or `{"id": "cus_123", …}`): a `Text` (or `[Text]`) reads the id from either, the object's under the key; an optional record (or enum `from json`) reads the object, `none` when only the id came. Written: the object when the record has it, else the id |
+| A record without fields | `record Deleted from json`, no block: it reads any object, and is written `{}` |
+
+```typerule
+record StripeCustomer from json:
+    id: Text
+    email: Text?
+
+record StripeCharge from json:
+    id: Text
+    customer: Text? key "id"                                    # "cus_123", or the object's id
+    customer_object: StripeCustomer? at "customer" key "id"     # the object, when expanded
+    metadata: {Text: Text}
+    amount: Decimal at "amount.value" format "text" decimals 2   # "10.00"
+```
+
+One of several records, told apart by a field of theirs (OpenAPI's `oneOf` with a
+`discriminator`, GraphQL's unions by `__typename`), is an enum `from json by "<path>"`: each
+variant holds a record `from json`, read from the whole object, and says the text that names
+it; the variant without a text, if any, takes the others, as a `Json` (or a record of what they
+have in common). Written, the record's object with the variant's text at `by`. In the code, a
+`match`:
+
+```typerule
+record StripeCard from json:
+    brand: Text
+    last4: Text
+
+record StripeBankAccount from json:
+    bank_name: Text?
+
+enum StripeSource from json by "object":
+    SourceCard(value: StripeCard) = "card"
+    SourceBank(value: StripeBankAccount) = "bank_account"
+    SourceOther(json: Json)
+
+record StripePayment from json:
+    id: Text
+    source: StripeSource?
+
+fn shown(p: StripePayment) -> Text:
+    return match p.source:
+        SourceCard(c) => f"{c.brand} ··{c.last4}"
+        SourceBank(b) => b.bank_name ?? "a bank account"
+        SourceOther(j) => j.text("object") ?? "?"
+        none => "no source"
+```
+
+An object without its field (`.object: missing: it says which StripeSource the object is`), or
+with a text no variant has and no variant for the others, fails with where. `by` is a path of
+keys (`by "source.type"`).
 
 ### XML
 
@@ -2928,7 +2980,8 @@ StripeSession(mode="payment", reference="A-1", lines=[StripeLine(quantity=2, nam
 ```
 
 The values are text: an optional without a value is left out, `true` and `false` are read as
-such (and `1`, `0`), a list may also come as `tags[]=a&tags[]=b`.
+such (and `1`, `0`), a list may also come as `tags[]=a&tags[]=b`. A map `{Text: T}` is its keys
+in brackets, `metadata[reference]=A-1` (Stripe's `metadata`).
 
 ### Multipart forms
 
@@ -3003,11 +3056,11 @@ record 3, bytes 16..19 (`amount`): not a packed decimal: its last half-byte (0x7
 
 | Rule | Detail |
 |---|---|
-| `format "…"` | how a date or an instant is written (`format "%d/%m/%Y"`, chrono's patterns), or the text of true and false (`format "S/N"`); in JSON, `format "base64"`: a text, a record or a list written in base64 ([JSON](#json)). Refused on other types |
+| `format "…"` | how a date or an instant is written (`format "%d/%m/%Y"`, chrono's patterns), or the text of true and false (`format "S/N"`); in JSON, `format "base64"`: a text, a record or a list written in base64, and `format "text"`: a number written as a string ([JSON](#json)). Refused on other types |
 | `decimals N` | a `Decimal` is written with exactly `N` decimals (`12.50`); one with more is refused, not rounded (round it first). Refused on other types |
 | Not in a format | a record of the database (`Customer`): send its id, or a record `from` the format made of its fields; amounts with a currency: a `Decimal` and a `Code`. A record inside one is `from` the same format |
 | `File` | in a record `from json` or `from xml`: base64 text, read as a file kept in the store of files (a label inside an answer); sent in a request, the file's bytes in base64 (`.json()` and `.xml()` in the code keep its reference, `sha256:…`); a part of its own in one `from multipart` |
-| Refused | what the format cannot hold (a list in a CSV cell, a list of lists in XML), an `at` that is not in the syntax of the format, an unknown option, a prefix not declared, `parse` on a file of rows (`parse_rows`), and `at`, `format`, `decimals`, `ns` outside a record `from` a format |
+| Refused | what the format cannot hold (a list in a CSV cell, a list of lists in XML, a map or a `Json` but in JSON and forms), an `at` that is not in the syntax of the format, an unknown option, a prefix not declared, `parse` on a file of rows (`parse_rows`), and `at`, `format`, `decimals`, `key`, `ns` outside a record `from` a format |
 | Only records | `entity X from json` is refused: what comes from outside has no identity until the code makes a record of it |
 | Equality | a record read equals the same record built in code (`PosRow.parse_rows(rows.csv()) == rows`) |
 

@@ -30,6 +30,18 @@ fn value(
     match v {
         // a form has no null: the key is left out
         V::None => {}
+        // `metadata[reference]=A-1`: a key of a map in brackets
+        V::Map(_) | V::List(_) if matches!(k, Some(Kind::Map(_))) => {
+            let inner = match k {
+                Some(Kind::Map(i)) => Some(i.unopt().clone()),
+                _ => None,
+            };
+            let pairs = crate::value::map_pairs(v)
+                .ok_or_else(|| format!("{v} is not a map of text keys"))?;
+            for (name, x) in &pairs {
+                value(m, inner.as_ref(), f, x, &format!("{key}[{name}]"), out)?;
+            }
+        }
         V::List(items) | V::Set(items) => {
             let inner = match k {
                 Some(Kind::List(i)) => Some(i.unopt().clone()),
@@ -41,8 +53,12 @@ fn value(
         }
         V::Rec { ent, fields } => {
             let e = record(m, ent)?;
+            let objects = super::expanded(m, e, fields);
             for f in typerule_ir::formats::fields(m, e) {
                 let Some(ty) = &f.ty else { continue };
+                if super::hidden(f, &field_value(fields, f), &objects) {
+                    continue;
+                }
                 let k = kind(m, ty, "form")?;
                 let k = k.unopt().clone();
                 let sub = place(f).iter().fold(key.to_string(), |acc, p| {

@@ -179,6 +179,7 @@ pub const BUILTIN_TYPES: &[&str] = &[
     "Qty",
     "Exact",
     "File",
+    "Json",
 ];
 /// Generic types whose arguments are units or currencies, checked in phase 3.
 const UNIT_GENERICS: &[&str] = &["Money", "Price", "Qty"];
@@ -564,6 +565,72 @@ impl<'p> Resolver<'p> {
 
     // ---- 2. imports and scopes --------------------------------------------------------
 
+    /// The names imported from a connector itself (`from connectors.stripe import …`): each
+    /// from the one of the modules it exports that declares it (a name is declared once in a
+    /// project, so in one of them only).
+    fn import_exports(
+        &mut self,
+        file: FileId,
+        imp: &SyntaxNode,
+        alias: &str,
+        exports: &[String],
+        scope: &mut HashMap<String, DeclId>,
+        edges: &mut HashMap<FileId, Vec<(FileId, TextRange)>>,
+    ) {
+        let mut modules = Vec::new();
+        for e in exports {
+            let module = format!("connectors.{alias}.{e}");
+            match self.a.module_files.get(&module) {
+                Some(&id) => modules.push((id, module)),
+                None => self.error(
+                    file,
+                    imp.text_range(),
+                    format!("connectors/{alias}/connector.toml exports `{e}`, which is not one of its modules (`connectors/{alias}/{}.tr`)", e.replace('.', "/")),
+                ),
+            }
+        }
+        if exports.is_empty() {
+            self.error(file, imp.text_range(), format!("the connector `{alias}` exports no module: import from one of them, `from connectors.{alias}.<module> import …` (or list them in its connector.toml, `exports = [\"…\"]`)"));
+            return;
+        }
+        for nr in ast::children(imp, NAME_REF) {
+            let Some(tok) = ident(&nr) else { continue };
+            let name = tok.text();
+            let found: Vec<(FileId, DeclId)> = modules
+                .iter()
+                .filter_map(|(m, _)| self.a.module_decls[m].get(name).map(|d| (*m, *d)))
+                .collect();
+            let Some(&(target, id)) = found.first() else {
+                self.error(
+                    file,
+                    tok.text_range(),
+                    format!("`{name}` is not declared in the modules the connector `{alias}` exports ({})", exports.join(", ")),
+                );
+                continue;
+            };
+            edges
+                .entry(file)
+                .or_default()
+                .push((target, imp.text_range()));
+            match scope.get(name).copied() {
+                Some(existing) if existing == id => self.warning(
+                    file,
+                    tok.text_range(),
+                    format!("`{name}` is imported more than once"),
+                ),
+                Some(_) => self.error(
+                    file,
+                    tok.text_range(),
+                    format!("`{name}` is already declared or imported in this module"),
+                ),
+                None => {
+                    scope.insert(name.to_string(), id);
+                }
+            }
+            self.reference(file, tok.text_range(), Target::Decl(id));
+        }
+    }
+
     fn build_scopes(&mut self) {
         let mut edges: HashMap<FileId, Vec<(FileId, TextRange)>> = HashMap::new();
         for f in self.project.files() {
@@ -608,6 +675,17 @@ impl<'p> Resolver<'p> {
                             format!("a connector depends on the standard library only: `{}` cannot import `{module}` (its own modules it imports relatively: `from .records import …`)", f.module),
                         );
                         continue;
+                    }
+                }
+                // `from connectors.stripe import StripeCharge`: what the connector exports
+                if !self.a.module_files.contains_key(&module) {
+                    if let Some(alias) = module.strip_prefix("connectors.") {
+                        if let Some(exports) = self.project.exports.get(alias).cloned() {
+                            self.import_exports(
+                                f.id, &imp, alias, &exports, &mut scope, &mut edges,
+                            );
+                            continue;
+                        }
                     }
                 }
                 let Some(&target) = self.a.module_files.get(&module) else {
@@ -1110,6 +1188,21 @@ impl<'p> Resolver<'p> {
                  or a trait for references to different entities"
                     .into(),
             ),
+            TYPE_MAP => {
+                let key = type_child(node).map(|k| k.text().to_string());
+                if key.as_deref().is_some_and(|k| {
+                    !matches!(
+                        k.trim(),
+                        "Text" | "Code" | "Email" | "Phone" | "VatNumber" | "Barcode"
+                    )
+                }) {
+                    self.error(
+                        file,
+                        node.text_range(),
+                        "the keys of a map are text: `{Text: T}`".into(),
+                    );
+                }
+            }
             IS_CLAUSE => {
                 let parent = node.parent().map(|p| p.kind());
                 for path in ast::children(node, PATH) {
@@ -1467,7 +1560,9 @@ impl<'p> Resolver<'p> {
                     .into(),
             );
         }
-        if BUILTIN_TYPES.contains(&name) {
+        // (a record or an enum of the project named `Json` takes the name of the builtin)
+        if BUILTIN_TYPES.contains(&name) && (name != "Json" || self.a.resolve(file, name).is_none())
+        {
             return;
         }
         match self.a.resolve(file, name) {
@@ -1520,6 +1615,7 @@ const TYPE_KINDS: &[typerule_syntax::SyntaxKind] = &[
     TYPE_ENUM,
     TYPE_LIST,
     TYPE_SET,
+    TYPE_MAP,
     TYPE_PAREN,
     TYPE_TUPLE,
 ];
